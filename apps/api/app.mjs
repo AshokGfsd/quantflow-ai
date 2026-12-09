@@ -16,7 +16,7 @@ const integer=(v,zero=false)=>{
 };
 function fields(v,keys){if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k))||keys.some(k=>!Object.hasOwn(v,k)))throw Error('Invalid request fields');return v;}
 const safeError=e=>/^(Invalid |Unknown paper account|Duplicate order|Order ID conflict|Order value limit|Position limit|Insufficient |Paper execution paused|Live execution unavailable|Quote required|Strategy too complex)/.test(e.message);
-export function createApp({store,passwordHash,origin,webDir,clock=Date.now}){
+export function createApp({store,strategyStore,passwordHash,origin,webDir,clock=Date.now}){
  const url=new URL(origin);
  if(url.origin!==origin||!(url.protocol==='https:'||(url.protocol==='http:'&&['127.0.0.1','localhost'].includes(url.hostname))))throw Error('Invalid application origin');
  if(!/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(passwordHash))throw Error('Invalid password hash');
@@ -65,6 +65,16 @@ export function createApp({store,passwordHash,origin,webDir,clock=Date.now}){
   res.status(201).json(await store.snapshot('owner'));
  });
  app.get('/api/paper/account',async(req,res)=>res.json(await store.snapshot('owner')));
+ app.get('/api/paper/history',async(req,res)=>res.json(await store.history('owner')));
+ if(strategyStore){
+  app.get('/api/strategies',async(req,res)=>res.json(await strategyStore.list()));
+  app.post('/api/strategies',async(req,res)=>{const v=fields(req.body,['name','config']);res.status(201).json(await strategyStore.create(v.name,v.config));});
+  app.get('/api/strategies/:id',async(req,res)=>res.json(await strategyStore.get(req.params.id,req.query.version===undefined?undefined:Number(req.query.version))));
+  app.get('/api/strategies/:id/versions',async(req,res)=>res.json(await strategyStore.versions(req.params.id)));
+  app.post('/api/strategies/:id/revise',async(req,res)=>{const v=fields(req.body,['expectedVersion','config']);res.json(await strategyStore.revise(req.params.id,v.expectedVersion,v.config));});
+  app.post('/api/strategies/:id/publish',async(req,res)=>{const v=fields(req.body,['expectedVersion']);res.json(await strategyStore.publish(req.params.id,v.expectedVersion));});
+  app.post('/api/strategies/:id/archive',async(req,res)=>{const v=fields(req.body,['expectedVersion','archived']);res.json(await strategyStore.setArchived(req.params.id,v.expectedVersion,v.archived));});
+ }
  app.post('/api/paper/halt',async(req,res)=>{
   const {halted}=fields(req.body,['halted']);await store.setHalted('owner',halted);res.json(await store.snapshot('owner'));
  });

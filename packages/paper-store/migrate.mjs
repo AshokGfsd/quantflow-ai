@@ -1,5 +1,23 @@
 import {readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 export async function migratePaper(pool){
- const sql=await readFile(new URL('../../database/migrations/001_paper.sql',import.meta.url),'utf8');
- for(const statement of sql.split(';').map(s=>s.trim()).filter(Boolean))await pool.query(statement);
+ const c=await pool.getConnection();
+ let locked=false;
+ try {
+  const [[result]]=await c.query("SELECT GET_LOCK('quantflow_schema_v1',15) AS acquired");
+  if(Number(result.acquired)!==1)throw Error('Migration lock unavailable');
+  locked=true;
+  await c.query('CREATE TABLE IF NOT EXISTS schema_migrations (name VARCHAR(120) PRIMARY KEY, checksum CHAR(64) NOT NULL, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB');
+  for(const name of ['001_paper.sql','002_strategy_library.sql']){
+   const sql=await readFile(new URL('../../database/migrations/'+name,import.meta.url),'utf8');
+   const checksum=createHash('sha256').update(sql).digest('hex');
+   const [previous]=await c.execute('SELECT checksum FROM schema_migrations WHERE name=?',[name]);
+   if(previous.length){if(previous[0].checksum!==checksum)throw Error('Migration checksum mismatch: '+name);continue;}
+   for(const statement of sql.split(';').map(s=>s.trim()).filter(Boolean))await c.query(statement);
+   await c.execute('INSERT INTO schema_migrations (name,checksum) VALUES (?,?)',[name,checksum]);
+  }
+ }finally{
+  try{if(locked)await c.query("SELECT RELEASE_LOCK('quantflow_schema_v1')");}catch{c.destroy();}
+  c.release();
+ }
 }

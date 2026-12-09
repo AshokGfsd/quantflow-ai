@@ -38,6 +38,14 @@ export class MysqlPaperStore {
    return {mode:'PAPER',id,cash:String(a.cash),initialCash:String(a.initial_cash),halted:Boolean(a.halted),positions:positions.map(p=>({instrument:p.instrument,quantity:String(p.quantity)}))};
   });
  }
+ async history(id){
+  identifier(id,64);
+  return transaction(this.pool,async c=>{
+   await lockedAccount(c,id);
+   const [rows]=await c.execute('SELECT * FROM paper_fills WHERE account_id=? ORDER BY executed_at_ms DESC,order_id DESC LIMIT 200',[id]);
+   return rows.map(r=>receipt(r));
+  });
+ }
  async execute(id,input,quote){
   identifier(id,64);const order=safeOrder(input);const q=quote?{...quote}:null;
   return transaction(this.pool,async c=>{

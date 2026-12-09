@@ -1,10 +1,11 @@
 # Implementation status
 
-Intermediate development checkpoint. Not a production-ready trading application.
+This repository is a personal paper-only development terminal, not a production broker-connected system.
 
-- Implemented and locally tested: paper ledger (13), strategy/backtest (12), normalized market aggregation (8), Node signing client (3), Python AI gateway with mock Ollama (9). Total: 45 local tests.
-- GitHub Actions passed for strategy/backtest commit 1bca1d89dc5a2fb6fbf8c25aae85559b2964553f.
-- AI service uses loopback Ollama, explicit model allowlist, HMAC authentication and bounded single-worker inference. Replay protection is process-local; public exposure is not approved.
-- Actual broker data, broker accounts, live model inference and server deployments are unverified.
-- Remaining: React/Express dashboard/API, MySQL/Redis durable execution, full broker adapters, data licenses and compliance, full strategy/risk/scanner features, model training and evaluation, secure pairing, notifications, installer, reporting, infrastructure and end-to-end review.
-- Live execution is not implemented or permitted.
+Verified CI checkpoints:
+- c23f0be4dff1491ee7a34610587eff5ab4c96538: trusted MySQL TLS correction and seven database tests passed.
+- c395c2e9184b1e2a858abd0eff5ef8cffe6d7cb9: paper/research tests, mock AI gateway, real MySQL tests, React build and API integration passed.
+
+Current changes add migration history, persistent versioned strategy library, visual condition builder, draft revisions, paper-only publication, archive/restore and simulated fill history. Their CI result must be verified separately.
+
+Not complete: actual broker OAuth/feed and sandbox, full technical indicators and strategy controls, automated scanning and execution, Redis, full risk engine, backtest portfolio/fee correctness, ML training/benchmarking, news and notifications, public HTTPS deployment and secure cluster pairing, persistent security sessions, full audit, 23-page dashboard, browser tests, backup/restore, installer and final security/compliance review. Live trading remains unavailable. No server deployment or broker account verification has been performed.

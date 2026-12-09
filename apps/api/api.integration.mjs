@@ -4,6 +4,7 @@ import {createApp,hashPassword} from './app.mjs';
 import {createPaperPool} from '../../packages/paper-store/pool.mjs';
 import {migratePaper} from '../../packages/paper-store/migrate.mjs';
 import {MysqlPaperStore} from '../../packages/paper-store/index.mjs';
+import {StrategyStore} from '../../packages/strategy-store/index.mjs';
 const pool=createPaperPool(),store=new MysqlPaperStore(pool);
 let server,base,cookie;
 const origin='http://127.0.0.1:4000',password='integration-test-password-only';
@@ -12,7 +13,7 @@ async function request(path,method='GET',body,cookies=cookie,requestOrigin=origi
  const r=await fetch(base+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
  return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')};
 }
-before(async()=>{await migratePaper(pool);const app=createApp({store,passwordHash:await hashPassword(password),origin});server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));base='http://127.0.0.1:'+server.address().port;});
+before(async()=>{await migratePaper(pool);const app=createApp({store,strategyStore:new StrategyStore(pool),passwordHash:await hashPassword(password),origin});server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));base='http://127.0.0.1:'+server.address().port;});
 after(async()=>{if(server)await new Promise(r=>server.close(r));await pool.end();});
 test('authenticated API lifecycle and real MySQL persistence',async()=>{
  assert.equal((await request('/api/paper/account')).status,401);
@@ -28,6 +29,16 @@ test('authenticated API lifecycle and real MySQL persistence',async()=>{
  assert.equal((await request('/api/paper/order','POST',{...order,id:'new'})).status,400);
  assert.equal((await request('/api/paper/account')).body.cash,'9800');
  assert.equal((await request('/api/research/validate','POST',{arbitraryCode:'x'})).status,400);
+ const history=await request('/api/paper/history');assert.equal(history.body.length,1);assert.equal(history.body[0].orderId,'api-test-order');
+ const config={entry:{left:{kind:'close'},op:'gt',right:{kind:'constant',value:1}},exit:{left:{kind:'close'},op:'lt',right:{kind:'constant',value:1}},quantity:1,maxOrderValue:10000,feeBps:0,slippageBps:0};
+ const created=await request('/api/strategies','POST',{name:'CI strategy',config});assert.equal(created.status,201);const path='/api/strategies/'+created.body.id;
+ assert.equal((await request(path+'/publish','POST',{expectedVersion:1})).body.state,'PUBLISHED_PAPER');
+ const revised=await request(path+'/revise','POST',{expectedVersion:1,config:{...config,quantity:2}});assert.equal(revised.body.version,2);assert.equal(revised.body.state,'DRAFT');
+ assert.equal((await request(path+'/revise','POST',{expectedVersion:1,config})).status,400);
+ assert.equal((await request(path+'?version=1')).body.config.quantity,1);
+ assert.equal((await request(path+'/versions')).body.length,2);
+ assert.equal((await request(path+'/archive','POST',{expectedVersion:2,archived:true})).body.archived,true);
+ assert.equal((await request(path+'/publish','POST',{expectedVersion:2})).status,400);
  const loggedOut=await request('/api/logout','POST',{});assert.equal(loggedOut.status,200);
  assert.equal((await request('/api/session')).status,401);
 });

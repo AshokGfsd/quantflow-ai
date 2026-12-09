@@ -2,11 +2,12 @@ import {createApp} from './app.mjs';
 import {createPaperPool} from '../../packages/paper-store/pool.mjs';
 import {migratePaper} from '../../packages/paper-store/migrate.mjs';
 import {MysqlPaperStore} from '../../packages/paper-store/index.mjs';
+import {StrategyStore} from '../../packages/strategy-store/index.mjs';
 import {fileURLToPath} from 'node:url';
 const pool=createPaperPool();
 try {
  await migratePaper(pool);
- const app=createApp({store:new MysqlPaperStore(pool),passwordHash:process.env.QF_PASSWORD_HASH,origin:process.env.QF_ORIGIN,webDir:fileURLToPath(new URL('../web/dist/',import.meta.url))});
+ const app=createApp({store:new MysqlPaperStore(pool),strategyStore:new StrategyStore(pool),passwordHash:process.env.QF_PASSWORD_HASH,origin:process.env.QF_ORIGIN,webDir:fileURLToPath(new URL('../web/dist/',import.meta.url))});
  const port=Number(process.env.QF_PORT||4000);
  if(!Number.isInteger(port)||port<1||port>65535)throw Error('Invalid port');
  const server=app.listen(port,'127.0.0.1',()=>console.log('QuantFlow paper-only API listening on loopback'));
