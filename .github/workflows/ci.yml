@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 jobs:
-  paper-engine:
+  paper-and-research:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -14,3 +14,16 @@ jobs:
         with:
           node-version: '22'
       - run: npm test
+  ai-gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/ai-intelligence
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest -v test_gateway.py

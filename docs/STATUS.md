@@ -1,9 +1,10 @@
 # Implementation status
 
-This is an intermediate development checkpoint, not the requested final readiness report.
+Intermediate development checkpoint. Not a production-ready trading application.
 
-- Implemented and locally tested: in-memory paper ledger (13 tests), validated strategy schema and historical simulation (12 tests), normalized market tick and candle library (8 tests).
-- GitHub Actions passed for the strategy/backtest commit 1bca1d89dc5a2fb6fbf8c25aae85559b2964553f.
-- Market data module expects exact per-instrument contiguous sequences and trade quantities; real broker feeds may expose quote snapshots and cumulative volume, so a real adapter must normalize them. Never infer actual exchange completeness from this library alone.
-- Not implemented: frontend, persistent execution and database, real broker connectivity, model integration, full risk controls, secure pairing, installer, notifications, deployment and remaining master plan modules.
-- No real-money trading is possible. No secrets were requested or stored. Actual Instabox hardware, broker entitlements, static outbound IP, market data licenses, and current regulatory compliance are unverified.
+- Implemented and locally tested: paper ledger (13), strategy/backtest (12), normalized market aggregation (8), Node signing client (3), Python AI gateway with mock Ollama (9). Total: 45 local tests.
+- GitHub Actions passed for strategy/backtest commit 1bca1d89dc5a2fb6fbf8c25aae85559b2964553f.
+- AI service uses loopback Ollama, explicit model allowlist, HMAC authentication and bounded single-worker inference. Replay protection is process-local; public exposure is not approved.
+- Actual broker data, broker accounts, live model inference and server deployments are unverified.
+- Remaining: React/Express dashboard/API, MySQL/Redis durable execution, full broker adapters, data licenses and compliance, full strategy/risk/scanner features, model training and evaluation, secure pairing, notifications, installer, reporting, infrastructure and end-to-end review.
+- Live execution is not implemented or permitted.
