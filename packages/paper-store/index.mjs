@@ -1,3 +1,4 @@
+import {validateRiskLimits,indiaDayBounds,checkEntryRisk} from '../decision-engine/risk.mjs';
 import {executePaper} from '../paper-engine/index.ts';
 const MAX=18446744073709551615n;
 function identifier(v,max){if(typeof v!=='string'||!v.length||v.length>max||!/^[A-Za-z0-9_.:-]+$/.test(v))throw new Error('Invalid identifier');return v;}
@@ -38,6 +39,22 @@ export class MysqlPaperStore {
    return {mode:'PAPER',id,cash:String(a.cash),initialCash:String(a.initial_cash),halted:Boolean(a.halted),positions:positions.map(p=>({instrument:p.instrument,quantity:String(p.quantity)}))};
   });
  }
+ async getRisk(id){
+  identifier(id,64);
+  return transaction(this.pool,async c=>{
+   await lockedAccount(c,id);
+   const [[r]]=await c.execute('SELECT * FROM paper_risk_limits WHERE account_id=?',[id]);
+   return r?{maxDailyOrders:Number(r.max_daily_orders),maxOpenPositions:Number(r.max_open_positions),maxGrossCost:String(r.max_gross_cost),maxDailyBuyValue:String(r.max_daily_buy_value)}:null;
+  });
+ }
+ async setRisk(id,raw){
+  identifier(id,64);const v=validateRiskLimits(raw);
+  await transaction(this.pool,async c=>{
+   await lockedAccount(c,id);
+   const args=[v.maxDailyOrders,v.maxOpenPositions,v.maxGrossCost,v.maxDailyBuyValue];
+   await c.execute('INSERT INTO paper_risk_limits (account_id,max_daily_orders,max_open_positions,max_gross_cost,max_daily_buy_value) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE max_daily_orders=?,max_open_positions=?,max_gross_cost=?,max_daily_buy_value=?',[id,...args,...args]);
+  });return this.getRisk(id);
+ }
  async history(id){
   identifier(id,64);
   return transaction(this.pool,async c=>{
@@ -61,6 +78,18 @@ export class MysqlPaperStore {
    const [positions]=await c.execute('SELECT quantity FROM paper_positions WHERE account_id = ? AND instrument = ?',[id,order.instrument]);
    const held=positions.length?BigInt(positions[0].quantity):0n;
    const now=this.clock();
+   if(order.side==='BUY'){
+    const [[r]]=await c.execute('SELECT * FROM paper_risk_limits WHERE account_id=?',[id]);
+    if(r){
+     const [start,end]=indiaDayBounds(now);
+     const [[daily]]=await c.execute("SELECT COUNT(*) AS orders,COALESCE(SUM(CASE WHEN side='BUY' THEN CAST(quantity AS DECIMAL(40,0))*price ELSE 0 END),0) AS buy_value FROM paper_fills WHERE account_id=? AND executed_at_ms>=? AND executed_at_ms<?",[id,String(Math.max(0,start)),String(end)]);
+     const [[count]]=await c.execute('SELECT COUNT(*) AS positions FROM paper_positions WHERE account_id=?',[id]);
+     // Conservative cumulative net cash committed across fills, not marked market exposure.
+     const [[gross]]=await c.execute("SELECT COALESCE(SUM(CASE WHEN side='BUY' THEN CAST(quantity AS DECIMAL(40,0))*price ELSE -CAST(quantity AS DECIMAL(40,0))*price END),0) AS net FROM paper_fills WHERE account_id=?",[id]);
+     const net=BigInt(gross.net);
+     checkEntryRisk({limits:{maxDailyOrders:Number(r.max_daily_orders),maxOpenPositions:Number(r.max_open_positions),maxGrossCost:String(r.max_gross_cost),maxDailyBuyValue:String(r.max_daily_buy_value)},side:order.side,orderValue:q.price*order.quantity,held,openPositions:Number(count.positions),grossCost:net>0n?net:0n,dailyOrders:Number(daily.orders),dailyBuyValue:BigInt(daily.buy_value)});
+    }
+   }
    const next=executePaper({cash:BigInt(a.cash),positions:new Map([[order.instrument,held]]),processed:new Set(),halted:Boolean(a.halted)},order,q,{maxOrderValue:BigInt(a.max_order_value),maxPositionQuantity:BigInt(a.max_position_quantity),maxQuoteAgeMs:Number(a.max_quote_age_ms)},now);
    const after=next.positions.get(order.instrument)??0n;
    const cashAfter=amount(next.cash,true),positionAfter=amount(after,true);

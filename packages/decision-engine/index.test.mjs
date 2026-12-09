@@ -1,0 +1,14 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {validateRiskLimits,indiaDayBounds,checkEntryRisk} from './risk.mjs';
+import {scanHistorical} from './decision.mjs';
+const limits={maxDailyOrders:2,maxOpenPositions:1,maxGrossCost:'1000',maxDailyBuyValue:'500'};
+const base={limits,side:'BUY',orderValue:100n,held:0n,openPositions:0,grossCost:0n,dailyOrders:0,dailyBuyValue:0n};
+test('paper entry limits and exit exception',()=>{checkEntryRisk(base);for(const p of [{dailyOrders:2},{openPositions:1},{grossCost:901n},{dailyBuyValue:401n}])assert.throws(()=>checkEntryRisk({...base,...p}),/limit reached/);checkEntryRisk({...base,side:'SELL',dailyOrders:999,grossCost:100000n});});
+test('risk limits reject imprecise or negative amounts',()=>{assert.deepEqual(validateRiskLimits(limits),limits);assert.throws(()=>validateRiskLimits({...limits,maxGrossCost:1000}));assert.throws(()=>validateRiskLimits({...limits,maxDailyOrders:0}));});
+test('daily risk window aligns with midnight in India',()=>{const [a,b]=indiaDayBounds(Date.parse('2026-12-09T00:01:00+05:30'));assert.equal(new Date(a).toISOString(),'2026-12-08T18:30:00.000Z');assert.equal(b-a,86400000);});
+const constant=value=>({kind:'constant',value}),close={kind:'close'};
+const strategy={entry:{left:close,op:'gt',right:constant(100)},exit:{left:close,op:'lt',right:constant(100)},quantity:2,maxOrderValue:1000,feeBps:0,slippageBps:0};
+const series=(instrument,p,held=false)=>({instrument,held,candles:[100,p].map((price,i)=>({timestamp:i+1,open:price,high:price,low:price,close:price,volume:100}))});
+test('historical scanner returns non-executable buy, exit, hold and reject',()=>{const r=scanHistorical(strategy,[series('A',120),series('B',80,true),series('C',80),series('D',900)]);assert.deepEqual(r.decisions.map(d=>d.decision),['BUY','EXIT','HOLD','REJECT']);assert.ok(r.decisions.every(d=>!d.executionAllowed));});
+test('scanner rejects duplicate instruments and conflicting signals',()=>{assert.throws(()=>scanHistorical(strategy,[series('A',120),series('A',150)]));assert.equal(scanHistorical({...strategy,exit:strategy.entry},[series('A',150)]).decisions[0].decision,'SKIP');});

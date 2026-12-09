@@ -1,0 +1,5 @@
+# Paper risk and historical research scanner
+
+The optional paper entry limits are persisted and checked under the same account lock as fills. Day boundaries use Asia/Kolkata. The gross-cost limit is cumulative net cash committed (buy proceeds minus sell proceeds, floored at zero), NOT current marked portfolio value or cost basis. Daily order count includes fills and blocks further buys, not exits. The daily buy limit counts gross simulated buy value. Existing paper pause blocks all fills. No real-money execution is available. Realized/unrealized loss limits, exposure by mark, stop orders, portfolio reconciliation and exchange sessions remain unimplemented.
+
+The historical scanner evaluates a published paper strategy on a bounded list of user-supplied historical series and stores non-executable decision reports. The final candle is historical, not a verified live quote. No market feed subscription or autonomous order scheduler is connected. A strategy BUY/EXIT result is a research signal, not a recommendation or guaranteed outcome.

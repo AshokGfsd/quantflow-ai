@@ -17,7 +17,7 @@ const integer=(v,zero=false)=>{
 };
 function fields(v,keys){if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k))||keys.some(k=>!Object.hasOwn(v,k)))throw Error('Invalid request fields');return v;}
 const safeError=e=>/^(Invalid |Unknown paper account|Duplicate order|Order ID conflict|Order value limit|Position limit|Insufficient |Paper execution paused|Live execution unavailable|Quote required|Strategy too complex)/.test(e.message);
-export function createApp({store,strategyStore,aiConnection,brokerFactory,sessionStore=new MemorySessions(),passwordHash,origin,webDir,clock=Date.now}){
+export function createApp({store,strategyStore,researchStore,aiConnection,brokerFactory,sessionStore=new MemorySessions(),passwordHash,origin,webDir,clock=Date.now}){
  const url=new URL(origin);
  if(url.origin!==origin||!(url.protocol==='https:'||(url.protocol==='http:'&&['127.0.0.1','localhost'].includes(url.hostname))))throw Error('Invalid application origin');
  if(!/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(passwordHash))throw Error('Invalid password hash');
@@ -88,6 +88,13 @@ export function createApp({store,strategyStore,aiConnection,brokerFactory,sessio
   res.status(201).json(await store.snapshot('owner'));
  });
  app.get('/api/paper/account',async(req,res)=>res.json(await store.snapshot('owner')));
+ app.get('/api/paper/risk',async(req,res)=>res.json({limits:await store.getRisk('owner')}));
+ app.post('/api/paper/risk',async(req,res)=>res.json({limits:await store.setRisk('owner',req.body)}));
+ if(researchStore){
+  app.get('/api/research/scans',async(req,res)=>res.json(await researchStore.list()));
+  app.get('/api/research/scans/:id',async(req,res)=>res.json(await researchStore.get(req.params.id)));
+  app.post('/api/research/scans',async(req,res)=>{const v=fields(req.body,['strategyId','version','series']);res.status(201).json(await researchStore.scan(v.strategyId,v.version,v.series));});
+ }
  app.get('/api/paper/history',async(req,res)=>res.json(await store.history('owner')));
  if(strategyStore){
   app.get('/api/strategies',async(req,res)=>res.json(await strategyStore.list()));
