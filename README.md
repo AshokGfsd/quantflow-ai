@@ -19,14 +19,14 @@ See [installation](docs/INSTALLATION.md), [secure AI pairing](docs/AI_PAIRING.md
 ## Implemented scope
 
 - React terminal, authenticated Express API, Redis sessions, TLS MySQL and persisted simulated accounts/orders.
-- Versioned strategy drafts, visual builder, deterministic backtesting, historical scanning and paper-entry risk limits.
+- Versioned strategy drafts, visual builder, expanded causal indicators and nine educational templates, deterministic backtesting, historical scanning and paper-entry risk limits.
 - Read-only broker OAuth, authorized historical data, Upstox LTPC quote monitoring, instrument search and persistent revisioned watchlists; broker access requires user credentials and entitlement verification.
 - Separate Upstox sandbox command journal and private authorized news ingestion.
-- FastAPI/Ollama pairing, signed requests, model inventory, load/unload, single-prompt benchmark and schema-validated AI strategy draft generation.
+- FastAPI/Ollama pairing, signed requests, model inventory, load/unload, single-prompt benchmark, schema-validated AI strategy draft generation and explicit read-only research context.
 - Offline LightGBM research with chronological train/validation/test partitions and artifact integrity checks.
-- Reconciled FIFO positions and realized P&L, fresh-quote portfolio valuation, trade/decision journal and export.
+- Reconciled FIFO positions, configurable simulation fees and realized P&L, fresh-quote portfolio valuation, trade/decision journal and export.
 - Saved reproducible backtest reports, equity/drawdown charts and expanded performance metrics.
-- Explicitly armed, single-instrument paper automation with completed-candle signals, fresh observed quotes and transaction-level risk gates; restart requires manual rearm.
+- Explicitly armed, single-strategy paper baskets of up to five instruments with completed-candle signals, fresh observed quotes and transaction-level risk gates; restart requires manual rearm.
 - Offline FinBERT report exchange, optional Telegram notifications, expanding-window ML evaluation and research-only model promotion.
 - Daily paper activity reporting, in-app notifications, optional TOTP, persistent login throttling and readiness checks.
 - Docker configuration, installer, encrypted backups, fresh-instance restore drill, controlled commit-pinned updates and browser regression tests. See [updates](docs/UPDATES.md), [paper automation](docs/PAPER_AUTOMATION.md) and [portfolio journal](docs/PORTFOLIO_JOURNAL.md).
