@@ -57,11 +57,12 @@ install_core(){
     tmp=$(mktemp runtime/core/config.XXXXXX)
     {
       printf 'QF_ORIGIN=%s\nQF_AI_ORIGIN=%s\nQF_PASSWORD_HASH=%s\n' "$origin" "$ai_origin" "$hash"
-      for key in QF_DB_ROOT_PASSWORD QF_DB_PASSWORD QF_DB_RUNTIME_PASSWORD QF_REDIS_PASSWORD QF_AI_ENCRYPTION_KEY; do printf '%s=%s\n' "$key" "$(openssl rand -hex 32)"; done
+      for key in QF_DB_ROOT_PASSWORD QF_DB_PASSWORD QF_DB_RUNTIME_PASSWORD QF_REDIS_PASSWORD QF_AI_ENCRYPTION_KEY QF_BROKER_ENCRYPTION_KEY; do printf '%s=%s\n' "$key" "$(openssl rand -hex 32)"; done
       printf 'QF_CORE_PORT=4000\n'
     } > "$tmp"
     mv "$tmp" runtime/core/config.env
   fi
+  if ! grep -q '^QF_BROKER_ENCRYPTION_KEY=' runtime/core/config.env; then printf 'QF_BROKER_ENCRYPTION_KEY=%s\n' "$(openssl rand -hex 32)" >> runtime/core/config.env; fi
   certs
   core config --quiet
   core up -d --build --wait --wait-timeout 240

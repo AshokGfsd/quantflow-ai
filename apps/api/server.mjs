@@ -4,6 +4,7 @@ import {createPaperPool} from '../../packages/paper-store/pool.mjs';
 import {migratePaper} from '../../packages/paper-store/migrate.mjs';
 import {MysqlPaperStore} from '../../packages/paper-store/index.mjs';
 import {StrategyStore} from '../../packages/strategy-store/index.mjs';
+import {BrokerService} from '../../packages/broker-adapters/service.mjs';
 import {AiConnection} from '../../packages/ai-client/remote.mjs';
 import {fileURLToPath} from 'node:url';
 const pool=createPaperPool();
@@ -12,7 +13,7 @@ try {
  if(process.env.QF_MIGRATE_ON_START!=='0')await migratePaper(pool);
  if(process.env.QF_REDIS_HOST)redis=await createRedisSessions();
  const aiConnection=process.env.QF_AI_ORIGIN?new AiConnection({pool,origin:process.env.QF_AI_ORIGIN,master:Buffer.from(process.env.QF_AI_ENCRYPTION_KEY||'','hex')}):undefined;
- const app=createApp({store:new MysqlPaperStore(pool),strategyStore:new StrategyStore(pool),aiConnection,sessionStore:redis?.sessions,passwordHash:process.env.QF_PASSWORD_HASH,origin:process.env.QF_ORIGIN,webDir:fileURLToPath(new URL('../web/dist/',import.meta.url))});
+ const app=createApp({store:new MysqlPaperStore(pool),strategyStore:new StrategyStore(pool),aiConnection,brokerFactory:process.env.QF_BROKER_ENCRYPTION_KEY?sessionStore=>new BrokerService({pool,key:Buffer.from(process.env.QF_BROKER_ENCRYPTION_KEY,'hex'),origin:process.env.QF_ORIGIN,sessionStore}):undefined,sessionStore:redis?.sessions,passwordHash:process.env.QF_PASSWORD_HASH,origin:process.env.QF_ORIGIN,webDir:fileURLToPath(new URL('../web/dist/',import.meta.url))});
  const port=Number(process.env.QF_PORT||4000);
  if(!Number.isInteger(port)||port<1||port>65535)throw Error('Invalid port');
  const bind=process.env.QF_CONTAINER_MODE==='1'?'0.0.0.0':'127.0.0.1';

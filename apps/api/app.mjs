@@ -17,11 +17,12 @@ const integer=(v,zero=false)=>{
 };
 function fields(v,keys){if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k))||keys.some(k=>!Object.hasOwn(v,k)))throw Error('Invalid request fields');return v;}
 const safeError=e=>/^(Invalid |Unknown paper account|Duplicate order|Order ID conflict|Order value limit|Position limit|Insufficient |Paper execution paused|Live execution unavailable|Quote required|Strategy too complex)/.test(e.message);
-export function createApp({store,strategyStore,aiConnection,sessionStore=new MemorySessions(),passwordHash,origin,webDir,clock=Date.now}){
+export function createApp({store,strategyStore,aiConnection,brokerFactory,sessionStore=new MemorySessions(),passwordHash,origin,webDir,clock=Date.now}){
  const url=new URL(origin);
  if(url.origin!==origin||!(url.protocol==='https:'||(url.protocol==='http:'&&['127.0.0.1','localhost'].includes(url.hostname))))throw Error('Invalid application origin');
  if(!/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(passwordHash))throw Error('Invalid password hash');
  const [salt,hash]=passwordHash.split(':').map(x=>Buffer.from(x,'hex'));
+ const broker=brokerFactory?.(sessionStore);
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
  let failures=0,windowEnd=0,loginBusy=false,backtestBusy=false;
  app.disable('x-powered-by');
@@ -53,11 +54,28 @@ export function createApp({store,strategyStore,aiConnection,sessionStore=new Mem
    res.cookie(cookieName,token,cookieOptions).json({authenticated:true});
   }finally{loginBusy=false;}
  });
+ if(broker)app.get('/api/brokers/:provider/callback',async(req,res)=>{
+  const provider=req.params.provider;
+  const cookieName2=(secure?'__Host-':'')+'qf_oauth_'+provider;
+  const cookie=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName2+'='))?.slice(cookieName2.length+1);
+  if(!['upstox','zerodha'].includes(provider))return res.status(400).json({error:'Invalid broker'});
+  res.clearCookie(cookieName2,{httpOnly:true,secure,sameSite:'lax',path:'/'});
+  try{await broker.finish(provider,req.query.state,cookie,provider==='upstox'?req.query.code:req.query.request_token);res.redirect(303,'/?broker=authorized');}
+  catch{res.redirect(303,'/?broker=authorization_failed');}
+ });
  app.use('/api',async(req,res,next)=>{
   const token=getToken(req);
   if(!await sessionStore.valid(token))return res.status(401).json({error:'Authentication required'});
   req.sessionToken=token;next();
  });
+ app.get('/api/brokers',async(req,res)=>res.json(broker?await broker.status():[]));
+ if(broker){
+  app.post('/api/brokers/:provider/setup',async(req,res)=>{const v=fields(req.body,['apiKey','apiSecret']);res.json(await broker.setup(req.params.provider,v));});
+  app.post('/api/brokers/:provider/authorize',async(req,res)=>{const result=await broker.start(req.params.provider,req.sessionToken);res.cookie((secure?'__Host-':'')+'qf_oauth_'+req.params.provider,result.state,{httpOnly:true,secure,sameSite:'lax',path:'/',maxAge:300000});res.json({url:result.url});});
+  app.post('/api/brokers/:provider/disconnect',async(req,res)=>res.json(await broker.disconnect(req.params.provider)));
+  app.get('/api/brokers/:provider/data/:resource',async(req,res)=>{if(!['profile','funds','holdings','positions'].includes(req.params.resource))throw Error('Invalid broker resource');res.json({provider:req.params.provider,source:'BROKER_READ_ONLY',data:await broker.access(req.params.provider,req.params.resource),retrievedAt:new Date().toISOString()});});
+  app.post('/api/brokers/:provider/history',async(req,res)=>res.json(await broker.access(req.params.provider,'historical',fields(req.body,['instrument','from','to','interval']))));
+ }
  app.get('/api/ai/status',async(req,res)=>res.json(aiConnection?await aiConnection.status():{configured:false,paired:false,reachable:false,models:[]}));
  app.post('/api/ai/pair',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {code}=fields(req.body,['code']);res.json(await aiConnection.pair(code));});
  app.post('/api/ai/disconnect',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.disconnect());});

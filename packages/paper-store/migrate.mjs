@@ -8,7 +8,7 @@ export async function migratePaper(pool){
   if(Number(result.acquired)!==1)throw Error('Migration lock unavailable');
   locked=true;
   await c.query('CREATE TABLE IF NOT EXISTS schema_migrations (name VARCHAR(120) PRIMARY KEY, checksum CHAR(64) NOT NULL, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB');
-  for(const name of ['001_paper.sql','002_strategy_library.sql','003_ai_connections.sql']){
+  for(const name of ['001_paper.sql','002_strategy_library.sql','003_ai_connections.sql','004_brokers.sql']){
    const sql=await readFile(new URL('../../database/migrations/'+name,import.meta.url),'utf8');
    const checksum=createHash('sha256').update(sql).digest('hex');
    const [previous]=await c.execute('SELECT checksum FROM schema_migrations WHERE name=?',[name]);

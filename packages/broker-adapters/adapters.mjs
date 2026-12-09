@@ -1,0 +1,72 @@
+import {createHash} from 'node:crypto';
+export const PROVIDERS=['upstox','zerodha'];
+const paths={
+ upstox:{profile:'/v2/user/profile',funds:'/v3/user/get-funds-and-margin',holdings:'/v2/portfolio/long-term-holdings',positions:'/v2/portfolio/short-term-positions'},
+ zerodha:{profile:'/user/profile',funds:'/user/margins',holdings:'/portfolio/holdings',positions:'/portfolio/positions'}
+};
+const hosts={upstox:'https://api.upstox.com',zerodha:'https://api.kite.trade'};
+export function providerCheck(p){if(!PROVIDERS.includes(p))throw Error('Invalid broker provider');return p;}
+export function expiryCutoff(provider,now){
+ providerCheck(provider);
+ const offset=19800000,local=new Date(now+offset),h=provider==='upstox'?3:6,m=provider==='upstox'?30:0;
+ let target=Date.UTC(local.getUTCFullYear(),local.getUTCMonth(),local.getUTCDate(),h,m)-offset;
+ if(target<=now)target+=86400000;return target;
+}
+export function credentials(raw){
+ if(!raw||typeof raw.apiKey!=='string'||typeof raw.apiSecret!=='string'||!/^[A-Za-z0-9_.-]{1,256}$/.test(raw.apiKey)||raw.apiSecret.length<1||raw.apiSecret.length>1024||/[\u0000-\u001f]/.test(raw.apiSecret))throw Error('Invalid broker API credentials');
+ return {apiKey:raw.apiKey,apiSecret:raw.apiSecret};
+}
+export function authUrl(provider,config,redirect,state){
+ providerCheck(provider);
+ if(provider==='upstox'){
+  const u=new URL(hosts.upstox+'/v2/login/authorization/dialog');u.search=new URLSearchParams({client_id:config.apiKey,redirect_uri:redirect,response_type:'code',state});return u.href;
+ }
+ const u=new URL('https://kite.zerodha.com/connect/login');u.search=new URLSearchParams({v:'3',api_key:config.apiKey,redirect_params:new URLSearchParams({state}).toString()});return u.href;
+}
+export class BrokerAdapter {
+ constructor(provider,fetcher=fetch){this.provider=providerCheck(provider);this.fetcher=fetcher;}
+ async request(path,{method='GET',headers={},body}={}){
+  const r=await this.fetcher(hosts[this.provider]+path,{method,headers:{Accept:'application/json',...headers},body,redirect:'error',signal:AbortSignal.timeout(15000)});
+  if(!r.ok){await r.body?.cancel();const e=new Error(r.status===401||r.status===403?'Broker authorization unavailable':'Broker request unavailable');e.brokerStatus=r.status;throw e;}
+  let size=0;const chunks=[];for await(const chunk of r.body){size+=chunk.length;if(size>4*1024*1024)throw Error('Broker response too large');chunks.push(Buffer.from(chunk));}
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+ }
+ async exchange(config,redirect,code){
+  if(typeof code!=='string'||!code.length||code.length>2048||/[\u0000-\u001f]/.test(code))throw Error('Invalid broker authorization code');
+  const up=this.provider==='upstox';
+  const body=up?new URLSearchParams({code,client_id:config.apiKey,client_secret:config.apiSecret,redirect_uri:redirect,grant_type:'authorization_code'}):new URLSearchParams({api_key:config.apiKey,request_token:code,checksum:createHash('sha256').update(config.apiKey+code+config.apiSecret).digest('hex')});
+  const response=await this.request(up?'/v2/login/authorization/token':'/session/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',...(up?{}:{'X-Kite-Version':'3'})},body});
+  const token=up?response.access_token:response.status==='success'?response.data?.access_token:null;
+  if(typeof token!=='string'||!token.length||token.length>4096||/[\u0000-\u0020]/.test(token))throw Error('Invalid broker token response');
+  return token;
+ }
+ headers(config,token){return this.provider==='upstox'?{Authorization:'Bearer '+token}:{'X-Kite-Version':'3',Authorization:'token '+config.apiKey+':'+token};}
+ async read(config,token,resource){
+  if(!Object.hasOwn(paths[this.provider],resource))throw Error('Invalid broker resource');
+  const r=await this.request(paths[this.provider][resource],{headers:this.headers(config,token)});
+  if(r.status!=='success'||r.data===undefined)throw Error('Invalid broker response');
+  if(resource==='profile'){
+   const p=r.data;if(!p||typeof p.user_id!=='string')throw Error('Invalid broker profile');
+   return {userId:p.user_id,userName:typeof p.user_name==='string'?p.user_name:null,exchanges:Array.isArray(p.exchanges)?p.exchanges:[],products:Array.isArray(p.products)?p.products:[]};
+  }
+  // Return only documented portfolio/funds endpoints; recursively drop sensitive token/secret fields.
+  const redact=value=>Array.isArray(value)?value.map(redact):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).filter(([k])=>!/(token|secret|password|api_key|email|phone)/i.test(k)).map(([k,v])=>[k,redact(v)])):value;
+  return redact(r.data);
+ }
+ async historical(config,token,input){
+  const {instrument,from,to,interval}=input;
+  const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+  if(!date(from)||!date(to)||from>to||Date.parse(to)-Date.parse(from)>30*86400000||!['1m','5m','1d'].includes(interval))throw Error('Invalid historical request');
+  const up=this.provider==='upstox';
+  if(up?!/^NSE_EQ\|[A-Z0-9]{12}$/.test(instrument):!/^[1-9][0-9]{0,11}$/.test(instrument))throw Error('Invalid instrument identifier');
+  let path;
+  if(up){const [unit,period]=interval==='1d'?['days','1']:['minutes',interval==='1m'?'1':'5'];path='/v3/historical-candle/'+encodeURIComponent(instrument)+'/'+unit+'/'+period+'/'+to+'/'+from;}
+  else{const unit={'1m':'minute','5m':'5minute','1d':'day'}[interval];path='/instruments/historical/'+instrument+'/'+unit+'?'+new URLSearchParams({from:from+' 00:00:00',to:to+' 23:59:59'});}
+  const r=await this.request(path,{headers:this.headers(config,token)});
+  if(r.status!=='success'||!Array.isArray(r.data?.candles)||r.data.candles.length>20000)throw Error('Invalid historical response');
+  const paise=v=>{if(typeof v!=='number'||!Number.isFinite(v)||v<=0||v>10000000)throw Error('Invalid candle price');const p=Math.round(v*100);if(Math.abs(v*100-p)>1e-5)throw Error('Invalid sub-paise price');return p;};
+  const candles=r.data.candles.map(c=>{if(!Array.isArray(c)||c.length<6||typeof c[0]!=='string'||!/(Z|[+-]\d{2}:?\d{2})$/.test(c[0]))throw Error('Invalid candle');const [t,o,h,l,cl,v]=c;const row={timestamp:Date.parse(t),open:paise(o),high:paise(h),low:paise(l),close:paise(cl),volume:v};if(!Number.isSafeInteger(row.timestamp)||!Number.isSafeInteger(v)||v<0||row.low>Math.min(row.open,row.close)||row.high<Math.max(row.open,row.close))throw Error('Invalid candle');return row;}).sort((a,b)=>a.timestamp-b.timestamp);
+  if(candles.some((c,i)=>i>0&&c.timestamp===candles[i-1].timestamp))throw Error('Invalid duplicate candles');
+  return {provider:this.provider,instrument,interval,from,to,candles,dataSource:'AUTHORIZED_HISTORICAL',retrievedAt:new Date().toISOString()};
+ }
+}
