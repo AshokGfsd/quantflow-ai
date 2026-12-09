@@ -85,3 +85,17 @@ class GatewayTest(unittest.TestCase):
         self.assertIsNone(r.json()['candidate']['config'])
         self.assertEqual(json.loads(self.requests[-1].content)['format'],'json')
         self.assertEqual(self.signed_post('/v1/strategy',{'model':'other','prompt':'test'}).status_code,403)
+
+    def test_context_chat_is_signed_bounded_and_has_no_tools(self):
+        snapshot={"scope":"portfolio","source":"RECONCILED_PAPER_LEDGER_AND_OBSERVED_MARKS","capturedAt":NOW*1000,"mode":"PAPER_RESEARCH","executionAllowed":False,"data":{"cashPaise":"1000","equityPaise":None}}
+        req={"model":"local:4b","prompt":"Explain paper cash","context":snapshot}
+        r=self.signed_post("/v1/context-chat",req)
+        self.assertEqual(r.status_code,200)
+        self.assertTrue(r.json()["contextUsed"])
+        self.assertFalse(r.json()["verifiedMarketData"])
+        p=json.loads(self.requests[-1].content)
+        self.assertNotIn("tools",p)
+        self.assertIn("cashPaise",p["messages"][1]["content"])
+        self.assertEqual(self.signed_post("/v1/context-chat",{**req,"context":{**snapshot,"executionAllowed":True}}).status_code,422)
+        self.assertEqual(self.signed_post("/v1/context-chat",{**req,"context":{**snapshot,"brokerToken":"secret"}}).status_code,422)
+        self.assertEqual(self.client.post("/v1/context-chat",json=req).status_code,401)

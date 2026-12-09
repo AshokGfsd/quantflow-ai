@@ -1,3 +1,4 @@
+import {collectResearchContext} from '../../packages/ai-client/context.mjs';
 import {WatchlistStore} from '../../packages/market-data/watchlists.mjs';
 import {markPortfolio} from '../../packages/paper-store/valuation.mjs';
 import {systemHealth} from '../../packages/security/health.mjs';
@@ -138,6 +139,14 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.get('/api/ai/model-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.modelStatus());});
  app.post('/api/ai/model-control',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,action}=fields(req.body,['model','action']);res.json(await aiConnection.control(model,action));});
  app.post('/api/ai/strategy',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt}=fields(req.body,['model','prompt']);res.json(await aiConnection.strategy(model,prompt));});
+ app.post('/api/ai/context-chat',async(req,res)=>{
+  if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});
+  const v=fields(req.body,['model','prompt','contextScope','confirmation']);
+  if(v.confirmation!=='SEND_PRIVATE_RESEARCH_CONTEXT'||typeof v.prompt!=='string'||!v.prompt.trim()||v.prompt.length>2000)throw Error('Invalid context chat approval or prompt');
+  const context=await collectResearchContext(v.contextScope,{store,market,runner,backtests,clock});
+  const answer=await aiConnection.contextChat(v.model,v.prompt,context);
+  res.json({...answer,context});
+ });
  app.post('/api/ai/chat',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt}=fields(req.body,['model','prompt']);res.json(await aiConnection.chat(model,prompt));});
  app.get('/api/session',(req,res)=>res.json({authenticated:true,mode:'PAPER'}));
  app.post('/api/logout',async(req,res)=>{await sessionStore.revoke(req.sessionToken);res.clearCookie(cookieName,{httpOnly:true,secure,sameSite:'strict',path:'/'}).json({authenticated:false});});
