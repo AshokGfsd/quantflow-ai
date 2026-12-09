@@ -1,3 +1,4 @@
+import {BacktestStore} from '../../packages/strategy-engine/store.mjs';
 import {decodeTotpSecret,matchedStep} from '../../packages/security/totp.mjs';
 import {PaperRunner} from '../../packages/automation/paper-runner.mjs';
 import {AutomationControl} from '../../packages/automation/index.mjs';
@@ -29,6 +30,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  if(!/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(passwordHash))throw Error('Invalid password hash');
  const totp=totpSecret?decodeTotpSecret(totpSecret):null;
  const [salt,hash]=passwordHash.split(':').map(x=>Buffer.from(x,'hex'));
+ const sessionDigest=token=>digest(token+'\n'+passwordHash+'\n'+(totpSecret||''));
+ const backtests=brokerPool?new BacktestStore(brokerPool,strategyStore):null;
  const broker=brokerFactory?.(sessionStore);
  const sandbox=brokerPool&&brokerKey?new SandboxService(brokerPool,brokerKey):null;
  const news=brokerPool&&broker?new NewsStore(brokerPool,broker):null;
@@ -52,7 +55,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   const cookies=(req.headers.cookie||'').split(';').map(s=>s.trim()).filter(s=>s.startsWith(cookieName+'='));
   if(cookies.length!==1)return null;
   const token=cookies[0].slice(cookieName.length+1);
-  return /^[a-f0-9]{64}$/.test(token)?digest(token):null;
+  return /^[a-f0-9]{64}$/.test(token)?sessionDigest(token):null;
  };
  app.get('/api/health',(req,res)=>res.json({service:'ready',mode:'PAPER',liveExecution:false,totpRequired:Boolean(totp)}));
  app.post('/api/login',async(req,res)=>{
@@ -65,7 +68,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
    const step=totp?matchedStep(totp,req.body.totp,clock()):null;
    if(!timingSafeEqual(key,hash)||(totp&&(step===null||!await sessionStore.consumeTotp(step)))){await sessionStore.recordFailure();return res.status(401).json({error:'Invalid login'});}
    await sessionStore.clearFailures();const token=randomBytes(32).toString('hex');
-   await sessionStore.replace(digest(token),cookieOptions.maxAge/1000);
+   await sessionStore.replace(sessionDigest(token),cookieOptions.maxAge/1000);
    res.cookie(cookieName,token,cookieOptions).json({authenticated:true});
   }finally{loginBusy=false;}
  });
@@ -164,12 +167,17 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   res.json({...result,dataSource:'MANUAL_SIMULATION'});
  });
  app.post('/api/research/validate',(req,res)=>res.json({valid:true,strategy:validateStrategy(req.body)}));
- app.post('/api/research/backtest',(req,res)=>{
-  const v=fields(req.body,['strategy','candles','initialCapital']);
+ if(backtests){
+  app.get('/api/research/backtests',async(req,res)=>res.json(await backtests.list()));
+  app.get('/api/research/backtests/:id',async(req,res)=>res.json(await backtests.get(req.params.id)));
+  app.post('/api/research/backtests/:id/remove',async(req,res)=>{fields(req.body,[]);res.json(await backtests.remove(req.params.id));});
+ }
+ app.post('/api/research/backtest',async(req,res)=>{
+  const v=fields(req.body,Object.hasOwn(req.body??{},'strategyRef')?['strategy','candles','initialCapital','strategyRef']:['strategy','candles','initialCapital']);
   if(!Array.isArray(v.candles)||v.candles.length>5000)throw Error('Invalid candle count (maximum 5000)');
   if(backtestBusy)return res.status(429).json({error:'Research busy'});
   backtestBusy=true;
-  try{res.json({...backtest(v.strategy,v.candles,Number(integer(v.initialCapital))),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
+  try{const capital=Number(integer(v.initialCapital));res.json(backtests?await backtests.run({...v,initialCapital:capital}):{...backtest(v.strategy,v.candles,capital),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
  });
  app.use('/api',(req,res)=>res.status(404).json({error:'Endpoint unavailable'}));
  if(webDir)app.use(express.static(webDir,{index:'index.html',dotfiles:'deny',redirect:false}));

@@ -128,7 +128,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: bash -n deploy.sh infrastructure/mysql/init-runtime.sh scripts/update.sh scripts/update-policy.sh scripts/backup-ai.sh scripts/backup-core.sh
+      - run: for file in deploy.sh infrastructure/mysql/init-runtime.sh scripts/*.sh; do bash -n "$file"; done
       - run: bash scripts/test-update-policy.sh
       - name: Validate compose configuration
         env:

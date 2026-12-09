@@ -1,0 +1,4 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {backtest} from './index.mjs';
+const left={kind:'close'},right={kind:'constant',value:100},strategy={entry:{left,op:'gte',right},exit:{left,op:'lt',right},quantity:2,maxOrderValue:1000,feeBps:100,slippageBps:0};
+const rows=[100,110,90,120,80].map((p,i)=>({timestamp:1760000000000+i*60000,open:p,high:p,low:p,close:p,volume:100}));
+test('backtest metrics reconcile closed trades, fees, exposure and raw benchmark',()=>{const r=backtest(strategy,rows,10000),m=r.metrics;assert.equal(m.closedTrades,1);assert.equal(m.closedTradeHistory[0].realizedPnlPaise,r.realizedPnl);assert.equal(m.winRate,1);assert.equal(m.profitFactor,null);assert.equal(m.estimatedTotalCostPaise,r.fees);assert.equal(m.drawdowns.length,rows.length);assert.equal(m.rawBenchmarkPriceReturn,-.2);assert.equal(m.sharpe,null);assert.ok(m.exposure>0&&m.exposure<1);});

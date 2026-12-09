@@ -1,0 +1,5 @@
+# Reproducible historical reports
+
+Every browser run stores the validated strategy configuration, exact initial capital and complete candle array with canonical SHA-256 input hashes. Optional saved revision references must match the config exactly. The store limits saved runs to 100; export and explicitly remove old runs as needed. Reports include next-open trade fills, equity/drawdown, closed trades, cost estimates, exposure, win/loss and raw price benchmark. Daily-return-based Sharpe/Sortino are shown only with enough observations; they are indicative, not calibrated for gaps or irregular calendars. See assumptions on each report.
+
+The chart displays supplied historical data and simulated equity only. Authorized broker import can prefill the dataset, but the browser submits user-controlled JSON and the report does not certify provider provenance. No real-market performance claim or automatic approval. Corporate actions, real brokerage/taxes, stop/limit/partial execution, portfolio backtests and full calendar integration remain outstanding.

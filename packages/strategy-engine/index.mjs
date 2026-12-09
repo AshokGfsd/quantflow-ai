@@ -1,3 +1,4 @@
+import {reportMetrics} from './metrics.mjs';
 // Deterministic, long-only research engine. Prices and balances are integer paise.
 const int = (x, min, max) => Number.isSafeInteger(x) && x >= min && x <= max;
 function fail(message) { throw new Error(message); }
@@ -32,7 +33,7 @@ export function validateCandles(rows) {
   let last = -1;
   for (const c of rows) {
     object(c,['timestamp','open','high','low','close','volume']);
-    if (!int(c.timestamp,0,Number.MAX_SAFE_INTEGER) || c.timestamp <= last || !['open','high','low','close'].every(k=>int(c[k],1,1e9)) || !int(c.volume,0,Number.MAX_SAFE_INTEGER) || c.low > Math.min(c.open,c.close) || c.high < Math.max(c.open,c.close)) fail('Invalid candle');
+    if (!int(c.timestamp,0,253402282000000) || c.timestamp <= last || !['open','high','low','close'].every(k=>int(c[k],1,1e9)) || !int(c.volume,0,Number.MAX_SAFE_INTEGER) || c.low > Math.min(c.open,c.close) || c.high < Math.max(c.open,c.close)) fail('Invalid candle');
     last = c.timestamp;
   }
 }
@@ -97,5 +98,6 @@ export function backtest(raw, rows, initialCapital) {
     if(i<rows.length-1) pending=held>0n?(exit(i)?'SELL':null):(entry(i)?'BUY':null);
   }
   const final=BigInt(equity.at(-1).value);
-  return {initialCapital:String(initialCapital),finalEquity:String(final),netPnl:String(final-BigInt(initialCapital)),realizedPnl:String(realized),cash:String(cash),openQuantity:String(held),fees:String(cost),maxDrawdown:drawdown,wins,losses,trades,equity,rejections,assumptions:'Research only; next-bar open with slippage; no forced final liquidation; prior-bar volume cap is not an execution guarantee. No tax or exchange-specific fee schedule.'};
+  const result={initialCapital:String(initialCapital),finalEquity:String(final),netPnl:String(final-BigInt(initialCapital)),realizedPnl:String(realized),cash:String(cash),openQuantity:String(held),fees:String(cost),maxDrawdown:drawdown,wins,losses,trades,equity,rejections,assumptions:'Research only; next-bar open with slippage; no forced final liquidation; prior-bar volume cap is not an execution guarantee. No tax or exchange-specific fee schedule.'};
+  return {...result,metrics:reportMetrics(result,rows)};
 }
