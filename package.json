@@ -1,0 +1,11 @@
+{
+  "name": "quantflow-ai",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test packages/paper-engine/index.test.mjs"
+  }
+}
