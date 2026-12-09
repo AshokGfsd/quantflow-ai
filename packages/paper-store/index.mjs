@@ -92,14 +92,16 @@ export class MysqlPaperStore {
    let now=this.clock();
    if(id==='owner'){
     const [[job]]=await c.execute('SELECT * FROM paper_auto_config WHERE id=1 FOR UPDATE');
+    const [members]=job?.enabled?await c.execute('SELECT instrument FROM paper_auto_instruments WHERE config_id=1'): [[]];
+    const member=Boolean(job?.enabled&&(members.length?members.some(r=>r.instrument===order.instrument):job.instrument===order.instrument));
     if(auto){
-     if(!job?.enabled||job.generation!==auto.generation||job.instrument!==order.instrument||job.strategy_id!==auto.strategyId||Number(job.version)!==auto.version||held!==auto.expectedHeld||typeof auto.check!=='function')throw Error('Invalid operation: paper automation disarmed or changed');
+     if(!member||job.generation!==auto.generation||job.strategy_id!==auto.strategyId||Number(job.version)!==auto.version||held!==auto.expectedHeld||typeof auto.check!=='function')throw Error('Invalid operation: paper automation disarmed or changed');
      const [[s]]=await c.execute("SELECT l.current_version,l.archived,r.state,r.config FROM strategy_library l JOIN strategy_revisions r ON r.strategy_id=l.id AND r.version=? WHERE l.id=? FOR UPDATE",[auto.version,auto.strategyId]);
      if(!s||s.archived||Number(s.current_version)!==auto.version||s.state!=='PUBLISHED_PAPER'||(typeof s.config==='string'?JSON.parse(s.config):s.config).feeBps!==order.feeBps)throw Error('Invalid operation: strategy revision changed');
      const [[risk]]=await c.execute("SELECT account_id FROM paper_risk_limits WHERE account_id='owner'");
      const [[loss]]=await c.execute("SELECT account_id FROM paper_daily_loss_limits WHERE account_id='owner'");
      if(!risk||!loss)throw Error('Invalid operation: complete paper risk required');
-    }else if(job?.enabled&&job.instrument===order.instrument)throw Error('Invalid operation: disarm paper strategy before manually trading its instrument');
+    }else if(member)throw Error('Invalid operation: disarm paper strategy before manually trading its instrument');
    }else if(auto)throw Error('Invalid automatic paper account');
    if(order.side==='BUY'){
     const [[r]]=await c.execute('SELECT * FROM paper_risk_limits WHERE account_id=?',[id]);
