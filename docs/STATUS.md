@@ -17,6 +17,21 @@ The following checkpoints completed successfully in GitHub Actions (including th
 
 Automation and report API integration were added at afad4afa18d864bcc5f6c0677046362aefa1f1ff; see [run 48299769676](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48299769676) for its actual result. Always check the latest commit's CI before installing.
 
+Additional successfully completed CI checkpoints:
+
+| Checkpoint | Evidence |
+| --- | --- |
+| Telegram delivery and offline sentiment contract | [48301148829](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48301148829) |
+| Sentiment article binding and report import | [48304078343](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48304078343) |
+| FIFO accounting and daily realized-loss guard | [48304417674](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48304417674) |
+| Walk-forward research and model registry | [48304686671](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48304686671) |
+| Guarded automatic paper execution and migration fix | [48305896157](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48305896157) |
+| Locked npm dependency audit | [48306302236](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48306302236) |
+| TOTP and persistent authentication throttling | [48306583373](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48306583373) |
+| Controlled update policy | [48306891090](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48306891090) |
+
+Backtest reporting and portfolio/journal commits passed seven of eight configured jobs but exposed mobile overflow in browser smoke ([48307370201](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48307370201), [48307783570](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48307783570)). The subsequent responsive layout fix and expanded browser regression must be verified against the latest CI before installation. A successful older run does not certify a newer commit.
+
 ## Implemented and tested boundaries
 
 The CI suites exercise simulation, schema validation, mocked external provider contracts, MySQL transactions/migrations, Redis sessions, AI gateway authentication and pairing, offline ML training on synthetic fixtures, Docker builds, browser deployment and restore drills. None of these is evidence that a real brokerage account, market-data entitlement, actual Ollama model, Instabox public endpoint or two-host link has been verified.
@@ -24,11 +39,11 @@ The CI suites exercise simulation, schema validation, mocked external provider c
 ## Incomplete or unverified
 
 - No real-money execution adapter or authorization workflow capable of arming live orders; all live execution remains locked. Static outbound IP, account permissions, broker/exchange compliance, reconciliation and explicit authorization must be verified before any live deployment.
-- The actual two Instabox machines, public HTTPS proxy and model performance have not been tested. Installer requires preinstalled Docker. Automatic update/rollback and certificate rotation are incomplete.
-- Paper fills use manual simulated prices; historical scanner results are non-executable. Autonomous strategy execution, provider-specific full OHLCV normalization, market-session calendar, portfolio mark-to-market, full technical indicators and exchange-specific fees/risk controls are incomplete.
-- ML uses offline research; real-market out-of-sample and walk-forward evaluation, model promotion, continuous learning, UI training jobs and actual model benchmarks remain incomplete.
-- News ingestion is available; FinBERT sentiment analysis and Telegram delivery are not implemented. The report scheduler is calendar-day activity reporting, not a market automation schedule.
-- The full requested dashboard/page set, multi-agent workflow, dependency lockfiles/image digest pinning, final least-privilege/security audit and performance certification are incomplete.
+- The actual two Instabox machines, public HTTPS proxy and model performance have not been tested. Installer requires preinstalled Docker. Explicit commit-pinned forward updates and encrypted backups exist; unattended rollback, AI restore and certificate rotation are incomplete.
+- Manual simulated fills and explicitly armed single-instrument automatic paper execution exist. FIFO accounting, realized-loss gates, and fresh-quote mark-to-market exist. Portfolio-scale autonomous execution, full exchange calendar, pending/partial/stop-order simulation, full technical indicators and exchange-specific costs, daily unrealized-loss guards and scalable ledger archival are incomplete. Historical scanner results alone are non-executable.
+- Offline walk-forward evaluation and explicit research-only model promotion exist. Real-market out-of-sample validation, continuous learning, UI training jobs and actual model benchmarks remain incomplete.
+- Offline FinBERT classifier/report exchange and optional Telegram delivery exist. Actual FinBERT weights, provider data and external Telegram delivery have not been verified; automatic signed sentiment inference remains incomplete.
+- The full requested dashboard/page set, multi-agent workflow, image digest and Python transitive pinning, final least-privilege/security audit and performance certification are incomplete. npm lockfile and audit exist. Implementation uses React/JS/CSS, Express, direct mysql2, Redis sessions and internal scheduling rather than the requested complete TypeScript/shadcn/Tailwind/Knex/BullMQ/Socket.io architecture; DuckDB/Parquet persistence is not implemented.
 
 ## Owner actions and installation
 
