@@ -21,7 +21,13 @@ class GatewayTest(unittest.TestCase):
         def handler(request):
             self.requests.append(request)
             if request.url.path=='/api/tags':return httpx.Response(200,json={'models':[{'name':'local:4b'},{'name':'other'}]})
-            if request.url.path=='/api/chat':return httpx.Response(200,json={'done':True,'message':{'content':'Research result'}})
+            if request.url.path=='/api/ps':return httpx.Response(200,json={'models':[{'name':'local:4b','size':2048,'size_vram':0}]})
+            if request.url.path=='/api/generate':return httpx.Response(200,json={'done':True})
+            if request.url.path=='/api/chat':
+                payload=json.loads(request.content)
+                if payload.get('format')=='json':
+                    return httpx.Response(200,json={'done':True,'message':{'content':json.dumps({'name':'Test','config':None,'explanation':'Need requirements','missing':['quantity']})}})
+                return httpx.Response(200,json={'done':True,'message':{'content':'Research result'},'eval_count':20,'eval_duration':1000000000})
             return httpx.Response(404)
         self.client=TestClient(create_app(KEY,{'local:4b'},httpx.MockTransport(handler),lambda:NOW))
         self.client.__enter__()
@@ -56,3 +62,26 @@ class GatewayTest(unittest.TestCase):
     def test_oversized_body(self):
         body=b'a'*32769
         self.assertEqual(self.client.post('/v1/chat',content=body,headers=headers('POST','/v1/chat',body)).status_code,413)
+    def signed_post(self,path,obj):
+        body=json.dumps(obj).encode()
+        return self.client.post(path,content=body,headers=headers('POST',path,body))
+    def test_model_status(self):
+        r=self.client.get('/v1/model-status',headers=headers('GET','/v1/model-status'))
+        self.assertEqual(r.status_code,200)
+        self.assertEqual([x['name'] for x in r.json()['installed']],['local:4b'])
+        self.assertEqual(r.json()['running'][0]['size'],2048)
+    def test_model_controls(self):
+        for action,keep in [('load','2m'),('unload',0)]:
+            r=self.signed_post('/v1/model-control',{'model':'local:4b','action':action})
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(json.loads(self.requests[-1].content)['keep_alive'],keep)
+        r=self.signed_post('/v1/model-control',{'model':'local:4b','action':'benchmark'})
+        self.assertEqual(r.json()['tokensPerSecond'],20)
+        self.assertEqual(self.signed_post('/v1/model-control',{'model':'other','action':'load'}).status_code,422)
+        self.assertEqual(self.signed_post('/v1/model-control',{'model':'local:4b','action':'delete'}).status_code,422)
+    def test_strategy_generation(self):
+        r=self.signed_post('/v1/strategy',{'model':'local:4b','prompt':'Build a strategy'})
+        self.assertEqual(r.status_code,200)
+        self.assertIsNone(r.json()['candidate']['config'])
+        self.assertEqual(json.loads(self.requests[-1].content)['format'],'json')
+        self.assertEqual(self.signed_post('/v1/strategy',{'model':'other','prompt':'test'}).status_code,403)
