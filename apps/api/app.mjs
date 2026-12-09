@@ -124,6 +124,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   res.status(201).json(await store.snapshot('owner'));
  });
  app.get('/api/paper/account',async(req,res)=>res.json(await store.snapshot('owner')));
+ app.get('/api/paper/accounting',async(req,res)=>res.json(await store.accounting('owner')));
  app.get('/api/paper/risk',async(req,res)=>res.json({limits:await store.getRisk('owner')}));
  app.post('/api/paper/risk',async(req,res)=>res.json({limits:await store.setRisk('owner',req.body)}));
  if(researchStore){
@@ -147,7 +148,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/paper/order',async(req,res)=>{
   const v=fields(req.body,['id','instrument','side','quantity','manualPrice','mode']);
   if(v.mode!=='PAPER')throw Error('Live execution unavailable');
-  if(!/^[A-Za-z0-9_.:-]{1,128}$/.test(v.instrument)||!['BUY','SELL'].includes(v.side))throw Error('Invalid order');
+  if(!/^[A-Za-z0-9_.:|-]{1,128}$/.test(v.instrument)||!['BUY','SELL'].includes(v.side))throw Error('Invalid order');
   const result=await store.execute('owner',{id:v.id,instrument:v.instrument,side:v.side,quantity:integer(v.quantity),mode:'PAPER'},{instrument:v.instrument,price:integer(v.manualPrice),timestampMs:clock()});
   if(!result.replayed)await automation?.event('PAPER_FILL','Simulated order filled. See paper history.','paper:'+result.orderId).catch(()=>{});
   res.json({...result,dataSource:'MANUAL_SIMULATION'});
