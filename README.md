@@ -1,26 +1,25 @@
 # QuantFlow AI
 
-Initial development checkpoint: pure TypeScript paper-only equity ledger. This is not a deployable trading application. No broker APIs, live execution, credentials, data feeds, database, frontend, or AI server are present.
+Private personal trading research project. Current development state: tested isolated modules, not a production terminal.
 
-## Run tests
+## Test
 
-Node.js 22.16+:
+Node.js 22.16 or newer:
 ```sh
-node --experimental-strip-types --test packages/paper-engine/index.test.mjs
+npm test
 ```
 
-## Current boundaries
+## Available modules
 
-Money is bigint paise. Quantity is whole shares. A supplied quote is checked for instrument identity and freshness, but is not an authenticated feed. Simulated fills use the supplied quote without fees or slippage. Caller must serialize execution and maintain durable account state; the module is in-memory only, and its duplicate detection is not durable. Do not expose this library directly to untrusted requests. This is not suitable for real-money orders.
+- `packages/paper-engine`: in-memory cash equity simulator with exact integer paise, order rejection and risk limits.
+- `packages/strategy-engine`: validated condition DSL, SMA/EMA/RSI, long-only single-instrument backtesting with next-bar open execution, configurable fees/slippage and equity curve.
+- `packages/market-data`: normalized per-instrument contiguous-sequence trade event validation and OHLCV aggregation. Requires authenticated upstream data, a provider-specific normalizer, session-aware candle alignment and explicit resynchronization by the caller. No broker feed implementation.
+- `scripts/backtest.mjs`: offline research CLI. See [research documentation](docs/RESEARCH.md).
 
-## Development checklist
+## Boundaries
 
-- [x] Repository inspection and initial paper ledger tests.
-- [ ] Transactional database, durable order intents and concurrency controls.
-- [ ] Market feeds, validated strategy DSL and backtesting.
-- [ ] Authentication, frontend, deployment and secure server pairing.
-- [ ] AI gateway, model manager and evaluated ML inference.
-- [ ] Official broker integrations, sandbox and compliance validation.
-- [ ] Integrated security review and two-server acceptance tests.
+No broker order APIs, live trades or deployed infrastructure. Paper state is not durable. Generic fee/slippage assumptions are not exchange or broker charges. Local research only; not investment advice.
 
-The live execution gate remains closed. No financial credentials should be committed.
+## Remaining implementation
+
+MySQL/Redis and durable execution, broker adapters and sandbox, React dashboard, strategy builder and scanner, secure API and pairing, FastAPI/Ollama/ML integration, deployment, compliance verification and end-to-end security review. See [status](docs/STATUS.md).

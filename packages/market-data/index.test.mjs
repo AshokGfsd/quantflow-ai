@@ -1,0 +1,13 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {CandleAggregator} from './index.mjs';
+const agg=()=>new CandleAggregator({instruments:['TEST'],intervalMs:1000,maxAgeMs:10000});
+const tick=(sequence,timestamp,price,quantity=1)=>({instrument:'TEST',sequence,timestamp,price,quantity});
+test('closed OHLCV, first partial candle discarded',()=>{const a=agg();a.ingest(tick(1,100,10),100);assert.equal(a.ingest(tick(2,1000,20),1000).closed,null);a.ingest(tick(3,1200,30,2),1200);a.ingest(tick(4,1400,15),1400);const r=a.ingest(tick(5,2000,25),2000);assert.deepEqual(r.closed,{timestamp:1000,open:20,high:30,low:15,close:15,volume:4});});
+test('duplicate ignored without changing candle',()=>{const a=agg();a.ingest(tick(1,100,10),100);assert.equal(a.ingest(tick(1,100,20),100).accepted,false);assert.equal(a.snapshot('TEST',100).forming.close,10);});
+test('sequence gap invalidates state',()=>{const a=agg();a.ingest(tick(1,100,10),100);assert.equal(a.ingest(tick(3,200,10),200).invalidated,true);assert.equal(a.snapshot('TEST',200),null);});
+test('out-of-order event ignored',()=>{const a=agg();a.ingest(tick(1,100,10),100);assert.equal(a.ingest(tick(2,90,10),100).accepted,false);});
+test('stale and future ticks rejected',()=>{const a=agg();assert.throws(()=>a.ingest(tick(1,100,10),20000),/stale/);assert.throws(()=>a.ingest(tick(1,200,10),100),/stale/);});
+test('missing candle interval flagged, no fabricated candles',()=>{const a=agg();a.ingest(tick(1,100,10),100);a.ingest(tick(2,1000,10),1000);assert.equal(a.ingest(tick(3,4000,10),4000).gap,true);});
+test('snapshot staleness and reset',()=>{const a=agg();a.ingest(tick(1,100,10),100);assert.equal(a.snapshot('TEST',20000).stale,true);a.reset('TEST');assert.equal(a.snapshot('TEST'),null);});
+test('unknown instruments and invalid prices rejected',()=>{const a=agg();assert.throws(()=>a.ingest({...tick(1,100,10),instrument:'NO'},100),/Invalid/);assert.throws(()=>a.ingest(tick(1,100,0),100),/Invalid/);});
