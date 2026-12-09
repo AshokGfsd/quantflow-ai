@@ -15,7 +15,7 @@ try {
  if(process.env.QF_REDIS_HOST)redis=await createRedisSessions();
  const aiConnection=process.env.QF_AI_ORIGIN?new AiConnection({pool,origin:process.env.QF_AI_ORIGIN,master:Buffer.from(process.env.QF_AI_ENCRYPTION_KEY||'','hex')}):undefined;
  const strategyStore=new StrategyStore(pool);
- const app=createApp({store:new MysqlPaperStore(pool),strategyStore,researchStore:new ResearchStore(pool,strategyStore),aiConnection,brokerPool:pool,brokerKey:process.env.QF_BROKER_ENCRYPTION_KEY?Buffer.from(process.env.QF_BROKER_ENCRYPTION_KEY,'hex'):undefined,brokerFactory:process.env.QF_BROKER_ENCRYPTION_KEY?sessionStore=>new BrokerService({pool,key:Buffer.from(process.env.QF_BROKER_ENCRYPTION_KEY,'hex'),origin:process.env.QF_ORIGIN,sessionStore}):undefined,sessionStore:redis?.sessions,passwordHash:process.env.QF_PASSWORD_HASH,origin:process.env.QF_ORIGIN,webDir:fileURLToPath(new URL('../web/dist/',import.meta.url))});
+ const app=createApp({store:new MysqlPaperStore(pool),strategyStore,researchStore:new ResearchStore(pool,strategyStore),aiConnection,brokerPool:pool,automationEnabled:true,brokerKey:process.env.QF_BROKER_ENCRYPTION_KEY?Buffer.from(process.env.QF_BROKER_ENCRYPTION_KEY,'hex'):undefined,brokerFactory:process.env.QF_BROKER_ENCRYPTION_KEY?sessionStore=>new BrokerService({pool,key:Buffer.from(process.env.QF_BROKER_ENCRYPTION_KEY,'hex'),origin:process.env.QF_ORIGIN,sessionStore}):undefined,sessionStore:redis?.sessions,passwordHash:process.env.QF_PASSWORD_HASH,origin:process.env.QF_ORIGIN,webDir:fileURLToPath(new URL('../web/dist/',import.meta.url))});
  const port=Number(process.env.QF_PORT||4000);
  if(!Number.isInteger(port)||port<1||port>65535)throw Error('Invalid port');
  const bind=process.env.QF_CONTAINER_MODE==='1'?'0.0.0.0':'127.0.0.1';

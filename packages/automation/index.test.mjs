@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {scheduleWindow} from './index.mjs';
+test('daily research reporting follows Asia/Kolkata rather than UTC',()=>{assert.deepEqual(scheduleWindow(Date.parse('2026-12-09T10:29:59Z'),'16:00'),{day:'2026-12-09',due:false});assert.deepEqual(scheduleWindow(Date.parse('2026-12-09T10:30:00Z'),'16:00'),{day:'2026-12-09',due:true});assert.equal(scheduleWindow(Date.parse('2026-12-09T19:00:00Z'),'16:00').day,'2026-12-10');});
+test('rejects malformed schedules',()=>{assert.throws(()=>scheduleWindow(Date.now(),'24:00'));assert.throws(()=>scheduleWindow(Date.now(),'9:00'));});

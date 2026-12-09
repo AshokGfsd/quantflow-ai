@@ -1,3 +1,4 @@
+import {AutomationControl} from '../../packages/automation/index.mjs';
 import {SandboxService} from '../../packages/broker-adapters/sandbox.mjs';
 import {NewsStore} from '../../packages/news/index.mjs';
 import express from 'express';
@@ -20,7 +21,7 @@ const integer=(v,zero=false)=>{
 };
 function fields(v,keys){if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k))||keys.some(k=>!Object.hasOwn(v,k)))throw Error('Invalid request fields');return v;}
 const safeError=e=>/^(Invalid |Unknown paper account|Duplicate order|Order ID conflict|Order value limit|Position limit|Insufficient |Paper execution paused|Live execution unavailable|Quote required|Strategy too complex)/.test(e.message);
-export function createApp({store,strategyStore,researchStore,aiConnection,brokerFactory,brokerPool,brokerKey,sessionStore=new MemorySessions(),passwordHash,origin,webDir,clock=Date.now}){
+export function createApp({store,strategyStore,researchStore,aiConnection,brokerFactory,brokerPool,brokerKey,sessionStore=new MemorySessions(),automationEnabled=false,passwordHash,origin,webDir,clock=Date.now}){
  const url=new URL(origin);
  if(url.origin!==origin||!(url.protocol==='https:'||(url.protocol==='http:'&&['127.0.0.1','localhost'].includes(url.hostname))))throw Error('Invalid application origin');
  if(!/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(passwordHash))throw Error('Invalid password hash');
@@ -29,6 +30,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const sandbox=brokerPool&&brokerKey?new SandboxService(brokerPool,brokerKey):null;
  const news=brokerPool&&broker?new NewsStore(brokerPool,broker):null;
  const market=broker?new MarketFeed({authorize:()=>broker.marketFeedAuthorization()}):null;
+ const automation=brokerPool?new AutomationControl({pool:brokerPool,store,strategies:strategyStore,broker,ai:aiConnection,market,clock}):null;
+ if(automationEnabled)automation?.start();
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
  let failures=0,windowEnd=0,loginBusy=false,backtestBusy=false;
  app.disable('x-powered-by');
@@ -74,6 +77,15 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   if(!await sessionStore.valid(token))return res.status(401).json({error:'Authentication required'});
   req.sessionToken=token;next();
  });
+ if(automation){
+  app.get('/api/automation/status',async(req,res)=>res.json(await automation.status()));
+  app.post('/api/automation/schedule',async(req,res)=>res.json(await automation.configure(fields(req.body,['enabled','reportTime']))));
+  app.get('/api/automation/events',async(req,res)=>res.json(await automation.events()));
+  app.post('/api/automation/acknowledge',async(req,res)=>res.json(await automation.acknowledge(fields(req.body,['id']).id)));
+  app.get('/api/automation/reports',async(req,res)=>res.json(await automation.reports()));
+  app.post('/api/automation/report',async(req,res)=>{fields(req.body,[]);res.json(await automation.report());});
+  app.post('/api/automation/stop',async(req,res)=>{fields(req.body,[]);await automation.configure({enabled:false,reportTime:(await automation.preferences()).reportTime});market?.stop();await store.setHalted('owner',true);await automation.event('EMERGENCY_STOP','Paper execution paused and quote monitoring stopped.').catch(()=>{});res.json(await automation.status());});
+ }
  app.get('/api/sandbox/status',async(req,res)=>res.json(sandbox?await sandbox.status():{configured:false,available:false,liveExecution:false}));
  if(sandbox){
   app.post('/api/sandbox/setup',async(req,res)=>res.json(await sandbox.setup(fields(req.body,['token']).token)));
@@ -127,13 +139,14 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.post('/api/strategies/:id/archive',async(req,res)=>{const v=fields(req.body,['expectedVersion','archived']);res.json(await strategyStore.setArchived(req.params.id,v.expectedVersion,v.archived));});
  }
  app.post('/api/paper/halt',async(req,res)=>{
-  const {halted}=fields(req.body,['halted']);await store.setHalted('owner',halted);res.json(await store.snapshot('owner'));
+  const {halted}=fields(req.body,['halted']);await store.setHalted('owner',halted);await automation?.event(halted?'EMERGENCY_STOP':'PAPER_RESUME',halted?'Paper execution paused.':'Paper execution resumed.').catch(()=>{});res.json(await store.snapshot('owner'));
  });
  app.post('/api/paper/order',async(req,res)=>{
   const v=fields(req.body,['id','instrument','side','quantity','manualPrice','mode']);
   if(v.mode!=='PAPER')throw Error('Live execution unavailable');
   if(!/^[A-Za-z0-9_.:-]{1,128}$/.test(v.instrument)||!['BUY','SELL'].includes(v.side))throw Error('Invalid order');
   const result=await store.execute('owner',{id:v.id,instrument:v.instrument,side:v.side,quantity:integer(v.quantity),mode:'PAPER'},{instrument:v.instrument,price:integer(v.manualPrice),timestampMs:clock()});
+  if(!result.replayed)await automation?.event('PAPER_FILL','Simulated order filled. See paper history.','paper:'+result.orderId).catch(()=>{});
   res.json({...result,dataSource:'MANUAL_SIMULATION'});
  });
  app.post('/api/research/validate',(req,res)=>res.json({valid:true,strategy:validateStrategy(req.body)}));
@@ -155,6 +168,6 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   if(safeError(err))return res.status(400).json({error:err.message});
   res.status(503).json({error:'Operation unavailable; verify current state before retry'});
  });
- app.locals.shutdown=()=>market?.stop();
+ app.locals.shutdown=()=>{automation?.stop();market?.stop();};
  return app;
 }
