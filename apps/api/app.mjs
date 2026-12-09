@@ -1,3 +1,5 @@
+import {SandboxService} from '../../packages/broker-adapters/sandbox.mjs';
+import {NewsStore} from '../../packages/news/index.mjs';
 import express from 'express';
 import {MarketFeed} from '../../packages/market-data/upstox-feed.mjs';
 import {MemorySessions} from './sessions.mjs';
@@ -18,12 +20,14 @@ const integer=(v,zero=false)=>{
 };
 function fields(v,keys){if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k))||keys.some(k=>!Object.hasOwn(v,k)))throw Error('Invalid request fields');return v;}
 const safeError=e=>/^(Invalid |Unknown paper account|Duplicate order|Order ID conflict|Order value limit|Position limit|Insufficient |Paper execution paused|Live execution unavailable|Quote required|Strategy too complex)/.test(e.message);
-export function createApp({store,strategyStore,researchStore,aiConnection,brokerFactory,sessionStore=new MemorySessions(),passwordHash,origin,webDir,clock=Date.now}){
+export function createApp({store,strategyStore,researchStore,aiConnection,brokerFactory,brokerPool,brokerKey,sessionStore=new MemorySessions(),passwordHash,origin,webDir,clock=Date.now}){
  const url=new URL(origin);
  if(url.origin!==origin||!(url.protocol==='https:'||(url.protocol==='http:'&&['127.0.0.1','localhost'].includes(url.hostname))))throw Error('Invalid application origin');
  if(!/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(passwordHash))throw Error('Invalid password hash');
  const [salt,hash]=passwordHash.split(':').map(x=>Buffer.from(x,'hex'));
  const broker=brokerFactory?.(sessionStore);
+ const sandbox=brokerPool&&brokerKey?new SandboxService(brokerPool,brokerKey):null;
+ const news=brokerPool&&broker?new NewsStore(brokerPool,broker):null;
  const market=broker?new MarketFeed({authorize:()=>broker.marketFeedAuthorization()}):null;
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
  let failures=0,windowEnd=0,loginBusy=false,backtestBusy=false;
@@ -70,6 +74,15 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   if(!await sessionStore.valid(token))return res.status(401).json({error:'Authentication required'});
   req.sessionToken=token;next();
  });
+ app.get('/api/sandbox/status',async(req,res)=>res.json(sandbox?await sandbox.status():{configured:false,available:false,liveExecution:false}));
+ if(sandbox){
+  app.post('/api/sandbox/setup',async(req,res)=>res.json(await sandbox.setup(fields(req.body,['token']).token)));
+  app.get('/api/sandbox/commands',async(req,res)=>res.json(await sandbox.list()));
+  app.post('/api/sandbox/commands',async(req,res)=>res.json(await sandbox.submit(fields(req.body,['id','action','targetId','input']))));
+  app.post('/api/sandbox/review',async(req,res)=>{const v=fields(req.body,['id','confirmation']);res.json(await sandbox.review(v.id,v.confirmation));});
+ }
+ app.get('/api/news',async(req,res)=>res.json(news?await news.list():[]));
+ app.post('/api/news/refresh',async(req,res)=>{if(!news)return res.status(503).json({error:'News provider unavailable'});res.json(await news.refresh(fields(req.body,['instruments']).instruments));});
  app.get('/api/market/status',(req,res)=>res.json(market?market.snapshot():{state:'UNAVAILABLE',quotes:[],instruments:[],executionAllowed:false}));
  app.post('/api/market/start',(req,res)=>{if(!market)return res.status(503).json({error:'Broker connection unavailable'});res.json(market.start(fields(req.body,['instruments']).instruments));});
  app.post('/api/market/stop',(req,res)=>res.json(market?market.stop():{state:'UNAVAILABLE',quotes:[],instruments:[]}));

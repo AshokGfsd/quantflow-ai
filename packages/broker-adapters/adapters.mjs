@@ -53,6 +53,10 @@ export class BrokerAdapter {
   const redact=value=>Array.isArray(value)?value.map(redact):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).filter(([k])=>!/(token|secret|password|api_key|email|phone)/i.test(k)).map(([k,v])=>[k,redact(v)])):value;
   return redact(r.data);
  }
+ async news(config,token,{keys}){
+  if(this.provider!=='upstox'||!Array.isArray(keys)||keys.length<1||keys.length>30||keys.some(k=>typeof k!=='string'||!/^NSE_EQ\|[A-Z0-9]{12}$/.test(k)))throw Error('Invalid news instrument keys');
+  return this.request('/v2/news?'+new URLSearchParams({category:'instrument_keys',instrument_keys:keys.join(','),page_number:'1',page_size:'50'}),{headers:this.headers(config,token)});
+ }
  async historical(config,token,input){
   const {instrument,from,to,interval}=input;
   const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
