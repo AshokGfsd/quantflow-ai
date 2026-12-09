@@ -21,7 +21,7 @@ const integer=(v,zero=false)=>{
 };
 function fields(v,keys){if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k))||keys.some(k=>!Object.hasOwn(v,k)))throw Error('Invalid request fields');return v;}
 const safeError=e=>/^(Invalid |Unknown paper account|Duplicate order|Order ID conflict|Order value limit|Position limit|Insufficient |Paper execution paused|Live execution unavailable|Quote required|Strategy too complex)/.test(e.message);
-export function createApp({store,strategyStore,researchStore,aiConnection,brokerFactory,brokerPool,brokerKey,sessionStore=new MemorySessions(),automationEnabled=false,passwordHash,origin,webDir,clock=Date.now}){
+export function createApp({store,strategyStore,researchStore,aiConnection,brokerFactory,brokerPool,brokerKey,sessionStore=new MemorySessions(),automationEnabled=false,notifier,passwordHash,origin,webDir,clock=Date.now}){
  const url=new URL(origin);
  if(url.origin!==origin||!(url.protocol==='https:'||(url.protocol==='http:'&&['127.0.0.1','localhost'].includes(url.hostname))))throw Error('Invalid application origin');
  if(!/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(passwordHash))throw Error('Invalid password hash');
@@ -30,7 +30,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const sandbox=brokerPool&&brokerKey?new SandboxService(brokerPool,brokerKey):null;
  const news=brokerPool&&broker?new NewsStore(brokerPool,broker):null;
  const market=broker?new MarketFeed({authorize:()=>broker.marketFeedAuthorization()}):null;
- const automation=brokerPool?new AutomationControl({pool:brokerPool,store,strategies:strategyStore,broker,ai:aiConnection,market,clock}):null;
+ const automation=brokerPool?new AutomationControl({pool:brokerPool,store,strategies:strategyStore,broker,ai:aiConnection,market,notifier,clock}):null;
  if(automationEnabled)automation?.start();
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
  let failures=0,windowEnd=0,loginBusy=false,backtestBusy=false;
@@ -78,6 +78,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   req.sessionToken=token;next();
  });
  if(automation){
+  app.get('/api/automation/telegram',async(req,res)=>res.json(notifier?await notifier.status():{configured:false}));
   app.get('/api/automation/status',async(req,res)=>res.json(await automation.status()));
   app.post('/api/automation/schedule',async(req,res)=>res.json(await automation.configure(fields(req.body,['enabled','reportTime']))));
   app.get('/api/automation/events',async(req,res)=>res.json(await automation.events()));

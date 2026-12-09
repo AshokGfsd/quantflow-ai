@@ -150,3 +150,15 @@ jobs:
             docker compose --env-file runtime/core/config.env -f docker-compose.core.yml ps
             docker compose --env-file runtime/core/config.env -f docker-compose.core.yml down -v
           fi
+  sentiment-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: services/finbert
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v test_sentiment.py

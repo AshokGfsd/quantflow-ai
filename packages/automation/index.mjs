@@ -7,7 +7,7 @@ export function scheduleWindow(now,time){
  return {day:localDate.format(new Date(now)),due:localClock.format(new Date(now))>=time};
 }
 export class AutomationControl {
- constructor({pool,store,strategies,broker,ai,market,clock=Date.now}){Object.assign(this,{pool,store,strategies,broker,ai,market,clock});this.busy=false;this.timer=null;}
+ constructor({pool,store,strategies,broker,ai,market,notifier,clock=Date.now}){Object.assign(this,{pool,store,strategies,broker,ai,market,notifier,clock});this.busy=false;this.timer=null;}
  async preferences(){const [[r]]=await this.pool.execute('SELECT enabled,report_time FROM automation_preferences WHERE id=1');return {enabled:Boolean(r?.enabled),reportTime:r?.report_time||'16:00',timezone:'Asia/Kolkata'};}
  async configure(v){if(!v||typeof v.enabled!=='boolean'||typeof v.reportTime!=='string'||!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(v.reportTime))throw Error('Invalid report schedule');await this.pool.execute('INSERT INTO automation_preferences (id,enabled,report_time) VALUES (1,?,?) ON DUPLICATE KEY UPDATE enabled=?,report_time=?',[v.enabled,v.reportTime,v.enabled,v.reportTime]);return this.preferences();}
  async event(kind,message,id=randomUUID()){await this.pool.execute('INSERT IGNORE INTO automation_events (event_id,kind,message) VALUES (?,?,?)',[id,kind,message]);}
@@ -38,7 +38,7 @@ export class AutomationControl {
   }catch(e){await c.rollback();throw e;}finally{c.release();}
  }
  async reports(){const [rows]=await this.pool.execute('SELECT report FROM automation_reports ORDER BY report_day DESC LIMIT 90');return rows.map(r=>typeof r.report==='string'?JSON.parse(r.report):r.report);}
- async tick(){if(this.busy)return;this.busy=true;try{const p=await this.preferences();if(p.enabled&&scheduleWindow(this.clock(),p.reportTime).due)await this.report(this.clock(),true);}finally{this.busy=false;}}
+ async tick(){if(this.busy)return;this.busy=true;try{const p=await this.preferences();if(p.enabled&&scheduleWindow(this.clock(),p.reportTime).due)await this.report(this.clock(),true);await this.notifier?.tick();}finally{this.busy=false;}}
  start(){if(this.timer)return;this.timer=setInterval(()=>void this.tick().catch(()=>{}),30000);this.timer.unref?.();void this.tick().catch(()=>{});}
  stop(){clearInterval(this.timer);this.timer=null;}
 }

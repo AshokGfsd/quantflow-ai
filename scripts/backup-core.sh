@@ -26,12 +26,16 @@ keys={"QF_ORIGIN","QF_AI_ORIGIN","QF_PASSWORD_HASH","QF_DB_ROOT_PASSWORD","QF_DB
 seen={}
 for line in open(sys.argv[1],encoding="utf8"):
     k,sep,v=line.rstrip("\n").partition("=")
-    if not sep or k not in keys or k in seen: raise SystemExit("Invalid backup configuration")
+    if not sep or k not in keys|{"QF_TELEGRAM_TOKEN","QF_TELEGRAM_CHAT_ID"} or k in seen: raise SystemExit("Invalid backup configuration")
     seen[k]=v
-if set(seen)!=keys: raise SystemExit("Missing backup configuration")
+if not keys.issubset(seen): raise SystemExit("Missing backup configuration")
 for k,v in seen.items():
     if k in ("QF_ORIGIN","QF_AI_ORIGIN"):
         if not (re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?",v) or k=="QF_ORIGIN" and v=="http://127.0.0.1:4000" or k=="QF_AI_ORIGIN" and not v): raise SystemExit("Invalid origin")
+    elif k=="QF_TELEGRAM_TOKEN":
+        if not re.fullmatch(r"[0-9]{5,20}:[A-Za-z0-9_-]{20,100}",v): raise SystemExit("Invalid Telegram token")
+    elif k=="QF_TELEGRAM_CHAT_ID":
+        if not re.fullmatch(r"-?[1-9][0-9]{0,19}",v): raise SystemExit("Invalid Telegram destination")
     elif k=="QF_PASSWORD_HASH":
         if not re.fullmatch(r"[a-f0-9]{32}:[a-f0-9]{128}",v): raise SystemExit("Invalid hash")
     elif k=="QF_CORE_PORT":

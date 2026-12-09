@@ -82,6 +82,8 @@ services:
       QF_AI_ORIGIN: ${QF_AI_ORIGIN:-}
       QF_AI_ENCRYPTION_KEY: ${QF_AI_ENCRYPTION_KEY:?required}
       QF_BROKER_ENCRYPTION_KEY: ${QF_BROKER_ENCRYPTION_KEY:?required}
+      QF_TELEGRAM_TOKEN: ${QF_TELEGRAM_TOKEN:-}
+      QF_TELEGRAM_CHAT_ID: ${QF_TELEGRAM_CHAT_ID:-}
       QF_CONTAINER_MODE: "1"
     volumes:
       - ./runtime/core/tls/ca.pem:/cert/ca.pem:ro
