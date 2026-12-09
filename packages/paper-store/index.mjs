@@ -1,3 +1,4 @@
+import {optionalRiskAmount,checkPortfolioEntry} from './portfolio-risk.mjs';
 import {validatePending,pendingId,pendingView,pendingFillId,evaluatePending,observedQuote,terminal} from './pending.mjs';
 import {reconcileAccount} from './accounting.mjs';
 import {validateRiskLimits,indiaDayBounds,checkEntryRisk} from '../decision-engine/risk.mjs';
@@ -25,7 +26,9 @@ async function lockedAccount(c,id){
  return rows[0];
 }
 export class MysqlPaperStore {
- constructor(pool,{clock=Date.now}={}){this.pool=pool;this.clock=clock;}
+ #marketSnapshot=()=>null;
+ constructor(pool,{clock=Date.now,marketSnapshot=()=>null}={}){this.pool=pool;this.clock=clock;this.bindMarketSnapshot(marketSnapshot);}
+ bindMarketSnapshot(fn){if(typeof fn!=='function')throw Error('Invalid market snapshot provider');this.#marketSnapshot=fn;}
  async createAccount(id,cash,limits){
   identifier(id,64);const money=amount(cash,true);
   await this.pool.execute('INSERT INTO paper_accounts (id,initial_cash,cash,max_order_value,max_position_quantity,max_quote_age_ms) VALUES (?,?,?,?,?,?)',[id,money,money,amount(limits.maxOrderValue),amount(limits.maxPositionQuantity),positiveMs(limits.maxQuoteAgeMs)]);
@@ -51,11 +54,12 @@ export class MysqlPaperStore {
    await lockedAccount(c,id);
    const [[r]]=await c.execute('SELECT * FROM paper_risk_limits WHERE account_id=?',[id]);
    const [[loss]]=await c.execute('SELECT max_realized_loss FROM paper_daily_loss_limits WHERE account_id=?',[id]);
-   return r?{maxDailyRealizedLoss:loss?String(loss.max_realized_loss):null,maxDailyOrders:Number(r.max_daily_orders),maxOpenPositions:Number(r.max_open_positions),maxGrossCost:String(r.max_gross_cost),maxDailyBuyValue:String(r.max_daily_buy_value)}:null;
+   const [[extra]]=await c.execute('SELECT max_instrument_cost,max_open_loss FROM paper_portfolio_limits WHERE account_id=?',[id]);
+   return r?{maxInstrumentCost:extra?.max_instrument_cost==null?null:String(extra.max_instrument_cost),maxOpenUnrealizedLoss:extra?.max_open_loss==null?null:String(extra.max_open_loss),maxDailyRealizedLoss:loss?String(loss.max_realized_loss):null,maxDailyOrders:Number(r.max_daily_orders),maxOpenPositions:Number(r.max_open_positions),maxGrossCost:String(r.max_gross_cost),maxDailyBuyValue:String(r.max_daily_buy_value)}:null;
   });
  }
  async setRisk(id,raw){
-  identifier(id,64);const {maxDailyRealizedLoss,...base}=raw??{};const v=validateRiskLimits(base);
+  identifier(id,64);const {maxDailyRealizedLoss,maxInstrumentCost,maxOpenUnrealizedLoss,...base}=raw??{};optionalRiskAmount(maxInstrumentCost);optionalRiskAmount(maxOpenUnrealizedLoss);const v=validateRiskLimits(base);
   if(maxDailyRealizedLoss!==undefined&&maxDailyRealizedLoss!==null&&(typeof maxDailyRealizedLoss!=='string'||!/^[1-9][0-9]{0,17}$/.test(maxDailyRealizedLoss)))throw Error('Invalid daily realized loss limit');
   await transaction(this.pool,async c=>{
    await lockedAccount(c,id);
@@ -63,6 +67,12 @@ export class MysqlPaperStore {
    await c.execute('INSERT INTO paper_risk_limits (account_id,max_daily_orders,max_open_positions,max_gross_cost,max_daily_buy_value) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE max_daily_orders=?,max_open_positions=?,max_gross_cost=?,max_daily_buy_value=?',[id,...args,...args]);
    if(maxDailyRealizedLoss===null)await c.execute('DELETE FROM paper_daily_loss_limits WHERE account_id=?',[id]);
    else if(maxDailyRealizedLoss!==undefined)await c.execute('INSERT INTO paper_daily_loss_limits(account_id,max_realized_loss) VALUES (?,?) ON DUPLICATE KEY UPDATE max_realized_loss=?',[id,maxDailyRealizedLoss,maxDailyRealizedLoss]);
+   if(maxInstrumentCost!==undefined||maxOpenUnrealizedLoss!==undefined){
+    const [[prior]]=await c.execute('SELECT max_instrument_cost,max_open_loss FROM paper_portfolio_limits WHERE account_id=?',[id]);
+    const cost=maxInstrumentCost===undefined?prior?.max_instrument_cost??null:maxInstrumentCost,loss=maxOpenUnrealizedLoss===undefined?prior?.max_open_loss??null:maxOpenUnrealizedLoss;
+    if(cost===null&&loss===null)await c.execute('DELETE FROM paper_portfolio_limits WHERE account_id=?',[id]);
+    else await c.execute('INSERT INTO paper_portfolio_limits(account_id,max_instrument_cost,max_open_loss) VALUES (?,?,?) ON DUPLICATE KEY UPDATE max_instrument_cost=?,max_open_loss=?',[id,cost,loss,cost,loss]);
+   }
   });return this.getRisk(id);
  }
  async history(id,{all=false}={}){
@@ -106,6 +116,7 @@ export class MysqlPaperStore {
      if(!risk||!loss)throw Error('Invalid operation: complete paper risk required');
     }else if(member)throw Error('Invalid operation: disarm paper strategy before manually trading its instrument');
    }else if(auto)throw Error('Invalid automatic paper account');
+   let portfolioGuard=null;
    if(order.side==='BUY'){
     const [[r]]=await c.execute('SELECT * FROM paper_risk_limits WHERE account_id=?',[id]);
     if(r){
@@ -115,10 +126,13 @@ export class MysqlPaperStore {
      const book=await reconcileAccount(c,id,a,now);
      const [[loss]]=await c.execute('SELECT max_realized_loss FROM paper_daily_loss_limits WHERE account_id=?',[id]);
      if(loss&&BigInt(book.dailyRealizedPnlPaise)<=-BigInt(loss.max_realized_loss))throw Error('Invalid operation: daily realized loss limit reached');
+     const [[extra]]=await c.execute('SELECT max_instrument_cost,max_open_loss FROM paper_portfolio_limits WHERE account_id=?',[id]);
+     if(extra)portfolioGuard={limits:extra,book,instrument:order.instrument,quantity:order.quantity,price:q.price,fee};
      checkEntryRisk({limits:{maxDailyOrders:Number(r.max_daily_orders),maxOpenPositions:Number(r.max_open_positions),maxGrossCost:String(r.max_gross_cost),maxDailyBuyValue:String(r.max_daily_buy_value)},side:order.side,orderValue:q.price*order.quantity,held,openPositions:Number(count.positions),grossCost:BigInt(book.openCostPaise)+fee,dailyOrders:Number(daily.orders),dailyBuyValue:BigInt(daily.buy_value)});
     }
    }
    if(auto||pending){(auto??pending).check();now=this.clock();}
+   if(portfolioGuard)checkPortfolioEntry({...portfolioGuard,feed:this.#marketSnapshot(),now:this.clock()});
    const next=executePaper({cash:BigInt(a.cash),positions:new Map([[order.instrument,held]]),processed:new Set(),halted:Boolean(a.halted)},order,q,{maxOrderValue:BigInt(a.max_order_value),maxPositionQuantity:BigInt(a.max_position_quantity),maxQuoteAgeMs:Number(a.max_quote_age_ms)},now);
    const after=next.positions.get(order.instrument)??0n;
    const cashAfter=amount(next.cash,true),positionAfter=amount(after,true);

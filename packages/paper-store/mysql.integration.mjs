@@ -46,3 +46,15 @@ test('pending stop trigger persists, insufficient capital does not mutate progre
  await s.createPending(id,raw);t+=1000;assert.equal((await s.evaluatePending(id,raw.id,feed)).order.state,'TRIGGERED');t+=1000;await assert.rejects(s.evaluatePending(id,raw.id,feed),/Insufficient virtual funds/);assert.equal((await s.listPending(id))[0].filledQuantity,'0');
  await s.setHalted(id,true);await assert.rejects(s.evaluatePending(id,raw.id,feed),/paused/);t+=60000;assert.equal((await s.listPending(id))[0].state,'EXPIRED');assert.equal((await s.history(id)).length,0);
 });
+
+test('portfolio concentration and mark-dependent entry guards persist and fail closed without blocking exits',async()=>{
+ const id=await account(),s=new MysqlPaperStore(pool,{clock:()=>now,marketSnapshot:()=>({state:'CONNECTED',quotes:[{instrument:'TEST',pricePaise:'90',lastTradeAt:now,receivedAt:now,stale:false}]})});
+ const limits={maxDailyOrders:20,maxOpenPositions:10,maxGrossCost:'10000',maxDailyBuyValue:'10000',maxInstrumentCost:'250',maxOpenUnrealizedLoss:'25'};
+ await s.setRisk(id,limits);assert.equal((await s.getRisk(id)).maxInstrumentCost,'250');
+ await s.execute(id,order('first',2n),quote);
+ await assert.rejects(s.execute(id,order('concentration'),quote),/concentration/);
+ await s.setRisk(id,{...limits,maxInstrumentCost:'1000'});await assert.rejects(s.execute(id,order('loss'),quote),/unrealized loss/);
+ await assert.rejects(store.execute(id,order('no-marks'),quote),/fresh observed marks/);
+ await store.execute(id,order('exit',2n,'SELL'),quote);assert.equal((await s.snapshot(id)).cash,'10000');
+ await s.setRisk(id,{...limits,maxOpenUnrealizedLoss:null,maxInstrumentCost:null});assert.equal((await s.getRisk(id)).maxOpenUnrealizedLoss,null);
+});

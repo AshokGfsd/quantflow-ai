@@ -41,6 +41,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const sandbox=brokerPool&&brokerKey?new SandboxService(brokerPool,brokerKey):null;
  const news=brokerPool&&broker?new NewsStore(brokerPool,broker):null;
  const market=broker?new MarketFeed({authorize:()=>broker.marketFeedAuthorization()}):null;
+ store.bindMarketSnapshot?.(()=>market?.snapshot()??null);
  const automation=brokerPool?new AutomationControl({pool:brokerPool,store,strategies:strategyStore,broker,ai:aiConnection,market,notifier,clock}):null;
  const runner=brokerPool&&broker&&market&&strategyStore?new PaperRunner({pool:brokerPool,store,strategies:strategyStore,broker,market,event:automation?.event.bind(automation),clock}):null;
  if(automationEnabled){automation?.start();runner?.start();}
