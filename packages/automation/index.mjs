@@ -20,21 +20,25 @@ export class AutomationControl {
   const feed=this.market?.snapshot(),published=strategies.filter(s=>!s.archived&&s.state==='PUBLISHED_PAPER').length;
   return {mode:account?.halted?'EMERGENCY_STOP':schedule.enabled?'RESEARCH':'STOPPED',liveExecution:false,automaticOrderExecution:false,schedule,checks:[{name:'Database and paper account',ok:Boolean(account)},{name:'Paper entries enabled',ok:Boolean(account&&!account.halted)},{name:'Paper risk limits',ok:Boolean(risks)},{name:'Published paper strategies',ok:published>0},{name:'Broker token present and unexpired',ok:Boolean(brokers?.some(b=>b.authorized))},{name:'Fresh observed quotes',ok:Boolean(feed?.state==='CONNECTED'&&feed.quotes.length&&feed.quotes.every(q=>!q.stale))},{name:'AI gateway reachable',ok:Boolean(ai?.reachable)}],liveBlockers:['No live execution adapter enabled','Actual broker permissions and static outbound IP unverified','Exchange calendar, reconciliation and compliance gates not certified','Owner live authorization absent']};
  }
- async report(now=this.clock()){
+ async report(now=this.clock(),scheduled=false){
   const {day}=scheduleWindow(now,'00:00'),[start,end]=indiaDayBounds(now),c=await this.pool.getConnection();
   try{
    await c.beginTransaction();
-   const [[existing]]=await c.execute('SELECT report FROM automation_reports WHERE report_day=?',[day]);if(existing){await c.commit();return typeof existing.report==='string'?JSON.parse(existing.report):existing.report;}
+   await c.execute('INSERT IGNORE INTO automation_preferences (id) VALUES (1)');
+   await c.execute('SELECT id FROM automation_preferences WHERE id=1 FOR UPDATE');
+   const [[existing]]=await c.execute('SELECT report FROM automation_reports WHERE report_day=?',[day]);
+   const prior=existing?(typeof existing.report==='string'?JSON.parse(existing.report):existing.report):null;
+   if(scheduled&&prior?.scheduled){await c.commit();return prior;}
    const [[a]]=await c.execute("SELECT cash,halted FROM paper_accounts WHERE id='owner' FOR UPDATE");
    const [[d]]=await c.execute("SELECT COUNT(*) AS fills,COALESCE(SUM(CASE WHEN side='BUY' THEN CAST(quantity AS DECIMAL(40,0))*price ELSE 0 END),0) AS buys,COALESCE(SUM(CASE WHEN side='SELL' THEN CAST(quantity AS DECIMAL(40,0))*price ELSE 0 END),0) AS sells FROM paper_fills WHERE account_id='owner' AND executed_at_ms>=? AND executed_at_ms<?",[String(Math.max(0,start)),String(end)]);
-   const report={day,timezone:'Asia/Kolkata',generatedAt:new Date(now).toISOString(),mode:'PAPER',accountConfigured:Boolean(a),cashPaise:a?String(a.cash):null,fillCount:Number(d.fills),buyNotionalPaise:String(d.buys),sellNotionalPaise:String(d.sells),markToMarketAvailable:false};
-   await c.execute('INSERT IGNORE INTO automation_reports (report_day,report) VALUES (?,?)',[day,JSON.stringify(report)]);
+   const report={day,scheduled:scheduled||Boolean(prior?.scheduled),timezone:'Asia/Kolkata',generatedAt:new Date(now).toISOString(),mode:'PAPER',accountConfigured:Boolean(a),cashPaise:a?String(a.cash):null,fillCount:Number(d.fills),buyNotionalPaise:String(d.buys),sellNotionalPaise:String(d.sells),markToMarketAvailable:false};
+   await c.execute('INSERT INTO automation_reports (report_day,report) VALUES (?,?) ON DUPLICATE KEY UPDATE report=?',[day,JSON.stringify(report),JSON.stringify(report)]);
    await c.execute('INSERT IGNORE INTO automation_events (event_id,kind,message) VALUES (?,?,?)',['report:'+day,'DAILY_REPORT','Daily paper activity report is available. No marked profit or loss is inferred.']);
    await c.commit();return report;
   }catch(e){await c.rollback();throw e;}finally{c.release();}
  }
  async reports(){const [rows]=await this.pool.execute('SELECT report FROM automation_reports ORDER BY report_day DESC LIMIT 90');return rows.map(r=>typeof r.report==='string'?JSON.parse(r.report):r.report);}
- async tick(){if(this.busy)return;this.busy=true;try{const p=await this.preferences();if(p.enabled&&scheduleWindow(this.clock(),p.reportTime).due)await this.report();}finally{this.busy=false;}}
+ async tick(){if(this.busy)return;this.busy=true;try{const p=await this.preferences();if(p.enabled&&scheduleWindow(this.clock(),p.reportTime).due)await this.report(this.clock(),true);}finally{this.busy=false;}}
  start(){if(this.timer)return;this.timer=setInterval(()=>void this.tick().catch(()=>{}),30000);this.timer.unref?.();void this.tick().catch(()=>{});}
  stop(){clearInterval(this.timer);this.timer=null;}
 }

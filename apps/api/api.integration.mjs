@@ -13,7 +13,7 @@ async function request(path,method='GET',body,cookies=cookie,requestOrigin=origi
  const r=await fetch(base+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
  return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')};
 }
-before(async()=>{await migratePaper(pool);const app=createApp({store,strategyStore:new StrategyStore(pool),passwordHash:await hashPassword(password),origin});server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));base='http://127.0.0.1:'+server.address().port;});
+before(async()=>{await migratePaper(pool);const app=createApp({store,strategyStore:new StrategyStore(pool),brokerPool:pool,passwordHash:await hashPassword(password),origin});server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));base='http://127.0.0.1:'+server.address().port;});
 after(async()=>{if(server)await new Promise(r=>server.close(r));await pool.end();});
 test('authenticated API lifecycle and real MySQL persistence',async()=>{
  assert.equal((await request('/api/paper/account')).status,401);
@@ -39,6 +39,15 @@ test('authenticated API lifecycle and real MySQL persistence',async()=>{
  assert.equal((await request(path+'/versions')).body.length,2);
  assert.equal((await request(path+'/archive','POST',{expectedVersion:2,archived:true})).body.archived,true);
  assert.equal((await request(path+'/publish','POST',{expectedVersion:2})).status,400);
+ const readiness=await request('/api/automation/status');assert.equal(readiness.status,200);assert.equal(readiness.body.liveExecution,false);assert.equal(readiness.body.automaticOrderExecution,false);
+ const schedule=await request('/api/automation/schedule','POST',{enabled:true,reportTime:'16:00'});assert.equal(schedule.body.enabled,true);
+ assert.equal((await request('/api/automation/schedule','POST',{enabled:true,reportTime:'25:00'})).status,400);
+ const report=await request('/api/automation/report','POST',{});assert.equal(report.status,200);assert.equal(report.body.mode,'PAPER');assert.equal(report.body.cashPaise,'9800');assert.equal(report.body.markToMarketAvailable,false);
+ const reports=await request('/api/automation/reports');assert.equal(reports.body.length,1);
+ const events=await request('/api/automation/events');assert.ok(events.body.some(e=>e.kind==='PAPER_FILL'));assert.ok(events.body.some(e=>e.kind==='DAILY_REPORT'));
+ const event=events.body.find(e=>e.kind==='DAILY_REPORT');assert.equal((await request('/api/automation/acknowledge','POST',{id:event.id})).status,200);
+ assert.ok((await request('/api/automation/events')).body.find(e=>e.id===event.id).acknowledged);
+ const stopped=await request('/api/automation/stop','POST',{});assert.equal(stopped.status,200);assert.equal(stopped.body.mode,'EMERGENCY_STOP');assert.equal(stopped.body.schedule.enabled,false);
  const loggedOut=await request('/api/logout','POST',{});assert.equal(loggedOut.status,200);
  assert.equal((await request('/api/session')).status,401);
 });
