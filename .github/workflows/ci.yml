@@ -13,7 +13,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --ignore-scripts --no-package-lock
+      - run: npm ci --ignore-scripts
       - run: npm test
   mysql-integration:
     runs-on: ubuntu-latest
@@ -61,7 +61,7 @@ jobs:
           docker exec "$MYSQL_CONTAINER" cat /var/lib/mysql/ca.pem > "$RUNNER_TEMP/mysql-ca.pem"
           echo "QF_DB_CA_FILE=$RUNNER_TEMP/mysql-ca.pem" >> "$GITHUB_ENV"
           echo "QF_DB_CI_DEDICATED_CA=1" >> "$GITHUB_ENV"
-      - run: npm install --ignore-scripts --no-package-lock
+      - run: npm ci --ignore-scripts
       - run: npm run test:mysql
       - run: npm run build
       - run: npm run test:api
@@ -107,7 +107,7 @@ jobs:
           docker exec "$MYSQL_CONTAINER" cat /var/lib/mysql/ca.pem > "$RUNNER_TEMP/mysql-ca.pem"
           echo "QF_DB_CA_FILE=$RUNNER_TEMP/mysql-ca.pem" >> "$GITHUB_ENV"
           echo "QF_DB_CI_DEDICATED_CA=1" >> "$GITHUB_ENV"
-      - run: npm install --ignore-scripts --no-package-lock
+      - run: npm ci --ignore-scripts
       - run: npm run test:paper-auto
   ai-gateway:
     runs-on: ubuntu-latest
@@ -165,7 +165,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --ignore-scripts --no-package-lock
+      - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium
       - run: sudo apt-get update -qq && sudo apt-get install -y age
       - run: bash scripts/ci-deployment-smoke.sh
