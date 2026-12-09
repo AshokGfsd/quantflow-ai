@@ -128,7 +128,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: bash -n deploy.sh infrastructure/mysql/init-runtime.sh
+      - run: bash -n deploy.sh infrastructure/mysql/init-runtime.sh scripts/update.sh scripts/update-policy.sh scripts/backup-ai.sh scripts/backup-core.sh
+      - run: bash scripts/test-update-policy.sh
       - name: Validate compose configuration
         env:
           QF_DB_ROOT_PASSWORD: ci-only

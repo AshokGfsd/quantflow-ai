@@ -101,6 +101,10 @@ case "$1" in
     [[ ",$allowed," == *",$2,"* ]] || { echo "Model not in configured allowlist." >&2; exit 1; }
     [[ $(df -Pk . | awk 'NR==2 {print $4}') -ge 5242880 ]] || { echo "Need at least 5 GiB free disk; check model size." >&2; exit 1; }
     ai exec ollama ollama pull "$2";;
+  check-update) exec bash scripts/update.sh check;;
+  update-core|update-ai)
+    role=${1#update-}; shift; exec bash scripts/update.sh "$role" "$@";;
+  backup-ai) shift; exec bash scripts/backup-ai.sh "$@";;
   backup-core|verify-backup|restore-core)
     case "$1" in backup-core) action=backup;; verify-backup) action=verify;; restore-core) action=restore-new;; esac
     shift; exec bash scripts/backup-core.sh "$action" "$@";;
@@ -109,5 +113,5 @@ case "$1" in
   logs-ai) ai logs --tail=100;;
   restart-core) core restart core;;
   restart-ai) ai restart gateway;;
-  *) echo "Usage: bash deploy.sh {core|ai|pair-code|revoke|model-pull TAG|backup-core|verify-backup|restore-core|diagnostics|logs-core|logs-ai|restart-core|restart-ai}"; exit 1;;
+  *) echo "Usage: bash deploy.sh {core|ai|pair-code|revoke|model-pull TAG|backup-core|verify-backup|restore-core|backup-ai|check-update|update-core|update-ai|diagnostics|logs-core|logs-ai|restart-core|restart-ai}"; exit 1;;
 esac
