@@ -30,7 +30,7 @@ Additional successfully completed CI checkpoints:
 | TOTP and persistent authentication throttling | [48306583373](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48306583373) |
 | Controlled update policy | [48306891090](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48306891090) |
 
-Backtest reporting and portfolio/journal commits passed seven of eight configured jobs but exposed mobile overflow in browser smoke ([48307370201](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48307370201), [48307783570](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48307783570)). The subsequent responsive layout fix and expanded browser regression must be verified against the latest CI before installation. A successful older run does not certify a newer commit.
+Backtest reporting and portfolio/journal commits passed seven of eight configured jobs but exposed mobile overflow in browser smoke ([48307370201](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48307370201), [48307783570](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48307783570)). The subsequent responsive layout fix and expanded saved-backtest browser regression passed all eight jobs in [48308368635](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48308368635). Additional changes restore initial capital on saved-run load and add revisioned watchlists and authorized instrument search; consult the latest CI before installation. A successful older run does not certify a newer commit.
 
 ## Implemented and tested boundaries
 

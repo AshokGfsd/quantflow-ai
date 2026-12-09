@@ -20,7 +20,7 @@ See [installation](docs/INSTALLATION.md), [secure AI pairing](docs/AI_PAIRING.md
 
 - React terminal, authenticated Express API, Redis sessions, TLS MySQL and persisted simulated accounts/orders.
 - Versioned strategy drafts, visual builder, deterministic backtesting, historical scanning and paper-entry risk limits.
-- Read-only broker OAuth, authorized historical data and Upstox LTPC quote monitoring; broker access requires user credentials and entitlement verification.
+- Read-only broker OAuth, authorized historical data, Upstox LTPC quote monitoring, instrument search and persistent revisioned watchlists; broker access requires user credentials and entitlement verification.
 - Separate Upstox sandbox command journal and private authorized news ingestion.
 - FastAPI/Ollama pairing, signed requests, model inventory, load/unload, single-prompt benchmark and schema-validated AI strategy draft generation.
 - Offline LightGBM research with chronological train/validation/test partitions and artifact integrity checks.
