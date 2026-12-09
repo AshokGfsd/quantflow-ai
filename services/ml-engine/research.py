@@ -86,12 +86,14 @@ def train(rows,cost_bps):
             "testStartTimestamp":rows[20+test_boundary]["timestamp"],
             "bestIteration":model.best_iteration,"lightgbm":metrics(y[te],pred,net[te]),
             "constantProbabilityBaseline":metrics(y[te],baseline,net[te]),
-            "limitations":"Uncalibrated probabilities; chronological single holdout; no portfolio simulation, fills, walk-forward or deployment approval."}
+            "limitations":"Uncalibrated probabilities; chronological single holdout; no portfolio simulation, actual fills or deployment approval. Walk-forward folds are separate research evaluations."}
     return model,report
 
 def save_run(rows,cost_bps,root):
     root=Path(root);root.mkdir(mode=0o700,parents=True,exist_ok=True)
     model,report=train(rows,cost_bps)
+    from walk_forward import walk_forward
+    report['walkForward']=walk_forward(rows,cost_bps)
     run_id=str(uuid.uuid4())
     tmp=Path(tempfile.mkdtemp(prefix=".run-",dir=root))
     try:
