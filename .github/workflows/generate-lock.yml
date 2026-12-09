@@ -1,0 +1,24 @@
+name: Generate dependency lock
+on:
+  push:
+    paths:
+      - '.github/workflows/generate-lock.yml'
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --package-lock-only --ignore-scripts
+      - name: Export generated public-registry lock text
+        run: |
+          node --input-type=module -e 'import fs from "node:fs";const raw=fs.readFileSync("package-lock.json","utf8");const lock=JSON.parse(raw);for(const [k,p] of Object.entries(lock.packages)){if(k&&p.resolved&&!p.resolved.startsWith("https://registry.npmjs.org/"))throw Error("Unexpected registry");}const data=Buffer.from(raw).toString("base64");for(let i=0;i<data.length;i+=1000)console.log("QF_LOCK "+i+" "+data.slice(i,i+1000));'
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --audit-level=high
