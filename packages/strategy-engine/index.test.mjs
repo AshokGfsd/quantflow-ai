@@ -1,0 +1,18 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {validateStrategy,validateCandles,compileStrategy,backtest} from './index.mjs';
+const rows=[100,110,120,80,90].map((p,i)=>({timestamp:i+1,open:p,high:p,low:p,close:p,volume:100}));
+const close={kind:'close'}, constant=value=>({kind:'constant',value});
+const strategy={entry:{left:close,op:'gte',right:constant(100)},exit:{left:close,op:'lt',right:constant(100)},quantity:2,maxOrderValue:10000,feeBps:0,slippageBps:0};
+test('next-bar execution, no lookahead',()=>{const r=backtest(strategy,rows,1000);assert.deepEqual(r.trades.map(t=>[t.side,t.signalTimestamp,t.timestamp,t.price]),[['BUY',1,2,'110'],['SELL',4,5,'90']]);assert.equal(r.netPnl,'-40');assert.equal(r.realizedPnl,'-40');assert.equal(r.losses,1);});
+test('fees and slippage charged',()=>{const r=backtest({...strategy,feeBps:100,slippageBps:100},rows,1000);assert.equal(r.trades[0].price,'112');assert.equal(r.trades[1].price,'89');assert.equal(r.fees,'5');assert.equal(r.netPnl,'-51');});
+test('capital limits reject orders',()=>assert.equal(backtest(strategy,rows,10).trades.length,0));
+test('volume limits reject orders',()=>assert.equal(backtest(strategy,rows.map(c=>({...c,volume:1})),1000).trades.length,0));
+test('invalid operators rejected',()=>assert.throws(()=>validateStrategy({...strategy,entry:{...strategy.entry,op:'eval'}}),/operator/));
+test('unknown fields rejected',()=>assert.throws(()=>validateStrategy({...strategy,code:'alert(1)'}),/schema/));
+test('unordered and malformed candles rejected',()=>{assert.throws(()=>validateCandles([...rows].reverse()),/candle/);assert.throws(()=>validateCandles(rows.map(c=>({...c,low:c.close+1}))),/candle/);});
+test('SMA warmup and cross',()=>{const s={...strategy,entry:{left:close,op:'crossBelow',right:{kind:'sma',period:2}}};const f=compileStrategy(s,rows).entry;assert.equal(f(0),false);assert.equal(f(3),true);});
+test('RSI warmup and upward series',()=>{const s={...strategy,entry:{left:{kind:'rsi',period:2},op:'gte',right:constant(100)}};const f=compileStrategy(s,rows).entry;assert.equal(f(1),false);assert.equal(f(2),true);});
+test('EMA and grouped conditions',()=>{const s={...strategy,entry:{all:[strategy.entry,{left:close,op:'gt',right:{kind:'ema',period:2}}]}};const f=compileStrategy(s,rows).entry;assert.equal(f(0),false);assert.equal(f(2),true);});
+test('future candles cannot change earlier signals',()=>{const s={...strategy,entry:{left:close,op:'gt',right:{kind:'ema',period:2}}};const a=compileStrategy(s,rows),b=compileStrategy(s,rows.map((c,i)=>i===4?{...c,open:999,high:999,low:999,close:999}:c));for(let i=0;i<4;i++)assert.equal(a.entry(i),b.entry(i));});
+test('open position marked, not artificially liquidated',()=>{const r=backtest({...strategy,exit:{left:close,op:'lt',right:constant(0)}},rows,1000);assert.equal(r.openQuantity,'2');assert.equal(r.trades.length,1);assert.equal(r.finalEquity,'960');});

@@ -6,6 +6,6 @@
     "node": ">=22.16.0"
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test packages/paper-engine/index.test.mjs"
+    "test": "node --experimental-strip-types --test packages/*/*.test.mjs"
   }
 }
