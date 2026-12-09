@@ -36,9 +36,16 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByText('Current revision: 1 · PUBLISHED_PAPER')).toBeVisible();
  await page.getByRole('button',{name:'Backtest saved revision'}).click();
  await expect(page.getByLabel('Strategy JSON')).not.toHaveValue('');
+ await page.getByLabel('Initial capital (paise)').fill('100000');
+ await page.getByLabel('OHLCV candle array').fill(JSON.stringify([100,120,80,110].map((p,i)=>({timestamp:1760000000000+i*60000,open:p,high:p,low:p,close:p,volume:100}))));
+ await page.getByRole('button',{name:'Run historical backtest'}).click();
+ await expect(page.getByRole('heading',{name:'Backtest report',exact:true})).toBeVisible();
+ await expect(page.getByRole('img',{name:'Historical candlestick chart'})).toBeVisible();
+ await page.getByRole('button',{name:'Open',exact:true}).first().click();
+ await expect(page.getByRole('button',{name:'Export reproducible run'})).toBeEnabled();
  await page.setViewportSize({width:390,height:844});
  await expect(page.getByRole('heading',{name:'Backtesting',exact:true})).toBeVisible();
- expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
  await page.getByRole('button',{name:'Sign out'}).click();
  await expect(page.getByRole('heading',{name:'Research workspace'})).toBeVisible();
  expect(errors).toEqual([]);

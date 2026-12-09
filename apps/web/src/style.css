@@ -3,3 +3,13 @@
 .table-scroll{overflow-x:auto;max-width:100%}
 
 .chart{margin:20px 0;max-width:100%;background:#0b1320;border:1px solid #29374a;border-radius:8px;padding:12px}.chart figcaption{color:#a0afc0;font-size:13px}.chart svg{display:block;width:100%;height:auto}.chart-grid{stroke:#29374a;fill:none;stroke-width:1}.chart-line{stroke:#81dfcc;stroke-width:2}.candle-up{stroke:#63c9a0;fill:#63c9a0}.candle-down{stroke:#f08a89;fill:#f08a89}
+/* Keep grid tracks and nested scroll containers within the viewport. */
+html,body,#root,.layout{min-width:0;max-width:100%}
+.layout>main,.layout>aside,section,form,label,.metrics>section,.chart,.table-scroll,.operand{min-width:0}
+main{max-width:min(1350px,100%)}
+input,select,textarea{min-width:0;max-width:100%}
+input[type=checkbox]{width:auto}
+.table-scroll{width:100%;overflow-x:auto}
+.chart{width:100%}
+.status{white-space:normal;max-width:100%}
+@media(max-width:760px){.layout,.metrics,.rule{grid-template-columns:minmax(0,1fr)}main{margin:0 auto}aside button{max-width:100%;overflow-wrap:anywhere}section{overflow-wrap:anywhere}}

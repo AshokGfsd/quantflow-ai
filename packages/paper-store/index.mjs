@@ -81,7 +81,7 @@ export class MysqlPaperStore {
    if(existing.length){
     const old=existing[0];
     if(old.instrument!==order.instrument||old.side!==order.side||BigInt(old.quantity)!==order.quantity)throw new Error('Order ID conflict');
-    return receipt(old,true);
+    return receipt({...old,auto_decision_id:auto?order.id:null},true);
    }
    if(!q)throw new Error('Quote required');
    amount(q.price);
@@ -123,7 +123,7 @@ export class MysqlPaperStore {
    await c.execute('INSERT INTO paper_fills (account_id,order_id,instrument,side,quantity,price,cash_after,position_after,quote_timestamp_ms,executed_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?)',[id,...Object.values(row)]);
    await c.execute('INSERT INTO paper_fill_sequence(account_id,order_id) VALUES (?,?)',[id,order.id]);
    if(auto)await c.execute("INSERT INTO paper_auto_decisions(id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report) VALUES (?,?,?,?,?,?,'FILLED',?)",[order.id,auto.strategyId,auto.version,order.instrument,String(auto.report.candleTimestamp),auto.report.decision,JSON.stringify({...auto.report,simulatedFillRecorded:true})]);
-   return receipt(row);
+   return receipt({...row,auto_decision_id:auto?order.id:null});
   });
  }
 }
