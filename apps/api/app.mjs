@@ -1,3 +1,4 @@
+import {decodeTotpSecret,matchedStep} from '../../packages/security/totp.mjs';
 import {PaperRunner} from '../../packages/automation/paper-runner.mjs';
 import {AutomationControl} from '../../packages/automation/index.mjs';
 import {SandboxService} from '../../packages/broker-adapters/sandbox.mjs';
@@ -22,10 +23,11 @@ const integer=(v,zero=false)=>{
 };
 function fields(v,keys){if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k))||keys.some(k=>!Object.hasOwn(v,k)))throw Error('Invalid request fields');return v;}
 const safeError=e=>/^(Invalid |Unknown paper account|Duplicate order|Order ID conflict|Order value limit|Position limit|Insufficient |Paper execution paused|Live execution unavailable|Quote required|Strategy too complex)/.test(e.message);
-export function createApp({store,strategyStore,researchStore,aiConnection,brokerFactory,brokerPool,brokerKey,sessionStore=new MemorySessions(),automationEnabled=false,notifier,passwordHash,origin,webDir,clock=Date.now}){
+export function createApp({store,strategyStore,researchStore,aiConnection,brokerFactory,brokerPool,brokerKey,sessionStore=new MemorySessions(),automationEnabled=false,notifier,totpSecret,passwordHash,origin,webDir,clock=Date.now}){
  const url=new URL(origin);
  if(url.origin!==origin||!(url.protocol==='https:'||(url.protocol==='http:'&&['127.0.0.1','localhost'].includes(url.hostname))))throw Error('Invalid application origin');
  if(!/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(passwordHash))throw Error('Invalid password hash');
+ const totp=totpSecret?decodeTotpSecret(totpSecret):null;
  const [salt,hash]=passwordHash.split(':').map(x=>Buffer.from(x,'hex'));
  const broker=brokerFactory?.(sessionStore);
  const sandbox=brokerPool&&brokerKey?new SandboxService(brokerPool,brokerKey):null;
@@ -35,10 +37,11 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const runner=brokerPool&&broker&&market&&strategyStore?new PaperRunner({pool:brokerPool,store,strategies:strategyStore,broker,market,event:automation?.event.bind(automation),clock}):null;
  if(automationEnabled){automation?.start();runner?.start();}
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
- let failures=0,windowEnd=0,loginBusy=false,backtestBusy=false;
+ let loginBusy=false,backtestBusy=false;
  app.disable('x-powered-by');
  app.use((req,res,next)=>{
   res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
+  if(secure)res.set('Strict-Transport-Security','max-age=31536000');
   if(req.path.startsWith('/api/'))res.set('Cache-Control','no-store');
   if(!['GET','HEAD'].includes(req.method)&&(req.get('origin')!==origin||!req.is('application/json')))return res.status(403).json({error:'Origin or content type rejected'});
   next();
@@ -51,16 +54,17 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   const token=cookies[0].slice(cookieName.length+1);
   return /^[a-f0-9]{64}$/.test(token)?digest(token):null;
  };
- app.get('/api/health',(req,res)=>res.json({service:'ready',mode:'PAPER',liveExecution:false}));
+ app.get('/api/health',(req,res)=>res.json({service:'ready',mode:'PAPER',liveExecution:false,totpRequired:Boolean(totp)}));
  app.post('/api/login',async(req,res)=>{
-  if(clock()>=windowEnd){failures=0;windowEnd=clock()+600000;}
-  if(failures>=5||loginBusy)return res.status(429).json({error:'Login temporarily limited'});
-  const p=req.body?.password;if(typeof p!=='string'||Buffer.byteLength(p)>256||p.length===0)return res.status(400).json({error:'Invalid login'});
+  if(loginBusy)return res.status(429).json({error:'Login temporarily limited'});
+  const p=req.body?.password;if(typeof p!=='string'||Buffer.byteLength(p)>256||p.length===0||Object.keys(req.body).some(k=>!['password','totp'].includes(k)))return res.status(400).json({error:'Invalid login'});
   loginBusy=true;
   try{
+   if(await sessionStore.failures()>=5)return res.status(429).json({error:'Login temporarily limited'});
    const key=await derive(p,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});
-   if(!timingSafeEqual(key,hash)){failures++;return res.status(401).json({error:'Invalid login'});}
-   failures=0;const token=randomBytes(32).toString('hex');
+   const step=totp?matchedStep(totp,req.body.totp,clock()):null;
+   if(!timingSafeEqual(key,hash)||(totp&&(step===null||!await sessionStore.consumeTotp(step)))){await sessionStore.recordFailure();return res.status(401).json({error:'Invalid login'});}
+   await sessionStore.clearFailures();const token=randomBytes(32).toString('hex');
    await sessionStore.replace(digest(token),cookieOptions.maxAge/1000);
    res.cookie(cookieName,token,cookieOptions).json({authenticated:true});
   }finally{loginBusy=false;}

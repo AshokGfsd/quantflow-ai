@@ -1,0 +1,2 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {decodeTotpSecret,codeAt,matchedStep} from './totp.mjs';
+test('RFC 6238 SHA-1 reference vector, six-digit reduction',()=>{const secret=decodeTotpSecret('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ');assert.equal(secret.toString(),'12345678901234567890');assert.equal(codeAt(secret,1),'287082');assert.equal(matchedStep(secret,'287082',59000),1);assert.equal(matchedStep(secret,'287082',180000),null);assert.equal(matchedStep(secret,'bad',59000),null);assert.throws(()=>decodeTotpSecret('INVALID'));});

@@ -77,6 +77,7 @@ services:
       QF_MIGRATE_ON_START: "0"
       QF_REDIS_HOST: redis
       QF_REDIS_PASSWORD: ${QF_REDIS_PASSWORD:?required}
+      QF_TOTP_SECRET: ${QF_TOTP_SECRET:-}
       QF_PASSWORD_HASH: ${QF_PASSWORD_HASH:?required}
       QF_ORIGIN: ${QF_ORIGIN:?required}
       QF_AI_ORIGIN: ${QF_AI_ORIGIN:-}
