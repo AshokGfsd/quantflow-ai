@@ -1,3 +1,4 @@
+import {PaperRunner} from '../../packages/automation/paper-runner.mjs';
 import {AutomationControl} from '../../packages/automation/index.mjs';
 import {SandboxService} from '../../packages/broker-adapters/sandbox.mjs';
 import {NewsStore} from '../../packages/news/index.mjs';
@@ -31,7 +32,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const news=brokerPool&&broker?new NewsStore(brokerPool,broker):null;
  const market=broker?new MarketFeed({authorize:()=>broker.marketFeedAuthorization()}):null;
  const automation=brokerPool?new AutomationControl({pool:brokerPool,store,strategies:strategyStore,broker,ai:aiConnection,market,notifier,clock}):null;
- if(automationEnabled)automation?.start();
+ const runner=brokerPool&&broker&&market&&strategyStore?new PaperRunner({pool:brokerPool,store,strategies:strategyStore,broker,market,event:automation?.event.bind(automation),clock}):null;
+ if(automationEnabled){automation?.start();runner?.start();}
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
  let failures=0,windowEnd=0,loginBusy=false,backtestBusy=false;
  app.disable('x-powered-by');
@@ -79,13 +81,17 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  });
  if(automation){
   app.get('/api/automation/telegram',async(req,res)=>res.json(notifier?await notifier.status():{configured:false}));
-  app.get('/api/automation/status',async(req,res)=>res.json(await automation.status()));
+  app.get('/api/automation/status',async(req,res)=>{const s=await automation.status(),p=runner?await runner.status():{available:false,enabled:false,liveExecution:false};res.json({...s,mode:s.mode==='EMERGENCY_STOP'?s.mode:p.enabled?'PAPER_TRADING':s.mode,automaticOrderExecution:p.enabled,automaticPaper:p});});
+  app.get('/api/automation/paper',async(req,res)=>res.json(runner?await runner.status():{available:false,enabled:false,liveExecution:false}));
+  app.get('/api/automation/paper/decisions',async(req,res)=>res.json(runner?await runner.list():[]));
+  app.post('/api/automation/paper/arm',async(req,res)=>{if(!runner||!automationEnabled)return res.status(503).json({error:'Paper runner unavailable'});res.json(await runner.arm(fields(req.body,['strategyId','version','instrument','confirmation'])));});
+  app.post('/api/automation/paper/disarm',async(req,res)=>{fields(req.body,[]);res.json(runner?await runner.disarm():{available:false,enabled:false});});
   app.post('/api/automation/schedule',async(req,res)=>res.json(await automation.configure(fields(req.body,['enabled','reportTime']))));
   app.get('/api/automation/events',async(req,res)=>res.json(await automation.events()));
   app.post('/api/automation/acknowledge',async(req,res)=>res.json(await automation.acknowledge(fields(req.body,['id']).id)));
   app.get('/api/automation/reports',async(req,res)=>res.json(await automation.reports()));
   app.post('/api/automation/report',async(req,res)=>{fields(req.body,[]);res.json(await automation.report());});
-  app.post('/api/automation/stop',async(req,res)=>{fields(req.body,[]);await automation.configure({enabled:false,reportTime:(await automation.preferences()).reportTime});market?.stop();await store.setHalted('owner',true);await automation.event('EMERGENCY_STOP','Paper execution paused and quote monitoring stopped.').catch(()=>{});res.json(await automation.status());});
+  app.post('/api/automation/stop',async(req,res)=>{fields(req.body,[]);await runner?.disarm();await automation.configure({enabled:false,reportTime:(await automation.preferences()).reportTime});market?.stop();await store.setHalted('owner',true);await automation.event('EMERGENCY_STOP','Paper execution paused and quote monitoring stopped.').catch(()=>{});res.json(await automation.status());});
  }
  app.get('/api/sandbox/status',async(req,res)=>res.json(sandbox?await sandbox.status():{configured:false,available:false,liveExecution:false}));
  if(sandbox){
@@ -100,12 +106,12 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/news/refresh',async(req,res)=>{if(!news)return res.status(503).json({error:'News provider unavailable'});res.json(await news.refresh(fields(req.body,['instruments']).instruments));});
  app.get('/api/market/status',(req,res)=>res.json(market?market.snapshot():{state:'UNAVAILABLE',quotes:[],instruments:[],executionAllowed:false}));
  app.post('/api/market/start',(req,res)=>{if(!market)return res.status(503).json({error:'Broker connection unavailable'});res.json(market.start(fields(req.body,['instruments']).instruments));});
- app.post('/api/market/stop',(req,res)=>res.json(market?market.stop():{state:'UNAVAILABLE',quotes:[],instruments:[]}));
+ app.post('/api/market/stop',async(req,res)=>{await runner?.disarm();res.json(market?market.stop():{state:'UNAVAILABLE',quotes:[],instruments:[]});});
  app.get('/api/brokers',async(req,res)=>res.json(broker?await broker.status():[]));
  if(broker){
-  app.post('/api/brokers/:provider/setup',async(req,res)=>{const v=fields(req.body,['apiKey','apiSecret']);if(req.params.provider==='upstox')market.stop();res.json(await broker.setup(req.params.provider,v));});
-  app.post('/api/brokers/:provider/authorize',async(req,res)=>{if(req.params.provider==='upstox')market.stop();const result=await broker.start(req.params.provider,req.sessionToken);res.cookie((secure?'__Host-':'')+'qf_oauth_'+req.params.provider,result.state,{httpOnly:true,secure,sameSite:'lax',path:'/',maxAge:300000});res.json({url:result.url});});
-  app.post('/api/brokers/:provider/disconnect',async(req,res)=>{if(req.params.provider==='upstox')market.stop();res.json(await broker.disconnect(req.params.provider));});
+  app.post('/api/brokers/:provider/setup',async(req,res)=>{const v=fields(req.body,['apiKey','apiSecret']);if(req.params.provider==='upstox'){await runner?.disarm();market.stop();}res.json(await broker.setup(req.params.provider,v));});
+  app.post('/api/brokers/:provider/authorize',async(req,res)=>{if(req.params.provider==='upstox'){await runner?.disarm();market.stop();}const result=await broker.start(req.params.provider,req.sessionToken);res.cookie((secure?'__Host-':'')+'qf_oauth_'+req.params.provider,result.state,{httpOnly:true,secure,sameSite:'lax',path:'/',maxAge:300000});res.json({url:result.url});});
+  app.post('/api/brokers/:provider/disconnect',async(req,res)=>{if(req.params.provider==='upstox'){await runner?.disarm();market.stop();}res.json(await broker.disconnect(req.params.provider));});
   app.get('/api/brokers/:provider/data/:resource',async(req,res)=>{if(!['profile','funds','holdings','positions'].includes(req.params.resource))throw Error('Invalid broker resource');res.json({provider:req.params.provider,source:'BROKER_READ_ONLY',data:await broker.access(req.params.provider,req.params.resource),retrievedAt:new Date().toISOString()});});
   app.post('/api/brokers/:provider/history',async(req,res)=>res.json(await broker.access(req.params.provider,'historical',fields(req.body,['instrument','from','to','interval']))));
  }
@@ -143,7 +149,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.post('/api/strategies/:id/archive',async(req,res)=>{const v=fields(req.body,['expectedVersion','archived']);res.json(await strategyStore.setArchived(req.params.id,v.expectedVersion,v.archived));});
  }
  app.post('/api/paper/halt',async(req,res)=>{
-  const {halted}=fields(req.body,['halted']);await store.setHalted('owner',halted);await automation?.event(halted?'EMERGENCY_STOP':'PAPER_RESUME',halted?'Paper execution paused.':'Paper execution resumed.').catch(()=>{});res.json(await store.snapshot('owner'));
+  const {halted}=fields(req.body,['halted']);if(halted===true)await runner?.disarm();await store.setHalted('owner',halted);await automation?.event(halted?'EMERGENCY_STOP':'PAPER_RESUME',halted?'Paper execution paused.':'Paper execution resumed.').catch(()=>{});res.json(await store.snapshot('owner'));
  });
  app.post('/api/paper/order',async(req,res)=>{
   const v=fields(req.body,['id','instrument','side','quantity','manualPrice','mode']);
@@ -172,6 +178,6 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   if(safeError(err))return res.status(400).json({error:err.message});
   res.status(503).json({error:'Operation unavailable; verify current state before retry'});
  });
- app.locals.shutdown=()=>{automation?.stop();market?.stop();};
+ app.locals.shutdown=()=>{runner?.stop();automation?.stop();market?.stop();};
  return app;
 }

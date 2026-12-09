@@ -72,6 +72,43 @@ jobs:
           REDIS_CONTAINER: ${{ job.services.redis.id }}
         run: docker exec "$REDIS_CONTAINER" redis-cli CONFIG SET requirepass ephemeral-redis-ci-only
       - run: npm run test:redis
+  paper-automation-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ephemeral-root-ci-only
+          MYSQL_DATABASE: quantflow_test
+          MYSQL_USER: quantflow
+          MYSQL_PASSWORD: ephemeral-ci-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      QF_DB_HOST: 127.0.0.1
+      QF_DB_USER: quantflow
+      QF_DB_PASSWORD: ephemeral-ci-only
+      QF_DB_NAME: quantflow_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Trust disposable MySQL CA from service container
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          docker exec "$MYSQL_CONTAINER" cat /var/lib/mysql/ca.pem > "$RUNNER_TEMP/mysql-ca.pem"
+          echo "QF_DB_CA_FILE=$RUNNER_TEMP/mysql-ca.pem" >> "$GITHUB_ENV"
+          echo "QF_DB_CI_DEDICATED_CA=1" >> "$GITHUB_ENV"
+      - run: npm install --ignore-scripts --no-package-lock
+      - run: npm run test:paper-auto
   ai-gateway:
     runs-on: ubuntu-latest
     timeout-minutes: 10

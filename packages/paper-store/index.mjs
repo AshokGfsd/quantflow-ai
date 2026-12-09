@@ -71,8 +71,8 @@ export class MysqlPaperStore {
    return rows.map(r=>receipt(r));
   });
  }
- async execute(id,input,quote){
-  identifier(id,64);const order=safeOrder(input);const q=quote?{...quote}:null;
+ async execute(id,input,quote,auto=null){
+  identifier(id,64);const order=safeOrder(input);if(order.id.startsWith('auto-')!==Boolean(auto))throw Error('Invalid reserved paper order ID');const q=quote?{...quote}:null;
   return transaction(this.pool,async c=>{
    const a=await lockedAccount(c,id);
    const [existing]=await c.execute('SELECT * FROM paper_fills WHERE account_id = ? AND order_id = ?',[id,order.id]);
@@ -85,7 +85,18 @@ export class MysqlPaperStore {
    amount(q.price);
    const [positions]=await c.execute('SELECT quantity FROM paper_positions WHERE account_id = ? AND instrument = ?',[id,order.instrument]);
    const held=positions.length?BigInt(positions[0].quantity):0n;
-   const now=this.clock();
+   let now=this.clock();
+   if(id==='owner'){
+    const [[job]]=await c.execute('SELECT * FROM paper_auto_config WHERE id=1 FOR UPDATE');
+    if(auto){
+     if(!job?.enabled||job.generation!==auto.generation||job.instrument!==order.instrument||job.strategy_id!==auto.strategyId||Number(job.version)!==auto.version||held!==auto.expectedHeld||typeof auto.check!=='function')throw Error('Invalid operation: paper automation disarmed or changed');
+     const [[s]]=await c.execute("SELECT l.current_version,l.archived,r.state FROM strategy_library l JOIN strategy_revisions r ON r.strategy_id=l.id AND r.version=? WHERE l.id=? FOR UPDATE",[auto.version,auto.strategyId]);
+     if(!s||s.archived||Number(s.current_version)!==auto.version||s.state!=='PUBLISHED_PAPER')throw Error('Invalid operation: strategy revision changed');
+     const [[risk]]=await c.execute("SELECT account_id FROM paper_risk_limits WHERE account_id='owner'");
+     const [[loss]]=await c.execute("SELECT account_id FROM paper_daily_loss_limits WHERE account_id='owner'");
+     if(!risk||!loss)throw Error('Invalid operation: complete paper risk required');
+    }else if(job?.enabled&&job.instrument===order.instrument)throw Error('Invalid operation: disarm paper strategy before manually trading its instrument');
+   }else if(auto)throw Error('Invalid automatic paper account');
    if(order.side==='BUY'){
     const [[r]]=await c.execute('SELECT * FROM paper_risk_limits WHERE account_id=?',[id]);
     if(r){
@@ -98,6 +109,7 @@ export class MysqlPaperStore {
      checkEntryRisk({limits:{maxDailyOrders:Number(r.max_daily_orders),maxOpenPositions:Number(r.max_open_positions),maxGrossCost:String(r.max_gross_cost),maxDailyBuyValue:String(r.max_daily_buy_value)},side:order.side,orderValue:q.price*order.quantity,held,openPositions:Number(count.positions),grossCost:BigInt(book.openCostPaise),dailyOrders:Number(daily.orders),dailyBuyValue:BigInt(daily.buy_value)});
     }
    }
+   if(auto){auto.check();now=this.clock();}
    const next=executePaper({cash:BigInt(a.cash),positions:new Map([[order.instrument,held]]),processed:new Set(),halted:Boolean(a.halted)},order,q,{maxOrderValue:BigInt(a.max_order_value),maxPositionQuantity:BigInt(a.max_position_quantity),maxQuoteAgeMs:Number(a.max_quote_age_ms)},now);
    const after=next.positions.get(order.instrument)??0n;
    const cashAfter=amount(next.cash,true),positionAfter=amount(after,true);
@@ -108,6 +120,7 @@ export class MysqlPaperStore {
    const row={order_id:order.id,instrument:order.instrument,side:order.side,quantity:order.quantity.toString(),price:q.price.toString(),cash_after:cashAfter,position_after:positionAfter,quote_timestamp_ms:String(q.timestampMs),executed_at_ms:String(now)};
    await c.execute('INSERT INTO paper_fills (account_id,order_id,instrument,side,quantity,price,cash_after,position_after,quote_timestamp_ms,executed_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?)',[id,...Object.values(row)]);
    await c.execute('INSERT INTO paper_fill_sequence(account_id,order_id) VALUES (?,?)',[id,order.id]);
+   if(auto)await c.execute("INSERT INTO paper_auto_decisions(id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report) VALUES (?,?,?,?,?,?,'FILLED',?)",[order.id,auto.strategyId,auto.version,order.instrument,String(auto.report.candleTimestamp),auto.report.decision,JSON.stringify({...auto.report,simulatedFillRecorded:true})]);
    return receipt(row);
   });
  }

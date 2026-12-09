@@ -23,6 +23,13 @@ export function authUrl(provider,config,redirect,state){
  }
  const u=new URL('https://kite.zerodha.com/connect/login');u.search=new URLSearchParams({v:'3',api_key:config.apiKey,redirect_params:new URLSearchParams({state}).toString()});return u.href;
 }
+export function normalizeCandles(r){
+ if(r.status!=='success'||!Array.isArray(r.data?.candles)||r.data.candles.length>20000)throw Error('Invalid historical response');
+ const paise=v=>{if(typeof v!=='number'||!Number.isFinite(v)||v<=0||v>10000000)throw Error('Invalid candle price');const p=Math.round(v*100);if(Math.abs(v*100-p)>1e-5)throw Error('Invalid sub-paise price');return p;};
+ const candles=r.data.candles.map(c=>{if(!Array.isArray(c)||c.length<6||typeof c[0]!=='string'||!/(Z|[+-]\d{2}:?\d{2})$/.test(c[0]))throw Error('Invalid candle');const [t,o,h,l,cl,v]=c;const row={timestamp:Date.parse(t),open:paise(o),high:paise(h),low:paise(l),close:paise(cl),volume:v};if(!Number.isSafeInteger(row.timestamp)||!Number.isSafeInteger(v)||v<0||row.low>Math.min(row.open,row.close)||row.high<Math.max(row.open,row.close))throw Error('Invalid candle');return row;}).sort((a,b)=>a.timestamp-b.timestamp);
+ if(candles.some((c,i)=>i>0&&c.timestamp===candles[i-1].timestamp))throw Error('Invalid duplicate candles');
+ return candles;
+}
 export class BrokerAdapter {
  constructor(provider,fetcher=fetch){this.provider=providerCheck(provider);this.fetcher=fetcher;}
  async request(path,{method='GET',headers={},body}={}){
@@ -57,6 +64,16 @@ export class BrokerAdapter {
   if(this.provider!=='upstox'||!Array.isArray(keys)||keys.length<1||keys.length>30||keys.some(k=>typeof k!=='string'||!/^NSE_EQ\|[A-Z0-9]{12}$/.test(k)))throw Error('Invalid news instrument keys');
   return this.request('/v2/news?'+new URLSearchParams({category:'instrument_keys',instrument_keys:keys.join(','),page_number:'1',page_size:'50'}),{headers:this.headers(config,token)});
  }
+ async paperContext(config,token,{instrument,date}){
+  if(this.provider!=='upstox'||typeof instrument!=='string'||!/^NSE_EQ\|[A-Z0-9]{12}$/.test(instrument)||typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('Invalid intraday context');
+  const headers=this.headers(config,token);
+  const t=await this.request('/v2/market/timings/'+date,{headers});
+  if(t.status!=='success'||!Array.isArray(t.data))throw Error('Invalid exchange timings');
+  const nse=t.data.filter(x=>x.exchange==='NSE');
+  if(nse.length!==1||!Number.isSafeInteger(nse[0].start_time)||!Number.isSafeInteger(nse[0].end_time))throw Error('Invalid regular NSE timings');
+  const r=await this.request('/v3/historical-candle/intraday/'+encodeURIComponent(instrument)+'/minutes/1',{headers});
+  return {timing:{start:nse[0].start_time,end:nse[0].end_time},candles:normalizeCandles(r)};
+ }
  async historical(config,token,input){
   const {instrument,from,to,interval}=input;
   const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
@@ -67,10 +84,7 @@ export class BrokerAdapter {
   if(up){const [unit,period]=interval==='1d'?['days','1']:['minutes',interval==='1m'?'1':'5'];path='/v3/historical-candle/'+encodeURIComponent(instrument)+'/'+unit+'/'+period+'/'+to+'/'+from;}
   else{const unit={'1m':'minute','5m':'5minute','1d':'day'}[interval];path='/instruments/historical/'+instrument+'/'+unit+'?'+new URLSearchParams({from:from+' 00:00:00',to:to+' 23:59:59'});}
   const r=await this.request(path,{headers:this.headers(config,token)});
-  if(r.status!=='success'||!Array.isArray(r.data?.candles)||r.data.candles.length>20000)throw Error('Invalid historical response');
-  const paise=v=>{if(typeof v!=='number'||!Number.isFinite(v)||v<=0||v>10000000)throw Error('Invalid candle price');const p=Math.round(v*100);if(Math.abs(v*100-p)>1e-5)throw Error('Invalid sub-paise price');return p;};
-  const candles=r.data.candles.map(c=>{if(!Array.isArray(c)||c.length<6||typeof c[0]!=='string'||!/(Z|[+-]\d{2}:?\d{2})$/.test(c[0]))throw Error('Invalid candle');const [t,o,h,l,cl,v]=c;const row={timestamp:Date.parse(t),open:paise(o),high:paise(h),low:paise(l),close:paise(cl),volume:v};if(!Number.isSafeInteger(row.timestamp)||!Number.isSafeInteger(v)||v<0||row.low>Math.min(row.open,row.close)||row.high<Math.max(row.open,row.close))throw Error('Invalid candle');return row;}).sort((a,b)=>a.timestamp-b.timestamp);
-  if(candles.some((c,i)=>i>0&&c.timestamp===candles[i-1].timestamp))throw Error('Invalid duplicate candles');
+  const candles=normalizeCandles(r);
   return {provider:this.provider,instrument,interval,from,to,candles,dataSource:'AUTHORIZED_HISTORICAL',retrievedAt:new Date().toISOString()};
  }
 }
