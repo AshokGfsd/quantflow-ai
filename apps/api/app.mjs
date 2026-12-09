@@ -167,6 +167,14 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.get('/api/research/scans/:id',async(req,res)=>res.json(await researchStore.get(req.params.id)));
   app.post('/api/research/scans',async(req,res)=>{const v=fields(req.body,['strategyId','version','series']);res.status(201).json(await researchStore.scan(v.strategyId,v.version,v.series));});
  }
+ app.get('/api/paper/pending',async(req,res)=>res.json(await store.listPending('owner')));
+ app.post('/api/paper/pending',async(req,res)=>res.json(await store.createPending('owner',req.body)));
+ app.post('/api/paper/pending/:id/cancel',async(req,res)=>{fields(req.body,[]);res.json(await store.cancelPending('owner',req.params.id));});
+ app.post('/api/paper/pending/:id/evaluate',async(req,res)=>{
+  fields(req.body,[]);const result=await store.evaluatePending('owner',req.params.id,()=>market?.snapshot());
+  if(result.fill)await automation?.event('PAPER_FILL','Pending simulated order slice filled.','paper:'+result.fill.orderId).catch(()=>{});
+  res.json(result);
+ });
  app.get('/api/paper/history',async(req,res)=>res.json(await store.history('owner')));
  if(strategyStore){
   app.get('/api/strategies',async(req,res)=>res.json(await strategyStore.list()));

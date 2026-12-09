@@ -61,6 +61,8 @@ export class PaperRunner {
    if(old?.enabled)throw Error('Invalid operation: disarm existing paper automation first');
    const [held]=await c.execute("SELECT instrument FROM paper_positions WHERE account_id='owner'");
    if(held.some(p=>basket.includes(p.instrument)))throw Error('Invalid operation: all selected instruments must be flat before arming');
+   const [pending]=await c.execute("SELECT instrument FROM paper_pending_orders WHERE account_id='owner' AND state IN ('OPEN','TRIGGERED','PARTIALLY_FILLED') AND expires_ms>?",[String(this.clock())]);
+   if(pending.some(p=>basket.includes(p.instrument)))throw Error('Invalid operation: cancel pending orders for selected instruments before arming');
    const [[risk]]=await c.execute("SELECT account_id FROM paper_risk_limits WHERE account_id='owner'");
    const [[loss]]=await c.execute("SELECT account_id FROM paper_daily_loss_limits WHERE account_id='owner'");
    if(!risk||!loss)throw Error('Invalid operation: complete paper risk limits including daily realized loss required');

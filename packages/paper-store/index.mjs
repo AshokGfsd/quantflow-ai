@@ -1,3 +1,4 @@
+import {validatePending,pendingId,pendingView,pendingFillId,evaluatePending,observedQuote,terminal} from './pending.mjs';
 import {reconcileAccount} from './accounting.mjs';
 import {validateRiskLimits,indiaDayBounds,checkEntryRisk} from '../decision-engine/risk.mjs';
 import {executePaper,paperFee} from '../paper-engine/index.ts';
@@ -12,7 +13,7 @@ function safeOrder(order){
  const feeBps=order.feeBps??0;if(!Number.isInteger(feeBps)||feeBps<0||feeBps>1000)throw Error('Invalid simulated fee');
  return {...order,feeBps};
 }
-function receipt(r,replayed=false){return {mode:'PAPER',orderId:r.order_id,instrument:r.instrument,side:r.side,quantity:String(r.quantity),price:String(r.price),cashAfter:String(r.cash_after),positionAfter:String(r.position_after),quoteTimestampMs:String(r.quote_timestamp_ms),executedAtMs:String(r.executed_at_ms),feeBps:Number(r.fee_bps??0),feePaise:String(r.fee_paise??0),dataSource:r.auto_decision_id?'AUTOMATED_OBSERVED_LTPC':'MANUAL_SIMULATION',replayed};}
+function receipt(r,replayed=false){return {mode:'PAPER',orderId:r.order_id,instrument:r.instrument,side:r.side,quantity:String(r.quantity),price:String(r.price),cashAfter:String(r.cash_after),positionAfter:String(r.position_after),quoteTimestampMs:String(r.quote_timestamp_ms),executedAtMs:String(r.executed_at_ms),feeBps:Number(r.fee_bps??0),feePaise:String(r.fee_paise??0),dataSource:r.pending_id?'PENDING_OBSERVED_LTPC':r.auto_decision_id?'AUTOMATED_OBSERVED_LTPC':'MANUAL_SIMULATION',pendingOrderId:r.pending_id??null,replayed};}
 async function transaction(pool,fn){
  const c=await pool.getConnection();
  try{await c.beginTransaction();const result=await fn(c);await c.commit();return result;}
@@ -69,15 +70,17 @@ export class MysqlPaperStore {
   return transaction(this.pool,async c=>{
    await lockedAccount(c,id);
    const limit=all?20001:200;
-   const [rows]=await c.execute("SELECT f.*,d.id AS auto_decision_id,s.seq,k.fee_bps,k.fee_paise FROM paper_fills f LEFT JOIN paper_fill_costs k ON f.account_id=k.account_id AND f.order_id=k.order_id LEFT JOIN paper_auto_decisions d ON f.account_id='owner' AND f.order_id=d.id AND d.state='FILLED' LEFT JOIN paper_fill_sequence s ON f.account_id=s.account_id AND f.order_id=s.order_id WHERE f.account_id=? ORDER BY (s.seq IS NOT NULL) DESC,CASE WHEN s.seq IS NULL THEN f.executed_at_ms ELSE s.seq END DESC,f.order_id DESC LIMIT "+limit,[id]);
+   const [rows]=await c.execute("SELECT f.*,d.id AS auto_decision_id,s.seq,k.fee_bps,k.fee_paise,p.pending_id FROM paper_fills f LEFT JOIN paper_pending_fills p ON f.account_id=p.account_id AND f.order_id=p.order_id LEFT JOIN paper_fill_costs k ON f.account_id=k.account_id AND f.order_id=k.order_id LEFT JOIN paper_auto_decisions d ON f.account_id='owner' AND f.order_id=d.id AND d.state='FILLED' LEFT JOIN paper_fill_sequence s ON f.account_id=s.account_id AND f.order_id=s.order_id WHERE f.account_id=? ORDER BY (s.seq IS NOT NULL) DESC,CASE WHEN s.seq IS NULL THEN f.executed_at_ms ELSE s.seq END DESC,f.order_id DESC LIMIT "+limit,[id]);
    if(all&&rows.length>20000)throw Error('Invalid operation: ledger export exceeds 20,000 fill limit');
    return rows.map(r=>receipt(r));
   });
  }
  async execute(id,input,quote,auto=null){
-  identifier(id,64);const order=safeOrder(input);if(order.id.startsWith('auto-')!==Boolean(auto))throw Error('Invalid reserved paper order ID');const q=quote?{...quote}:null;
-  return transaction(this.pool,async c=>{
-   const a=await lockedAccount(c,id);
+  identifier(id,64);const order=safeOrder(input);
+  if(order.id.startsWith('auto-')!==Boolean(auto)||order.id.startsWith('pend-'))throw Error('Invalid reserved paper order ID');
+  return transaction(this.pool,async c=>this.#executeLocked(c,id,await lockedAccount(c,id),order,quote?{...quote}:null,auto,null));
+ }
+ async #executeLocked(c,id,a,order,q,auto,pending){
    const [existing]=await c.execute('SELECT f.*,k.fee_bps,k.fee_paise FROM paper_fills f LEFT JOIN paper_fill_costs k ON f.account_id=k.account_id AND f.order_id=k.order_id WHERE f.account_id = ? AND f.order_id = ?',[id,order.id]);
    if(existing.length){
     const old=existing[0];
@@ -115,7 +118,7 @@ export class MysqlPaperStore {
      checkEntryRisk({limits:{maxDailyOrders:Number(r.max_daily_orders),maxOpenPositions:Number(r.max_open_positions),maxGrossCost:String(r.max_gross_cost),maxDailyBuyValue:String(r.max_daily_buy_value)},side:order.side,orderValue:q.price*order.quantity,held,openPositions:Number(count.positions),grossCost:BigInt(book.openCostPaise)+fee,dailyOrders:Number(daily.orders),dailyBuyValue:BigInt(daily.buy_value)});
     }
    }
-   if(auto){auto.check();now=this.clock();}
+   if(auto||pending){(auto??pending).check();now=this.clock();}
    const next=executePaper({cash:BigInt(a.cash),positions:new Map([[order.instrument,held]]),processed:new Set(),halted:Boolean(a.halted)},order,q,{maxOrderValue:BigInt(a.max_order_value),maxPositionQuantity:BigInt(a.max_position_quantity),maxQuoteAgeMs:Number(a.max_quote_age_ms)},now);
    const after=next.positions.get(order.instrument)??0n;
    const cashAfter=amount(next.cash,true),positionAfter=amount(after,true);
@@ -128,7 +131,75 @@ export class MysqlPaperStore {
    await c.execute('INSERT INTO paper_fill_sequence(account_id,order_id) VALUES (?,?)',[id,order.id]);
    await c.execute('INSERT INTO paper_fill_costs(account_id,order_id,fee_bps,fee_paise) VALUES (?,?,?,?)',[id,order.id,order.feeBps,String(fee)]);
    if(auto)await c.execute("INSERT INTO paper_auto_decisions(id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report) VALUES (?,?,?,?,?,?,'FILLED',?)",[order.id,auto.strategyId,auto.version,order.instrument,String(auto.report.candleTimestamp),auto.report.decision,JSON.stringify({...auto.report,simulatedFillRecorded:true})]);
-   return receipt({...row,fee_bps:order.feeBps,fee_paise:String(fee),auto_decision_id:auto?order.id:null});
+   if(pending)await c.execute('INSERT INTO paper_pending_fills(account_id,order_id,pending_id) VALUES (?,?,?)',[id,order.id,pending.id]);
+   return receipt({...row,fee_bps:order.feeBps,fee_paise:String(fee),auto_decision_id:auto?order.id:null,pending_id:pending?.id});
+ }
+ async createPending(id,input){
+  identifier(id,64);const v=validatePending(input);
+  return transaction(this.pool,async c=>{
+   const a=await lockedAccount(c,id);
+   const [[existing]]=await c.execute('SELECT * FROM paper_pending_orders WHERE account_id=? AND id=?',[id,v.id]);
+   if(existing){const old=pendingView(existing);for(const k of Object.keys(v))if(old[k]!==v[k])throw Error('Order ID conflict');return old;}
+   if(a.halted)throw Error('Paper execution paused');
+   const now=this.clock();
+   const [[total]]=await c.execute('SELECT COUNT(*) AS n FROM paper_pending_orders WHERE account_id=?',[id]);
+   if(Number(total.n)>=5000)throw Error('Invalid operation: pending order history limit reached');
+   await c.execute("UPDATE paper_pending_orders SET state='EXPIRED' WHERE account_id=? AND state IN ('OPEN','TRIGGERED','PARTIALLY_FILLED') AND expires_ms<=?",[id,String(now)]);
+   const [[count]]=await c.execute("SELECT COUNT(*) AS n FROM paper_pending_orders WHERE account_id=? AND state IN ('OPEN','TRIGGERED','PARTIALLY_FILLED')",[id]);
+   if(Number(count.n)>=20)throw Error('Invalid operation: maximum 20 pending orders');
+   if(id==='owner'){
+    const [[job]]=await c.execute('SELECT * FROM paper_auto_config WHERE id=1 FOR UPDATE');
+    const [members]=job?.enabled?await c.execute('SELECT instrument FROM paper_auto_instruments WHERE config_id=1'):[[]];
+    if(job?.enabled&&(members.length?members.some(r=>r.instrument===v.instrument):job.instrument===v.instrument))throw Error('Invalid operation: disarm paper strategy before creating a pending order for its instrument');
+   }
+   await c.execute('INSERT INTO paper_pending_orders(account_id,id,instrument,side,order_type,quantity,max_slice,threshold_price,fee_bps,slippage_bps,ttl_minutes,created_ms,expires_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',[id,v.id,v.instrument,v.side,v.type,v.quantity,v.maxSlice,v.thresholdPrice,v.feeBps,v.slippageBps,v.ttlMinutes,String(now),String(now+v.ttlMinutes*60000)]);
+   const [[r]]=await c.execute('SELECT * FROM paper_pending_orders WHERE account_id=? AND id=?',[id,v.id]);return pendingView(r);
+  });
+ }
+ async listPending(id){
+  identifier(id,64);return transaction(this.pool,async c=>{
+   await lockedAccount(c,id);
+   await c.execute("UPDATE paper_pending_orders SET state='EXPIRED' WHERE account_id=? AND state IN ('OPEN','TRIGGERED','PARTIALLY_FILLED') AND expires_ms<=?",[id,String(this.clock())]);
+   const [rows]=await c.execute("SELECT * FROM paper_pending_orders WHERE account_id=? ORDER BY (state IN ('OPEN','TRIGGERED','PARTIALLY_FILLED')) DESC,created_ms DESC,id LIMIT 200",[id]);
+   return rows.map(pendingView);
+  });
+ }
+ async cancelPending(id,orderId){
+  identifier(id,64);pendingId(orderId);
+  return transaction(this.pool,async c=>{
+   await lockedAccount(c,id);const [[r]]=await c.execute('SELECT * FROM paper_pending_orders WHERE account_id=? AND id=? FOR UPDATE',[id,orderId]);
+   if(!r)throw Error('Invalid pending order ID');
+   if(!terminal(r.state)){r.state=this.clock()>=Number(r.expires_ms)?'EXPIRED':'CANCELLED';await c.execute('UPDATE paper_pending_orders SET state=? WHERE account_id=? AND id=?',[r.state,id,orderId]);}
+   return pendingView(r);
+  });
+ }
+ async evaluatePending(id,orderId,feed){
+  identifier(id,64);pendingId(orderId);
+  if(typeof feed!=='function')throw Error('Invalid observed feed');
+  return transaction(this.pool,async c=>{
+   const a=await lockedAccount(c,id),[[r]]=await c.execute('SELECT * FROM paper_pending_orders WHERE account_id=? AND id=? FOR UPDATE',[id,orderId]);
+   if(!r)throw Error('Invalid pending order ID');
+   const order=pendingView(r),now=this.clock();
+   const d=evaluatePending(order,feed(),now);
+   if(d.action==='NONE')return {order,reason:d.reason,fill:null};
+   if(d.action==='EXPIRE'){r.state='EXPIRED';await c.execute("UPDATE paper_pending_orders SET state='EXPIRED' WHERE account_id=? AND id=?",[id,orderId]);return {order:pendingView(r),reason:d.reason,fill:null};}
+   if(a.halted)throw Error('Paper execution paused');
+   if(d.action==='TRIGGER'||d.action==='WAIT'){
+    r.last_observed_ms=String(d.quote.lastTradeAt);if(d.action==='TRIGGER')r.state='TRIGGERED';
+    await c.execute('UPDATE paper_pending_orders SET state=?,last_observed_ms=? WHERE account_id=? AND id=?',[r.state,r.last_observed_ms,id,orderId]);
+    return {order:pendingView(r),reason:d.reason,fill:null};
+   }
+   const sequence=order.fillCount+1;
+   const input=safeOrder({id:pendingFillId(orderId,sequence),instrument:order.instrument,side:order.side,quantity:d.quantity,feeBps:order.feeBps,mode:'PAPER'});
+   const quote={instrument:order.instrument,price:d.price,timestampMs:d.quote.lastTradeAt};
+   const fill=await this.#executeLocked(c,id,a,input,quote,null,{id:orderId,check:()=>{
+    const current=this.clock(),q=observedQuote(feed(),order.instrument,current);
+    if(current>=order.expiresAt||!q||q.lastTradeAt!==d.quote.lastTradeAt||q.pricePaise!==d.quote.pricePaise)throw Error('Invalid operation: observed trade changed or expired; evaluate again');
+   }});
+   if(fill.replayed)throw Error('Invalid operation: pending order reconciliation required');
+   r.filled_quantity=String(BigInt(order.filledQuantity)+d.quantity);r.fill_count=sequence;r.last_observed_ms=String(d.quote.lastTradeAt);r.state=r.filled_quantity===order.quantity?'FILLED':'PARTIALLY_FILLED';
+   await c.execute('UPDATE paper_pending_orders SET filled_quantity=?,fill_count=?,last_observed_ms=?,state=? WHERE account_id=? AND id=?',[r.filled_quantity,sequence,r.last_observed_ms,r.state,id,orderId]);
+   return {order:pendingView(r),reason:d.reason,fill};
   });
  }
 }

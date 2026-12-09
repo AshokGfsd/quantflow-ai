@@ -27,3 +27,22 @@ test('FIFO cost and daily realized loss limits reconcile exact fills under accou
 
 test('configured simulated fees reconcile partial FIFO disposal and exact durable receipts',async()=>{const id=await account();const buy={...order('fee-buy',3n),feeBps:100};const a=await store.execute(id,buy,quote);assert.equal(a.feePaise,'3');assert.equal(a.cashAfter,'9697');assert.equal((await store.execute(id,buy,quote)).feePaise,'3');await assert.rejects(store.execute(id,{...buy,feeBps:0},quote),/conflict/);await assert.rejects(store.execute(id,buy,{...quote,price:101n}),/conflict/);const b=await store.execute(id,{...order('fee-sell',1n,'SELL'),feeBps:100},{...quote,price:150n});assert.equal(b.feePaise,'2');const book=await store.accounting(id);assert.equal(book.cashPaise,'9845');assert.equal(book.openCostPaise,'202');assert.equal(book.realizedPnlPaise,'47');assert.equal(book.totalFeesPaise,'5');assert.equal((await store.history(id))[0].feePaise,'2');});
 test('fee-inclusive cost cannot breach gross portfolio risk limit',async()=>{const id=await account();await store.setRisk(id,{maxDailyOrders:10,maxOpenPositions:3,maxGrossCost:'100',maxDailyBuyValue:'1000'});await assert.rejects(store.execute(id,{...order('fee-cap'),feeBps:1},quote),/gross cost/);assert.equal((await store.snapshot(id)).cash,'10000');});
+
+test('pending limit lifecycle: new observations, concurrent evaluation, partial fill, cancel, fee reconciliation',async()=>{
+ const now=Date.parse('2026-12-09T10:00:00+05:30');let t=now;const s=new MysqlPaperStore(pool,{clock:()=>t}),id=await account(),instrument='NSE_EQ|INE002A01018';
+ const raw={id:randomUUID(),instrument,side:'BUY',type:'LIMIT',quantity:'5',maxSlice:'2',thresholdPrice:'100',feeBps:100,slippageBps:0,ttlMinutes:30,mode:'PAPER'};
+ const feed=()=>({state:'CONNECTED',marketStatus:'NORMAL_OPEN',quotes:[{instrument,pricePaise:'100',lastTradeAt:t-100,receivedAt:t,stale:false}]});
+ assert.equal((await s.createPending(id,raw)).state,'OPEN');assert.equal((await s.createPending(id,raw)).id,raw.id);await assert.rejects(s.createPending(id,{...raw,quantity:'6'}),/conflict/);
+ assert.equal((await s.evaluatePending(id,raw.id,feed)).fill,null);
+ t+=1000;const pair=await Promise.all([s.evaluatePending(id,raw.id,feed),s.evaluatePending(id,raw.id,feed)]);assert.equal(pair.filter(x=>x.fill).length,1);assert.equal((await s.listPending(id))[0].filledQuantity,'2');
+ t+=1000;const second=await s.evaluatePending(id,raw.id,feed);assert.equal(second.fill.dataSource,'PENDING_OBSERVED_LTPC');assert.equal(second.order.filledQuantity,'4');assert.equal(second.fill.feePaise,'2');assert.equal((await s.cancelPending(id,raw.id)).state,'CANCELLED');
+ t+=1000;assert.equal((await s.evaluatePending(id,raw.id,feed)).fill,null);assert.equal((await s.accounting(id)).openCostPaise,'404');assert.equal((await s.history(id)).length,2);assert.equal((await s.history(id))[0].pendingOrderId,raw.id);
+ await assert.rejects(s.execute(id,{...order('pend-forged'),instrument}, {instrument,price:100n,timestampMs:t}),/reserved/);
+});
+test('pending stop trigger persists, insufficient capital does not mutate progress, halt and expiry are enforced',async()=>{
+ let t=Date.parse('2026-12-09T10:00:00+05:30');const s=new MysqlPaperStore(pool,{clock:()=>t}),id=await account(50n),instrument='NSE_EQ|INE002A01018';
+ const raw={id:randomUUID(),instrument,side:'BUY',type:'STOP_MARKET',quantity:'1',maxSlice:'1',thresholdPrice:'100',feeBps:0,slippageBps:0,ttlMinutes:1,mode:'PAPER'};
+ const feed=()=>({state:'CONNECTED',marketStatus:'NORMAL_OPEN',quotes:[{instrument,pricePaise:'100',lastTradeAt:t-100,receivedAt:t,stale:false}]});
+ await s.createPending(id,raw);t+=1000;assert.equal((await s.evaluatePending(id,raw.id,feed)).order.state,'TRIGGERED');t+=1000;await assert.rejects(s.evaluatePending(id,raw.id,feed),/Insufficient virtual funds/);assert.equal((await s.listPending(id))[0].filledQuantity,'0');
+ await s.setHalted(id,true);await assert.rejects(s.evaluatePending(id,raw.id,feed),/paused/);t+=60000;assert.equal((await s.listPending(id))[0].state,'EXPIRED');assert.equal((await s.history(id)).length,0);
+});
