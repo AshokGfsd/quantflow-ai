@@ -21,5 +21,5 @@ try {
  const bind=process.env.QF_CONTAINER_MODE==='1'?'0.0.0.0':'127.0.0.1';
  const server=app.listen(port,bind,()=>console.log('QuantFlow paper-only API listening'));
  server.requestTimeout=15000;server.headersTimeout=10000;server.keepAliveTimeout=5000;
- for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>server.close(async()=>{redis?.client.destroy();await pool.end();process.exit(0);}));
+ for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>{app.locals.shutdown();server.close(async()=>{redis?.client.destroy();await pool.end();process.exit(0);});});
 }catch(e){redis?.client.destroy();await pool.end();console.error('Startup failed: verify local configuration and database');process.exitCode=1;}

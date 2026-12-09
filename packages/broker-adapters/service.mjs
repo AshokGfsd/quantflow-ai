@@ -58,6 +58,14 @@ export class BrokerService {
   const [result]=await this.pool.execute('UPDATE broker_connections SET encrypted_token=?,token_expiry_ms=?,flow_hash=NULL WHERE provider=? AND config_id=? AND flow_hash=?',[encrypted,String(expiry),provider,context.id,stateHash]);
   if(result.affectedRows!==1)throw Error('Invalid operation: authorization superseded');
  }
+ async marketFeedAuthorization(){
+  const [[r]]=await this.pool.execute("SELECT * FROM broker_connections WHERE provider='upstox'");
+  if(!r?.encrypted_token||Number(r.token_expiry_ms)<=this.clock())throw Error('Invalid operation: broker authorization required');
+  const config=unseal(r.encrypted_config,this.key,'upstox:config:'+r.config_id),token=unseal(r.encrypted_token,this.key,'upstox:token:'+r.config_id);
+  const adapter=this.adapterFactory('upstox'),result=await adapter.request('/v3/feed/market-data-feed/authorize',{headers:adapter.headers(config,token)});
+  if(result.status!=='success'||typeof result.data?.authorized_redirect_uri!=='string')throw Error('Invalid broker feed authorization');
+  return {url:result.data.authorized_redirect_uri,expiresAt:Number(r.token_expiry_ms)};
+ }
  async disconnect(provider){
   providerCheck(provider);
   await tx(this.pool,async c=>{await c.execute('UPDATE broker_connections SET encrypted_token=NULL,token_expiry_ms=NULL,flow_hash=NULL WHERE provider=?',[provider]);await c.execute('DELETE FROM broker_oauth WHERE provider=?',[provider]);});
