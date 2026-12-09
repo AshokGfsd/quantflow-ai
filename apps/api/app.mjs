@@ -1,3 +1,4 @@
+import {WatchlistStore} from '../../packages/market-data/watchlists.mjs';
 import {markPortfolio} from '../../packages/paper-store/valuation.mjs';
 import {systemHealth} from '../../packages/security/health.mjs';
 import {BacktestStore} from '../../packages/strategy-engine/store.mjs';
@@ -33,6 +34,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const totp=totpSecret?decodeTotpSecret(totpSecret):null;
  const [salt,hash]=passwordHash.split(':').map(x=>Buffer.from(x,'hex'));
  const sessionDigest=token=>digest(token+'\n'+passwordHash+'\n'+(totpSecret||''));
+ const watchlists=brokerPool?new WatchlistStore(brokerPool):null;
  const backtests=brokerPool?new BacktestStore(brokerPool,strategyStore):null;
  const broker=brokerFactory?.(sessionStore);
  const sandbox=brokerPool&&brokerKey?new SandboxService(brokerPool,brokerKey):null;
@@ -113,6 +115,12 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.get('/api/news/sentiment-export',async(req,res)=>{if(!news)return res.status(503).json({error:'News provider unavailable'});res.json(await news.exportSentiment());});
  app.post('/api/news/sentiment-import',async(req,res)=>{if(!news)return res.status(503).json({error:'News provider unavailable'});res.json(await news.importSentiment(req.body));});
  app.post('/api/news/refresh',async(req,res)=>{if(!news)return res.status(503).json({error:'News provider unavailable'});res.json(await news.refresh(fields(req.body,['instruments']).instruments));});
+ if(watchlists){
+  app.get('/api/market/watchlists',async(req,res)=>res.json(await watchlists.list()));
+  app.post('/api/market/watchlists',async(req,res)=>res.json(await watchlists.save(fields(req.body,['id','revision','name','instruments']))));
+  app.post('/api/market/watchlists/:id/remove',async(req,res)=>res.json(await watchlists.remove(req.params.id,fields(req.body,['revision']).revision)));
+ }
+ app.post('/api/market/search',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','searchInstruments',fields(req.body,['query','page'])));});
  app.get('/api/market/status',(req,res)=>res.json(market?market.snapshot():{state:'UNAVAILABLE',quotes:[],instruments:[],executionAllowed:false}));
  app.post('/api/market/start',(req,res)=>{if(!market)return res.status(503).json({error:'Broker connection unavailable'});res.json(market.start(fields(req.body,['instruments']).instruments));});
  app.post('/api/market/stop',async(req,res)=>{await runner?.disarm();res.json(market?market.stop():{state:'UNAVAILABLE',quotes:[],instruments:[]});});

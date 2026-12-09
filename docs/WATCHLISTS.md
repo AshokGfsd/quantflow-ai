@@ -1,0 +1,3 @@
+# Private market watchlists
+
+Market Watch can search through the authorized Upstox [Instrument Search API](https://upstox.com/developer/api-documentation/instrument-search/). Results are restricted to supported NSE equity identifiers, with bounded query and pagination, using the same authorized read-only broker service and request guard. No instrument master or live data is fabricated. The owner can create up to 20 named watchlists with 1–50 unique NSE equity identifiers each; updates and deletes use optimistic revisions and serialize quota changes. Loading a list only populates the input. Starting the quote feed is separate and cannot arm paper automation or send orders. Actual broker authorization and entitlement must be verified on deployment.

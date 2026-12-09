@@ -60,6 +60,14 @@ export class BrokerAdapter {
   const redact=value=>Array.isArray(value)?value.map(redact):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).filter(([k])=>!/(token|secret|password|api_key|email|phone)/i.test(k)).map(([k,v])=>[k,redact(v)])):value;
   return redact(r.data);
  }
+ async searchInstruments(config,token,{query,page=1}){
+  if(this.provider!=='upstox'||typeof query!=='string'||query.trim().length<2||query.length>50||/[\u0000-\u001f]/.test(query)||!Number.isSafeInteger(page)||page<1||page>100)throw Error('Invalid instrument search');
+  const r=await this.request('/v2/instruments/search?'+new URLSearchParams({query:query.trim(),exchanges:'NSE',segments:'EQ',page_number:String(page),records:'20'}),{headers:this.headers(config,token)});
+  if(r.status!=='success'||!Array.isArray(r.data)||r.data.length>30)throw Error('Invalid instrument response');
+  const seen=new Set(),items=[];for(const x of r.data){if(x.segment!=='NSE_EQ'||typeof x.instrument_key!=='string'||!/^NSE_EQ\|[A-Z0-9]{12}$/.test(x.instrument_key)||typeof x.trading_symbol!=='string'||!x.trading_symbol||x.trading_symbol.length>100||seen.has(x.instrument_key))continue;seen.add(x.instrument_key);items.push({instrument:x.instrument_key,symbol:x.trading_symbol,name:typeof x.name==='string'?x.name.slice(0,200):typeof x.short_name==='string'?x.short_name.slice(0,200):x.trading_symbol});}
+  const total=r.meta_data?.page?.total_pages;
+  return {items,page,hasNext:Number.isSafeInteger(total)&&page<total&&page<100,source:'AUTHORIZED_UPSTOX_INSTRUMENT_SEARCH'};
+ }
  async news(config,token,{keys}){
   if(this.provider!=='upstox'||!Array.isArray(keys)||keys.length<1||keys.length>30||keys.some(k=>typeof k!=='string'||!/^NSE_EQ\|[A-Z0-9]{12}$/.test(k)))throw Error('Invalid news instrument keys');
   return this.request('/v2/news?'+new URLSearchParams({category:'instrument_keys',instrument_keys:keys.join(','),page_number:'1',page_size:'50'}),{headers:this.headers(config,token)});
