@@ -42,6 +42,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Trust disposable MySQL CA from service container
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          docker exec "$MYSQL_CONTAINER" cat /var/lib/mysql/ca.pem > "$RUNNER_TEMP/mysql-ca.pem"
+          echo "QF_DB_CA_FILE=$RUNNER_TEMP/mysql-ca.pem" >> "$GITHUB_ENV"
+          echo "QF_DB_CI_DEDICATED_CA=1" >> "$GITHUB_ENV"
       - run: npm install --ignore-scripts --no-package-lock
       - run: npm run test:mysql
   ai-gateway:
