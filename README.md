@@ -1,25 +1,34 @@
 # QuantFlow AI
 
-Private personal trading research project. Current development state: tested isolated modules, not a production terminal.
+Private research and paper-trading terminal. This is an integrated development release, **not a certified production live-trading system**. Real-money execution is unavailable.
 
-## Test
+## Development deployment
 
-Node.js 22.16 or newer:
+Use the private repository on each Debian/Linux server with Docker Engine, Docker Compose v2 and OpenSSL installed:
+
 ```sh
-npm test
+git clone https://github.com/AshokGfsd/quantflow-ai.git
+cd quantflow-ai
+bash deploy.sh
 ```
 
-## Available modules
+Select Trading Core on server 1 and AI Intelligence on server 2. The installer keeps database and model services private and binds the gateway ports to loopback. Configure and verify HTTPS forwarding through your hosting provider before public exposure. Do not expose MySQL, Redis or Ollama.
 
-- `packages/paper-engine`: in-memory cash equity simulator with exact integer paise, order rejection and risk limits.
-- `packages/strategy-engine`: validated condition DSL, SMA/EMA/RSI, long-only single-instrument backtesting with next-bar open execution, configurable fees/slippage and equity curve.
-- `packages/market-data`: normalized per-instrument contiguous-sequence trade event validation and OHLCV aggregation. Requires authenticated upstream data, a provider-specific normalizer, session-aware candle alignment and explicit resynchronization by the caller. No broker feed implementation.
-- `scripts/backtest.mjs`: offline research CLI. See [research documentation](docs/RESEARCH.md).
+See [installation](docs/INSTALLATION.md), [secure AI pairing](docs/AI_PAIRING.md), [broker setup](docs/BROKER_SETUP.md) and [encrypted backup/restore](docs/BACKUP_RESTORE.md).
 
-## Boundaries
+## Implemented scope
 
-No broker order APIs, live trades or deployed infrastructure. Paper state is not durable. Generic fee/slippage assumptions are not exchange or broker charges. Local research only; not investment advice.
+- React terminal, authenticated Express API, Redis sessions, TLS MySQL and persisted simulated accounts/orders.
+- Versioned strategy drafts, visual builder, deterministic backtesting, historical scanning and paper-entry risk limits.
+- Read-only broker OAuth, authorized historical data and Upstox LTPC quote monitoring; broker access requires user credentials and entitlement verification.
+- Separate Upstox sandbox command journal and private authorized news ingestion.
+- FastAPI/Ollama pairing, signed requests, model inventory, load/unload, single-prompt benchmark and schema-validated AI strategy draft generation.
+- Offline LightGBM research with chronological train/validation/test partitions and artifact integrity checks.
+- Daily paper activity reporting, in-app notifications and readiness checks.
+- Docker configuration, installer, encrypted backups, fresh-instance restore drill and browser regression tests.
 
-## Remaining implementation
+## Verification
 
-MySQL/Redis and durable execution, broker adapters and sandbox, React dashboard, strategy builder and scanner, secure API and pairing, FastAPI/Ollama/ML integration, deployment, compliance verification and end-to-end security review. See [status](docs/STATUS.md).
+Node.js 22.18+ for local development. Install dependencies, then run `npm test`. Database, Redis, Python, Docker and browser suites are defined in [CI](.github/workflows/ci.yml). See [evidence and remaining work](docs/STATUS.md). Broker and Ollama integration tests use simulated provider responses. LightGBM CI training uses synthetic fixtures; no real-market performance or server benchmark is asserted.
+
+No order is routed to a live broker. A strategy or model output cannot authorize one.
