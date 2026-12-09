@@ -95,6 +95,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.post('/api/sandbox/review',async(req,res)=>{const v=fields(req.body,['id','confirmation']);res.json(await sandbox.review(v.id,v.confirmation));});
  }
  app.get('/api/news',async(req,res)=>res.json(news?await news.list():[]));
+ app.get('/api/news/sentiment-export',async(req,res)=>{if(!news)return res.status(503).json({error:'News provider unavailable'});res.json(await news.exportSentiment());});
+ app.post('/api/news/sentiment-import',async(req,res)=>{if(!news)return res.status(503).json({error:'News provider unavailable'});res.json(await news.importSentiment(req.body));});
  app.post('/api/news/refresh',async(req,res)=>{if(!news)return res.status(503).json({error:'News provider unavailable'});res.json(await news.refresh(fields(req.body,['instruments']).instruments));});
  app.get('/api/market/status',(req,res)=>res.json(market?market.snapshot():{state:'UNAVAILABLE',quotes:[],instruments:[],executionAllowed:false}));
  app.post('/api/market/start',(req,res)=>{if(!market)return res.status(503).json({error:'Broker connection unavailable'});res.json(market.start(fields(req.body,['instruments']).instruments));});

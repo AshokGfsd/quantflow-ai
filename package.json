@@ -14,7 +14,8 @@
     "hash:password": "node scripts/hash-password.mjs",
     "test:redis": "node --test apps/api/redis.integration.mjs",
     "test:browser": "playwright test tests/browser.spec.mjs --workers=1",
-    "test:sandbox": "node --test packages/broker-adapters/sandbox.integration.mjs"
+    "test:sandbox": "node --test packages/broker-adapters/sandbox.integration.mjs",
+    "test:news": "node --test packages/news/sentiment.integration.mjs"
   },
   "dependencies": {
     "mysql2": "3.26.3",

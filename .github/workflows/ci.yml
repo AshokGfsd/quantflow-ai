@@ -66,6 +66,7 @@ jobs:
       - run: npm run build
       - run: npm run test:api
       - run: npm run test:sandbox
+      - run: npm run test:news
       - name: Configure disposable Redis password
         env:
           REDIS_CONTAINER: ${{ job.services.redis.id }}
