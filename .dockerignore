@@ -1,0 +1,13 @@
+.git
+.github
+runtime
+.env
+.env.*
+node_modules
+**/node_modules
+**/__pycache__
+**/dist
+*.sqlite*
+*.gguf
+*.pem
+*.key

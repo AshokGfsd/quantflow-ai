@@ -11,13 +11,15 @@
     "build": "vite build apps/web",
     "start": "node --experimental-strip-types apps/api/server.mjs",
     "test:api": "node --experimental-strip-types --test apps/api/api.integration.mjs",
-    "hash:password": "node scripts/hash-password.mjs"
+    "hash:password": "node scripts/hash-password.mjs",
+    "test:redis": "node --test apps/api/redis.integration.mjs"
   },
   "dependencies": {
     "mysql2": "3.26.3",
     "express": "5.3.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "redis": "5.12.5"
   },
   "devDependencies": {
     "vite": "8.3.7"

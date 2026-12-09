@@ -32,7 +32,18 @@ jobs:
           --health-interval=10s
           --health-timeout=5s
           --health-retries=10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
     env:
+      QF_REDIS_HOST: 127.0.0.1
+      QF_REDIS_PASSWORD: ephemeral-redis-ci-only
       QF_DB_HOST: 127.0.0.1
       QF_DB_USER: quantflow
       QF_DB_PASSWORD: ephemeral-ci-only
@@ -53,6 +64,11 @@ jobs:
       - run: npm run test:mysql
       - run: npm run build
       - run: npm run test:api
+      - name: Configure disposable Redis password
+        env:
+          REDIS_CONTAINER: ${{ job.services.redis.id }}
+        run: docker exec "$REDIS_CONTAINER" redis-cli CONFIG SET requirepass ephemeral-redis-ci-only
+      - run: npm run test:redis
   ai-gateway:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -66,3 +82,24 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest -v test_gateway.py test_pairing.py
+  deployment-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n deploy.sh infrastructure/mysql/init-runtime.sh
+      - name: Validate compose configuration
+        env:
+          QF_DB_ROOT_PASSWORD: ci-only
+          QF_DB_PASSWORD: ci-only
+          QF_DB_RUNTIME_PASSWORD: ci-only
+          QF_REDIS_PASSWORD: ci-only
+          QF_PASSWORD_HASH: ci-only
+          QF_ORIGIN: http://127.0.0.1:4000
+          QF_AI_ENCRYPTION_KEY: ci-only
+          QF_AI_MODELS: test:1b
+        run: |
+          docker compose -f docker-compose.core.yml config --quiet
+          docker compose -f docker-compose.ai.yml config --quiet
+      - run: docker build -f infrastructure/Dockerfile.core -t quantflow-core-ci .
+      - run: docker build -t quantflow-ai-ci services/ai-intelligence

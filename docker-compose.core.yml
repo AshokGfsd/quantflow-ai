@@ -1,0 +1,103 @@
+name: quantflow-core
+services:
+  tls-init:
+    image: mysql:8.4
+    user: "0"
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        install -o mysql -g mysql -m 644 /source/ca.pem /tls/ca.pem
+        install -o mysql -g mysql -m 644 /source/server-cert.pem /tls/server-cert.pem
+        install -o mysql -g mysql -m 600 /source/server-key.pem /tls/server-key.pem
+    volumes:
+      - ./runtime/core/tls:/source:ro
+      - mysql_tls:/tls
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    depends_on:
+      tls-init:
+        condition: service_completed_successfully
+    command: ["--require-secure-transport=ON","--ssl-ca=/tls/ca.pem","--ssl-cert=/tls/server-cert.pem","--ssl-key=/tls/server-key.pem","--innodb-buffer-pool-size=256M"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${QF_DB_ROOT_PASSWORD:?required}
+      MYSQL_DATABASE: quantflow
+      MYSQL_USER: quantflow
+      MYSQL_PASSWORD: ${QF_DB_PASSWORD:?required}
+      QF_DB_RUNTIME_PASSWORD: ${QF_DB_RUNTIME_PASSWORD:?required}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - mysql_tls:/tls:ro
+      - ./infrastructure/mysql/init-runtime.sh:/docker-entrypoint-initdb.d/01-runtime.sh:ro
+    healthcheck:
+      test: ["CMD","mysqladmin","ping","-h","localhost","--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    mem_limit: 1536m
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server","--appendonly","yes","--requirepass","${QF_REDIS_PASSWORD:?required}","--maxmemory","128mb","--maxmemory-policy","noeviction"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL","REDISCLI_AUTH=${QF_REDIS_PASSWORD:?required} redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 256m
+  migrate:
+    build:
+      context: .
+      dockerfile: infrastructure/Dockerfile.core
+    command: ["node","scripts/migrate.mjs"]
+    environment:
+      QF_DB_HOST: mysql
+      QF_DB_USER: quantflow
+      QF_DB_PASSWORD: ${QF_DB_PASSWORD:?required}
+      QF_DB_NAME: quantflow
+      QF_DB_CA_FILE: /cert/ca.pem
+    volumes:
+      - ./runtime/core/tls/ca.pem:/cert/ca.pem:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+  core:
+    build:
+      context: .
+      dockerfile: infrastructure/Dockerfile.core
+    restart: unless-stopped
+    environment:
+      QF_DB_HOST: mysql
+      QF_DB_USER: quantflow_runtime
+      QF_DB_PASSWORD: ${QF_DB_RUNTIME_PASSWORD:?required}
+      QF_DB_NAME: quantflow
+      QF_DB_CA_FILE: /cert/ca.pem
+      QF_MIGRATE_ON_START: "0"
+      QF_REDIS_HOST: redis
+      QF_REDIS_PASSWORD: ${QF_REDIS_PASSWORD:?required}
+      QF_PASSWORD_HASH: ${QF_PASSWORD_HASH:?required}
+      QF_ORIGIN: ${QF_ORIGIN:?required}
+      QF_AI_ORIGIN: ${QF_AI_ORIGIN:-}
+      QF_AI_ENCRYPTION_KEY: ${QF_AI_ENCRYPTION_KEY:?required}
+      QF_CONTAINER_MODE: "1"
+    volumes:
+      - ./runtime/core/tls/ca.pem:/cert/ca.pem:ro
+    ports:
+      - "127.0.0.1:${QF_CORE_PORT:-4000}:4000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:4000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    mem_limit: 1024m
+volumes:
+  mysql_data:
+  mysql_tls:
+  redis_data:
