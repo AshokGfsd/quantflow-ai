@@ -1,0 +1,5 @@
+# Configured paper transaction costs
+
+Manual paper orders accept an optional fee in basis points (0–1000); automatic paper orders use the immutable published strategy's fee setting. Fees are computed as ceil(price × quantity × feeBps / 10000) using integer paise and are inserted atomically with the cash, position and fill changes. Buy cost includes the fee; sell cash is net of the fee. FIFO lots allocate cost proportionally for partial disposal with remainder retained in the remaining lot. Full disposal consumes the exact remaining basis. Legacy rows without fee metadata have zero recorded fees. Gross cost entry limit includes the incoming fee; daily buy-value limit measures notional only. Duplicate manual order IDs reject a changed requested price or fee. The automatic runner verifies its fee setting against the current published revision.
+
+These are owner-configured simulation assumptions, not calculated real brokerage, GST, STT, stamp duty or exchange charges. No live orders are available. Tests exercise balance, partial disposal, exact retry, risk limit and transaction rollback.

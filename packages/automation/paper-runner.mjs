@@ -1,3 +1,4 @@
+import {paperFee} from '../paper-engine/index.ts';
 import {randomUUID,createHash} from 'node:crypto';
 import {compileStrategy,validateCandles,validateStrategy} from '../strategy-engine/index.mjs';
 import {indiaDayBounds} from '../decision-engine/risk.mjs';
@@ -25,7 +26,6 @@ export function freshQuote(feed,instrument,now){
  return q;
 }
 export function decidePaper({strategy,candles,held,quote,now}){
- if(strategy.feeBps!==0)throw Error('Invalid operation: automatic simulator currently requires zero fee assumption');
  const {strategy:s,entry,exit}=compileStrategy(strategy,candles),i=candles.length-1,c=candles[i],e=entry(i),x=exit(i),quantity=held>0n?held:BigInt(s.quantity);
  let decision='HOLD',reason='No matching condition',order=null;
  if(held>0n&&x){decision='EXIT';reason='Exit rule matched';}
@@ -34,9 +34,9 @@ export function decidePaper({strategy,candles,held,quote,now}){
  if(decision==='BUY'||decision==='EXIT'){
   const buy=decision==='BUY',observed=BigInt(quote.pricePaise),slip=BigInt(s.slippageBps),price=buy?(observed*(10000n+slip)+9999n)/10000n:observed*(10000n-slip)/10000n;
   if(price<=0n||price*quantity>BigInt(s.maxOrderValue)||quantity>BigInt(c.volume)){decision='REJECT';reason='Strategy order value or previous completed candle volume constraint';}
-  else order={side:buy?'BUY':'SELL',quantity,price};
+  else order={side:buy?'BUY':'SELL',quantity,price,feeBps:s.feeBps};
  }
- return {decision,reason,order,candleTimestamp:c.timestamp,entryMatched:e,exitMatched:x,expiresAt:Math.floor(now/MIN)*MIN+MIN,observedPricePaise:quote.pricePaise,simulatedPricePaise:order?String(order.price):null,executionAllowed:false};
+ return {decision,reason,order,candleTimestamp:c.timestamp,entryMatched:e,exitMatched:x,expiresAt:Math.floor(now/MIN)*MIN+MIN,observedPricePaise:quote.pricePaise,simulatedPricePaise:order?String(order.price):null,simulatedFeePaise:order?String(paperFee(order.price*order.quantity,order.feeBps)):null,executionAllowed:false};
 }
 export function decisionId(strategyId,version,instrument,timestamp){return 'auto-'+createHash('sha256').update(JSON.stringify([strategyId,version,instrument,timestamp])).digest('hex').slice(0,59);}
 async function tx(pool,fn){const c=await pool.getConnection();try{await c.beginTransaction();const r=await fn(c);await c.commit();return r;}catch(e){try{await c.rollback();}catch{c.destroy();}throw e;}finally{c.release();}}
@@ -61,7 +61,7 @@ export class PaperRunner {
    const [[s]]=await c.execute("SELECT l.current_version,l.archived,r.state,r.config FROM strategy_library l JOIN strategy_revisions r ON r.strategy_id=l.id AND r.version=? WHERE l.id=? FOR UPDATE",[version,strategyId]);
    if(!s||s.archived||Number(s.current_version)!==version||s.state!=='PUBLISHED_PAPER')throw Error('Invalid operation: current published strategy required');
    const config=validateStrategy(typeof s.config==='string'?JSON.parse(s.config):s.config);
-   if(config.feeBps!==0)throw Error('Invalid operation: automatic simulator requires zero fee assumption');
+   // Validate published parameters before arming. Fees are recorded on each simulated fill.
    await c.execute('INSERT INTO paper_auto_config(id,generation,strategy_id,version,instrument,enabled,armed_at_ms) VALUES (1,?,?,?,?,TRUE,?) ON DUPLICATE KEY UPDATE generation=?,strategy_id=?,version=?,instrument=?,enabled=TRUE,armed_at_ms=?',[generation,strategyId,version,instrument,String(this.clock()),generation,strategyId,version,instrument,String(this.clock())]);
   });
   this.activeGeneration=generation;this.lastError=null;this.lastPoll=-1;
@@ -94,11 +94,11 @@ export class PaperRunner {
    const account=await this.store.snapshot('owner'),held=BigInt(account.positions.find(p=>p.instrument===config.instrument)?.quantity??0);
    if(account.halted){await this.disarm();return;}
    const q=freshQuote(this.market.snapshot(),config.instrument,this.clock()),d=decidePaper({strategy:strategy.config,candles,held,quote:q,now:this.clock()});
-   const report={...d,order:undefined,mode:'PAPER',dataSource:'AUTHORIZED_COMPLETED_CANDLES_AND_OBSERVED_LTPC',strategyId:strategy.id,version:strategy.version,modelId:null,processingMs:this.clock()-start,feesIncluded:false,executionAllowed:false};
+   const report={...d,order:undefined,mode:'PAPER',dataSource:'AUTHORIZED_COMPLETED_CANDLES_AND_OBSERVED_LTPC',strategyId:strategy.id,version:strategy.version,modelId:null,processingMs:this.clock()-start,feesIncluded:true,executionAllowed:false};
    if(!d.order){await this.record(id,config,d.decision,'RECORDED',report);this.lastError=null;return;}
    const quote={instrument:config.instrument,price:d.order.price,timestampMs:q.lastTradeAt};
    try{
-    const fill=await this.store.execute('owner',{id,instrument:config.instrument,side:d.order.side,quantity:d.order.quantity,mode:'PAPER'},quote,{generation:config.generation,strategyId:config.strategy_id,version:Number(config.version),expectedHeld:held,report,check:()=>{
+    const fill=await this.store.execute('owner',{id,instrument:config.instrument,side:d.order.side,quantity:d.order.quantity,feeBps:d.order.feeBps,mode:'PAPER'},quote,{generation:config.generation,strategyId:config.strategy_id,version:Number(config.version),expectedHeld:held,report,check:()=>{
      const current=this.clock();if(this.activeGeneration!==config.generation||current>=d.expiresAt||current-q.lastTradeAt>10000)throw Error('Invalid operation: paper signal expired or disarmed');
      sessionGuard(context.timing,current);freshQuote(this.market.snapshot(),config.instrument,current);
     }});

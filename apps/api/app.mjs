@@ -172,10 +172,10 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   const {halted}=fields(req.body,['halted']);if(halted===true)await runner?.disarm();await store.setHalted('owner',halted);await automation?.event(halted?'EMERGENCY_STOP':'PAPER_RESUME',halted?'Paper execution paused.':'Paper execution resumed.').catch(()=>{});res.json(await store.snapshot('owner'));
  });
  app.post('/api/paper/order',async(req,res)=>{
-  const v=fields(req.body,['id','instrument','side','quantity','manualPrice','mode']);
+  const v=fields(req.body,Object.hasOwn(req.body??{},'feeBps')?['id','instrument','side','quantity','manualPrice','mode','feeBps']:['id','instrument','side','quantity','manualPrice','mode']);
   if(v.mode!=='PAPER')throw Error('Live execution unavailable');
   if(!/^[A-Za-z0-9_.:|-]{1,128}$/.test(v.instrument)||!['BUY','SELL'].includes(v.side))throw Error('Invalid order');
-  const result=await store.execute('owner',{id:v.id,instrument:v.instrument,side:v.side,quantity:integer(v.quantity),mode:'PAPER'},{instrument:v.instrument,price:integer(v.manualPrice),timestampMs:clock()});
+  const result=await store.execute('owner',{id:v.id,instrument:v.instrument,side:v.side,quantity:integer(v.quantity),feeBps:v.feeBps??0,mode:'PAPER'},{instrument:v.instrument,price:integer(v.manualPrice),timestampMs:clock()});
   if(!result.replayed)await automation?.event('PAPER_FILL','Simulated order filled. See paper history.','paper:'+result.orderId).catch(()=>{});
   res.json({...result,dataSource:'MANUAL_SIMULATION'});
  });

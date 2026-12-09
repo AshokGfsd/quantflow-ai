@@ -1,6 +1,6 @@
 import {reconcileAccount} from './accounting.mjs';
 import {validateRiskLimits,indiaDayBounds,checkEntryRisk} from '../decision-engine/risk.mjs';
-import {executePaper} from '../paper-engine/index.ts';
+import {executePaper,paperFee} from '../paper-engine/index.ts';
 const MAX=18446744073709551615n;
 function identifier(v,max){if(typeof v!=='string'||!v.length||v.length>max||!/^[A-Za-z0-9_.:-]+$/.test(v))throw new Error('Invalid identifier');return v;}
 function amount(v,allowZero=false){if(typeof v!=='bigint'||v<(allowZero?0n:1n)||v>MAX)throw new Error('Invalid amount');return v.toString();}
@@ -9,9 +9,10 @@ function safeOrder(order){
  if(!order||order.mode!=='PAPER')throw new Error('Live execution unavailable');
  identifier(order.id,64);if(typeof order.instrument!=='string'||!/^[A-Za-z0-9_.:|-]{1,128}$/.test(order.instrument))throw Error('Invalid instrument');amount(order.quantity);
  if(!['BUY','SELL'].includes(order.side))throw new Error('Invalid side');
- return {...order};
+ const feeBps=order.feeBps??0;if(!Number.isInteger(feeBps)||feeBps<0||feeBps>1000)throw Error('Invalid simulated fee');
+ return {...order,feeBps};
 }
-function receipt(r,replayed=false){return {mode:'PAPER',orderId:r.order_id,instrument:r.instrument,side:r.side,quantity:String(r.quantity),price:String(r.price),cashAfter:String(r.cash_after),positionAfter:String(r.position_after),quoteTimestampMs:String(r.quote_timestamp_ms),executedAtMs:String(r.executed_at_ms),dataSource:r.auto_decision_id?'AUTOMATED_OBSERVED_LTPC':'MANUAL_SIMULATION',replayed};}
+function receipt(r,replayed=false){return {mode:'PAPER',orderId:r.order_id,instrument:r.instrument,side:r.side,quantity:String(r.quantity),price:String(r.price),cashAfter:String(r.cash_after),positionAfter:String(r.position_after),quoteTimestampMs:String(r.quote_timestamp_ms),executedAtMs:String(r.executed_at_ms),feeBps:Number(r.fee_bps??0),feePaise:String(r.fee_paise??0),dataSource:r.auto_decision_id?'AUTOMATED_OBSERVED_LTPC':'MANUAL_SIMULATION',replayed};}
 async function transaction(pool,fn){
  const c=await pool.getConnection();
  try{await c.beginTransaction();const result=await fn(c);await c.commit();return result;}
@@ -68,7 +69,7 @@ export class MysqlPaperStore {
   return transaction(this.pool,async c=>{
    await lockedAccount(c,id);
    const limit=all?20001:200;
-   const [rows]=await c.execute("SELECT f.*,d.id AS auto_decision_id,s.seq FROM paper_fills f LEFT JOIN paper_auto_decisions d ON f.account_id='owner' AND f.order_id=d.id AND d.state='FILLED' LEFT JOIN paper_fill_sequence s ON f.account_id=s.account_id AND f.order_id=s.order_id WHERE f.account_id=? ORDER BY (s.seq IS NOT NULL) DESC,CASE WHEN s.seq IS NULL THEN f.executed_at_ms ELSE s.seq END DESC,f.order_id DESC LIMIT "+limit,[id]);
+   const [rows]=await c.execute("SELECT f.*,d.id AS auto_decision_id,s.seq,k.fee_bps,k.fee_paise FROM paper_fills f LEFT JOIN paper_fill_costs k ON f.account_id=k.account_id AND f.order_id=k.order_id LEFT JOIN paper_auto_decisions d ON f.account_id='owner' AND f.order_id=d.id AND d.state='FILLED' LEFT JOIN paper_fill_sequence s ON f.account_id=s.account_id AND f.order_id=s.order_id WHERE f.account_id=? ORDER BY (s.seq IS NOT NULL) DESC,CASE WHEN s.seq IS NULL THEN f.executed_at_ms ELSE s.seq END DESC,f.order_id DESC LIMIT "+limit,[id]);
    if(all&&rows.length>20000)throw Error('Invalid operation: ledger export exceeds 20,000 fill limit');
    return rows.map(r=>receipt(r));
   });
@@ -77,14 +78,15 @@ export class MysqlPaperStore {
   identifier(id,64);const order=safeOrder(input);if(order.id.startsWith('auto-')!==Boolean(auto))throw Error('Invalid reserved paper order ID');const q=quote?{...quote}:null;
   return transaction(this.pool,async c=>{
    const a=await lockedAccount(c,id);
-   const [existing]=await c.execute('SELECT * FROM paper_fills WHERE account_id = ? AND order_id = ?',[id,order.id]);
+   const [existing]=await c.execute('SELECT f.*,k.fee_bps,k.fee_paise FROM paper_fills f LEFT JOIN paper_fill_costs k ON f.account_id=k.account_id AND f.order_id=k.order_id WHERE f.account_id = ? AND f.order_id = ?',[id,order.id]);
    if(existing.length){
     const old=existing[0];
-    if(old.instrument!==order.instrument||old.side!==order.side||BigInt(old.quantity)!==order.quantity)throw new Error('Order ID conflict');
+    if(old.instrument!==order.instrument||old.side!==order.side||BigInt(old.quantity)!==order.quantity||Number(old.fee_bps??0)!==order.feeBps||(!auto&&q&&q.price!==BigInt(old.price)))throw new Error('Order ID conflict');
     return receipt({...old,auto_decision_id:auto?order.id:null},true);
    }
    if(!q)throw new Error('Quote required');
    amount(q.price);
+   const fee=paperFee(q.price*order.quantity,order.feeBps);amount(fee,true);q.feePaise=fee;
    const [positions]=await c.execute('SELECT quantity FROM paper_positions WHERE account_id = ? AND instrument = ?',[id,order.instrument]);
    const held=positions.length?BigInt(positions[0].quantity):0n;
    let now=this.clock();
@@ -92,8 +94,8 @@ export class MysqlPaperStore {
     const [[job]]=await c.execute('SELECT * FROM paper_auto_config WHERE id=1 FOR UPDATE');
     if(auto){
      if(!job?.enabled||job.generation!==auto.generation||job.instrument!==order.instrument||job.strategy_id!==auto.strategyId||Number(job.version)!==auto.version||held!==auto.expectedHeld||typeof auto.check!=='function')throw Error('Invalid operation: paper automation disarmed or changed');
-     const [[s]]=await c.execute("SELECT l.current_version,l.archived,r.state FROM strategy_library l JOIN strategy_revisions r ON r.strategy_id=l.id AND r.version=? WHERE l.id=? FOR UPDATE",[auto.version,auto.strategyId]);
-     if(!s||s.archived||Number(s.current_version)!==auto.version||s.state!=='PUBLISHED_PAPER')throw Error('Invalid operation: strategy revision changed');
+     const [[s]]=await c.execute("SELECT l.current_version,l.archived,r.state,r.config FROM strategy_library l JOIN strategy_revisions r ON r.strategy_id=l.id AND r.version=? WHERE l.id=? FOR UPDATE",[auto.version,auto.strategyId]);
+     if(!s||s.archived||Number(s.current_version)!==auto.version||s.state!=='PUBLISHED_PAPER'||(typeof s.config==='string'?JSON.parse(s.config):s.config).feeBps!==order.feeBps)throw Error('Invalid operation: strategy revision changed');
      const [[risk]]=await c.execute("SELECT account_id FROM paper_risk_limits WHERE account_id='owner'");
      const [[loss]]=await c.execute("SELECT account_id FROM paper_daily_loss_limits WHERE account_id='owner'");
      if(!risk||!loss)throw Error('Invalid operation: complete paper risk required');
@@ -108,7 +110,7 @@ export class MysqlPaperStore {
      const book=await reconcileAccount(c,id,a,now);
      const [[loss]]=await c.execute('SELECT max_realized_loss FROM paper_daily_loss_limits WHERE account_id=?',[id]);
      if(loss&&BigInt(book.dailyRealizedPnlPaise)<=-BigInt(loss.max_realized_loss))throw Error('Invalid operation: daily realized loss limit reached');
-     checkEntryRisk({limits:{maxDailyOrders:Number(r.max_daily_orders),maxOpenPositions:Number(r.max_open_positions),maxGrossCost:String(r.max_gross_cost),maxDailyBuyValue:String(r.max_daily_buy_value)},side:order.side,orderValue:q.price*order.quantity,held,openPositions:Number(count.positions),grossCost:BigInt(book.openCostPaise),dailyOrders:Number(daily.orders),dailyBuyValue:BigInt(daily.buy_value)});
+     checkEntryRisk({limits:{maxDailyOrders:Number(r.max_daily_orders),maxOpenPositions:Number(r.max_open_positions),maxGrossCost:String(r.max_gross_cost),maxDailyBuyValue:String(r.max_daily_buy_value)},side:order.side,orderValue:q.price*order.quantity,held,openPositions:Number(count.positions),grossCost:BigInt(book.openCostPaise)+fee,dailyOrders:Number(daily.orders),dailyBuyValue:BigInt(daily.buy_value)});
     }
    }
    if(auto){auto.check();now=this.clock();}
@@ -122,8 +124,9 @@ export class MysqlPaperStore {
    const row={order_id:order.id,instrument:order.instrument,side:order.side,quantity:order.quantity.toString(),price:q.price.toString(),cash_after:cashAfter,position_after:positionAfter,quote_timestamp_ms:String(q.timestampMs),executed_at_ms:String(now)};
    await c.execute('INSERT INTO paper_fills (account_id,order_id,instrument,side,quantity,price,cash_after,position_after,quote_timestamp_ms,executed_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?)',[id,...Object.values(row)]);
    await c.execute('INSERT INTO paper_fill_sequence(account_id,order_id) VALUES (?,?)',[id,order.id]);
+   await c.execute('INSERT INTO paper_fill_costs(account_id,order_id,fee_bps,fee_paise) VALUES (?,?,?,?)',[id,order.id,order.feeBps,String(fee)]);
    if(auto)await c.execute("INSERT INTO paper_auto_decisions(id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report) VALUES (?,?,?,?,?,?,'FILLED',?)",[order.id,auto.strategyId,auto.version,order.instrument,String(auto.report.candleTimestamp),auto.report.decision,JSON.stringify({...auto.report,simulatedFillRecorded:true})]);
-   return receipt({...row,auto_decision_id:auto?order.id:null});
+   return receipt({...row,fee_bps:order.feeBps,fee_paise:String(fee),auto_decision_id:auto?order.id:null});
   });
  }
 }
