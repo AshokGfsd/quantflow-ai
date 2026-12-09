@@ -51,6 +51,8 @@ jobs:
           echo "QF_DB_CI_DEDICATED_CA=1" >> "$GITHUB_ENV"
       - run: npm install --ignore-scripts --no-package-lock
       - run: npm run test:mysql
+      - run: npm run build
+      - run: npm run test:api
   ai-gateway:
     runs-on: ubuntu-latest
     timeout-minutes: 10

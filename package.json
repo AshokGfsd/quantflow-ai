@@ -3,13 +3,23 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.16.0"
+    "node": ">=22.18.0"
   },
   "scripts": {
     "test": "node --experimental-strip-types --test packages/*/*.test.mjs",
-    "test:mysql": "node --experimental-strip-types --test packages/paper-store/mysql.integration.mjs"
+    "test:mysql": "node --experimental-strip-types --test packages/paper-store/mysql.integration.mjs",
+    "build": "vite build apps/web",
+    "start": "node --experimental-strip-types apps/api/server.mjs",
+    "test:api": "node --experimental-strip-types --test apps/api/api.integration.mjs",
+    "hash:password": "node scripts/hash-password.mjs"
   },
   "dependencies": {
-    "mysql2": "3.26.3"
+    "mysql2": "3.26.3",
+    "express": "5.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "vite": "8.3.7"
   }
 }

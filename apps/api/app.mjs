@@ -1,0 +1,98 @@
+import express from 'express';
+import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
+import {promisify} from 'node:util';
+import {backtest,validateStrategy} from '../../packages/strategy-engine/index.mjs';
+const derive=promisify(scrypt);
+const digest=s=>createHash('sha256').update(s).digest('hex');
+export async function hashPassword(password){
+ if(typeof password!=='string'||password.length<16||Buffer.byteLength(password)>256)throw Error('Password must be 16–256 bytes');
+ const salt=randomBytes(16);
+ const key=await derive(password,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});
+ return salt.toString('hex')+':'+key.toString('hex');
+}
+const integer=(v,zero=false)=>{
+ if(typeof v!=='string'||!/^(0|[1-9][0-9]{0,17})$/.test(v)||(!zero&&v==='0'))throw Error('Invalid integer paise or quantity');
+ return BigInt(v);
+};
+function fields(v,keys){if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k))||keys.some(k=>!Object.hasOwn(v,k)))throw Error('Invalid request fields');return v;}
+const safeError=e=>/^(Invalid |Unknown paper account|Duplicate order|Order ID conflict|Order value limit|Position limit|Insufficient |Paper execution paused|Live execution unavailable|Quote required|Strategy too complex)/.test(e.message);
+export function createApp({store,passwordHash,origin,webDir,clock=Date.now}){
+ const url=new URL(origin);
+ if(url.origin!==origin||!(url.protocol==='https:'||(url.protocol==='http:'&&['127.0.0.1','localhost'].includes(url.hostname))))throw Error('Invalid application origin');
+ if(!/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(passwordHash))throw Error('Invalid password hash');
+ const [salt,hash]=passwordHash.split(':').map(x=>Buffer.from(x,'hex'));
+ const app=express(),sessions=new Map(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
+ let failures=0,windowEnd=0,loginBusy=false,backtestBusy=false;
+ app.disable('x-powered-by');
+ app.use((req,res,next)=>{
+  res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
+  if(req.path.startsWith('/api/'))res.set('Cache-Control','no-store');
+  if(!['GET','HEAD'].includes(req.method)&&(req.get('origin')!==origin||!req.is('application/json')))return res.status(403).json({error:'Origin or content type rejected'});
+  next();
+ });
+ app.use(express.json({limit:'1mb',strict:true}));
+ const cookieOptions={httpOnly:true,secure,sameSite:'strict',path:'/',maxAge:8*60*60*1000};
+ const getToken=req=>{
+  const cookies=(req.headers.cookie||'').split(';').map(s=>s.trim()).filter(s=>s.startsWith(cookieName+'='));
+  if(cookies.length!==1)return null;
+  const token=cookies[0].slice(cookieName.length+1);
+  return /^[a-f0-9]{64}$/.test(token)?digest(token):null;
+ };
+ app.get('/api/health',(req,res)=>res.json({service:'ready',mode:'PAPER',liveExecution:false}));
+ app.post('/api/login',async(req,res)=>{
+  if(clock()>=windowEnd){failures=0;windowEnd=clock()+600000;}
+  if(failures>=5||loginBusy)return res.status(429).json({error:'Login temporarily limited'});
+  const p=req.body?.password;if(typeof p!=='string'||Buffer.byteLength(p)>256||p.length===0)return res.status(400).json({error:'Invalid login'});
+  loginBusy=true;
+  try{
+   const key=await derive(p,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});
+   if(!timingSafeEqual(key,hash)){failures++;return res.status(401).json({error:'Invalid login'});}
+   failures=0;sessions.clear();const token=randomBytes(32).toString('hex');
+   sessions.set(digest(token),clock()+cookieOptions.maxAge);
+   res.cookie(cookieName,token,cookieOptions).json({authenticated:true});
+  }finally{loginBusy=false;}
+ });
+ app.use('/api',(req,res,next)=>{
+  const token=getToken(req),expires=sessions.get(token);
+  if(!expires||expires<=clock()){if(token)sessions.delete(token);return res.status(401).json({error:'Authentication required'});}
+  req.sessionToken=token;next();
+ });
+ app.get('/api/session',(req,res)=>res.json({authenticated:true,mode:'PAPER'}));
+ app.post('/api/logout',(req,res)=>{sessions.delete(req.sessionToken);res.clearCookie(cookieName,{httpOnly:true,secure,sameSite:'strict',path:'/'}).json({authenticated:false});});
+ app.post('/api/paper/account',async(req,res)=>{
+  const v=fields(req.body,['cash','maxOrderValue','maxPositionQuantity','maxQuoteAgeMs']);
+  await store.createAccount('owner',integer(v.cash,true),{maxOrderValue:integer(v.maxOrderValue),maxPositionQuantity:integer(v.maxPositionQuantity),maxQuoteAgeMs:v.maxQuoteAgeMs});
+  res.status(201).json(await store.snapshot('owner'));
+ });
+ app.get('/api/paper/account',async(req,res)=>res.json(await store.snapshot('owner')));
+ app.post('/api/paper/halt',async(req,res)=>{
+  const {halted}=fields(req.body,['halted']);await store.setHalted('owner',halted);res.json(await store.snapshot('owner'));
+ });
+ app.post('/api/paper/order',async(req,res)=>{
+  const v=fields(req.body,['id','instrument','side','quantity','manualPrice','mode']);
+  if(v.mode!=='PAPER')throw Error('Live execution unavailable');
+  if(!/^[A-Za-z0-9_.:-]{1,128}$/.test(v.instrument)||!['BUY','SELL'].includes(v.side))throw Error('Invalid order');
+  const result=await store.execute('owner',{id:v.id,instrument:v.instrument,side:v.side,quantity:integer(v.quantity),mode:'PAPER'},{instrument:v.instrument,price:integer(v.manualPrice),timestampMs:clock()});
+  res.json({...result,dataSource:'MANUAL_SIMULATION'});
+ });
+ app.post('/api/research/validate',(req,res)=>res.json({valid:true,strategy:validateStrategy(req.body)}));
+ app.post('/api/research/backtest',(req,res)=>{
+  const v=fields(req.body,['strategy','candles','initialCapital']);
+  if(!Array.isArray(v.candles)||v.candles.length>5000)throw Error('Invalid candle count (maximum 5000)');
+  if(backtestBusy)return res.status(429).json({error:'Research busy'});
+  backtestBusy=true;
+  try{res.json({...backtest(v.strategy,v.candles,Number(integer(v.initialCapital))),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
+ });
+ app.use('/api',(req,res)=>res.status(404).json({error:'Endpoint unavailable'}));
+ if(webDir)app.use(express.static(webDir,{index:'index.html',dotfiles:'deny',redirect:false}));
+ app.use((req,res)=>res.status(404).send('Not found'));
+ app.use((err,req,res,next)=>{
+  if(res.headersSent)return next(err);
+  if(err.type==='entity.too.large')return res.status(413).json({error:'Request too large'});
+  if(err.type==='entity.parse.failed')return res.status(400).json({error:'Invalid JSON'});
+  if(err.code==='ER_DUP_ENTRY')return res.status(409).json({error:'Account already exists'});
+  if(safeError(err))return res.status(400).json({error:err.message});
+  res.status(503).json({error:'Operation unavailable; verify current state before retry'});
+ });
+ return app;
+}
