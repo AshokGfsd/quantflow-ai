@@ -1,3 +1,4 @@
+import {validateOperand,indicatorSeries} from './indicators.mjs';
 import {reportMetrics} from './metrics.mjs';
 // Deterministic, long-only research engine. Prices and balances are integer paise.
 const int = (x, min, max) => Number.isSafeInteger(x) && x >= min && x <= max;
@@ -17,12 +18,7 @@ export function validateStrategy(s) {
       c[k].forEach(n => condition(n, depth+1)); return;
     }
     if (!['gt','lt','gte','lte','crossAbove','crossBelow'].includes(c.op)) fail('Invalid operator');
-    for (const v of [c.left,c.right]) {
-      object(v,['kind','period','value']);
-      if (v.kind === 'constant') { if (Object.keys(v).length !== 2 || !Number.isFinite(v.value) || Math.abs(v.value)>1e12) fail('Invalid constant'); }
-      else if (['close','volume'].includes(v.kind)) { if (Object.keys(v).length !== 1) fail('Invalid operand'); }
-      else if (!['sma','ema','rsi'].includes(v.kind) || Object.keys(v).length !== 2 || !int(v.period,2,500)) fail('Invalid indicator');
-    }
+    for (const v of [c.left,c.right]) validateOperand(v);
   }
   condition(s.entry); condition(s.exit);
   if (!int(s.quantity,1,1000000) || !int(s.maxOrderValue,1,1e12) || !int(s.feeBps,0,1000) || !int(s.slippageBps,0,1000)) fail('Invalid risk or cost settings');
@@ -39,29 +35,11 @@ export function validateCandles(rows) {
 }
 export function compileStrategy(raw, rows) {
   const s = validateStrategy(raw); validateCandles(rows);
-  const close = rows.map(c=>c.close), volume=rows.map(c=>c.volume), cache=new Map();
+  const cache=new Map();
   function series(v) {
-    if (v.kind==='close') return close;
-    if (v.kind==='volume') return volume;
-    if (v.kind==='constant') return Array(rows.length).fill(v.value);
-    const key=v.kind+':'+v.period; if(cache.has(key)) return cache.get(key);
-    const p=v.period, a=Array(rows.length).fill(null);
-    if(v.kind==='sma'||v.kind==='ema') {
-      let sum=0;
-      for(let i=0;i<rows.length;i++) {
-        sum+=close[i]; if(i>=p) sum-=close[i-p];
-        if(i===p-1|| (i>=p && v.kind==='sma')) a[i]=sum/p;
-        else if(i>=p) a[i]=a[i-1]+2/(p+1)*(close[i]-a[i-1]);
-      }
-    } else {
-      let gain=0, loss=0;
-      for(let i=1;i<rows.length;i++) {
-        const d=close[i]-close[i-1], g=Math.max(d,0), l=Math.max(-d,0);
-        if(i<=p){gain+=g/p;loss+=l/p;} else {gain=(gain*(p-1)+g)/p;loss=(loss*(p-1)+l)/p;}
-        if(i>=p) a[i]=loss===0?(gain===0?50:100):100-100/(1+gain/loss);
-      }
-    }
-    cache.set(key,a);return a;
+    const key=JSON.stringify(Object.entries(v).sort(([a],[b])=>a.localeCompare(b)));
+    if(!cache.has(key))cache.set(key,indicatorSeries(v,rows));
+    return cache.get(key);
   }
   function predicate(c) {
     if(c.all||c.any){const children=(c.all||c.any).map(predicate);return i=>c.all?children.every(f=>f(i)):children.some(f=>f(i));}

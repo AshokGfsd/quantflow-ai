@@ -1,0 +1,15 @@
+const operand=(kind,extras={})=>({kind,...extras});
+const condition=(left,op,right)=>({left,op,right});
+const cross=(a,b)=>({entry:condition(a,'crossAbove',b),exit:condition(a,'crossBelow',b)});
+const close=operand('close'),constant=value=>operand('constant',{value}),period=(kind,p)=>operand(kind,{period:p});
+export const templates={
+ 'EMA crossover':cross(period('ema',9),period('ema',21)),
+ 'SMA crossover':cross(period('sma',20),period('sma',50)),
+ 'RSI reversal':{entry:condition(period('rsi',14),'crossAbove',constant(30)),exit:condition(period('rsi',14),'crossAbove',constant(70))},
+ 'MACD crossover':cross(operand('macd',{fast:12,slow:26,signal:9}),operand('macdSignal',{fast:12,slow:26,signal:9})),
+ 'VWAP crossover':cross(close,operand('vwap')),
+ 'Supertrend crossover':cross(close,operand('supertrend',{period:10,multiplier:3})),
+ 'Bollinger mean reversion':{entry:condition(close,'crossAbove',operand('bollingerLower',{period:20,multiplier:2})),exit:condition(close,'crossAbove',period('sma',20))},
+ 'Volume expansion':{entry:{all:[condition(operand('volume'),'gt',period('volumeSma',20)),condition(close,'gt',period('ema',20))]},exit:condition(close,'crossBelow',period('ema',20))},
+ 'Momentum':cross(period('momentum',10),constant(0))
+};
