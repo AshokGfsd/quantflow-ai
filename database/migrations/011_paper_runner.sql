@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS paper_auto_config (
  id TINYINT UNSIGNED PRIMARY KEY,
  generation CHAR(36) NOT NULL,
- strategy_id CHAR(36) NOT NULL,
+ strategy_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
  version INT UNSIGNED NOT NULL,
  instrument VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
  enabled BOOLEAN NOT NULL DEFAULT FALSE,
@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS paper_auto_config (
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS paper_auto_decisions (
  id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
- strategy_id CHAR(36) NOT NULL,
+ strategy_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
  version INT UNSIGNED NOT NULL,
  instrument VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
  candle_timestamp_ms BIGINT UNSIGNED NOT NULL,
