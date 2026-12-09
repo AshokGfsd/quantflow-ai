@@ -101,10 +101,13 @@ case "$1" in
     [[ ",$allowed," == *",$2,"* ]] || { echo "Model not in configured allowlist." >&2; exit 1; }
     [[ $(df -Pk . | awk 'NR==2 {print $4}') -ge 5242880 ]] || { echo "Need at least 5 GiB free disk; check model size." >&2; exit 1; }
     ai exec ollama ollama pull "$2";;
+  backup-core|verify-backup|restore-core)
+    case "$1" in backup-core) action=backup;; verify-backup) action=verify;; restore-core) action=restore-new;; esac
+    shift; exec bash scripts/backup-core.sh "$action" "$@";;
   diagnostics) preflight; [[ ! -f runtime/core/config.env ]] || core ps; [[ ! -f runtime/ai/config.env ]] || ai ps;;
   logs-core) core logs --tail=100;;
   logs-ai) ai logs --tail=100;;
   restart-core) core restart core;;
   restart-ai) ai restart gateway;;
-  *) echo "Usage: bash deploy.sh {core|ai|pair-code|revoke|model-pull TAG|diagnostics|logs-core|logs-ai|restart-core|restart-ai}"; exit 1;;
+  *) echo "Usage: bash deploy.sh {core|ai|pair-code|revoke|model-pull TAG|backup-core|verify-backup|restore-core|diagnostics|logs-core|logs-ai|restart-core|restart-ai}"; exit 1;;
 esac

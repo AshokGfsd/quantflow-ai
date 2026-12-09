@@ -117,3 +117,34 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest -v test_research.py
+  deployment-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-package-lock
+      - run: npx playwright install --with-deps chromium
+      - run: sudo apt-get update -qq && sudo apt-get install -y age
+      - run: bash scripts/ci-deployment-smoke.sh
+      - run: npm run test:browser
+      - name: Encrypted backup and fresh restore drill
+        run: |
+          umask 077
+          age-keygen -o "$RUNNER_TEMP/qf-identity.txt"
+          recipient=$(age-keygen -y "$RUNNER_TEMP/qf-identity.txt")
+          bash deploy.sh backup-core "$RUNNER_TEMP/quantflow.age" "$recipient"
+          bash deploy.sh verify-backup "$RUNNER_TEMP/quantflow.age" "$RUNNER_TEMP/qf-identity.txt"
+          docker compose --env-file runtime/core/config.env -f docker-compose.core.yml down -v
+          rm -rf runtime/core
+          bash deploy.sh restore-core "$RUNNER_TEMP/quantflow.age" "$RUNNER_TEMP/qf-identity.txt" --confirm-new-instance
+          curl -fsS -c "$RUNNER_TEMP/cookies" -H 'Origin: http://127.0.0.1:4000' -H 'Content-Type: application/json' -d '{"password":"quantflow-browser-ci-password"}' http://127.0.0.1:4000/api/login >/dev/null
+          curl -fsS -b "$RUNNER_TEMP/cookies" http://127.0.0.1:4000/api/paper/account | python -c 'import sys,json; x=json.load(sys.stdin); assert x["cash"]=="98000" and x["halted"] and x["positions"][0]["instrument"]=="BROWSER_TEST"'
+      - if: always()
+        run: |
+          if [ -f runtime/core/config.env ]; then
+            docker compose --env-file runtime/core/config.env -f docker-compose.core.yml ps
+            docker compose --env-file runtime/core/config.env -f docker-compose.core.yml down -v
+          fi
