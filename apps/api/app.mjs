@@ -97,6 +97,9 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.get('/api/ai/status',async(req,res)=>res.json(aiConnection?await aiConnection.status():{configured:false,paired:false,reachable:false,models:[]}));
  app.post('/api/ai/pair',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {code}=fields(req.body,['code']);res.json(await aiConnection.pair(code));});
  app.post('/api/ai/disconnect',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.disconnect());});
+ app.get('/api/ai/model-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.modelStatus());});
+ app.post('/api/ai/model-control',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,action}=fields(req.body,['model','action']);res.json(await aiConnection.control(model,action));});
+ app.post('/api/ai/strategy',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt}=fields(req.body,['model','prompt']);res.json(await aiConnection.strategy(model,prompt));});
  app.post('/api/ai/chat',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt}=fields(req.body,['model','prompt']);res.json(await aiConnection.chat(model,prompt));});
  app.get('/api/session',(req,res)=>res.json({authenticated:true,mode:'PAPER'}));
  app.post('/api/logout',async(req,res)=>{await sessionStore.revoke(req.sessionToken);res.clearCookie(cookieName,{httpOnly:true,secure,sameSite:'strict',path:'/'}).json({authenticated:false});});

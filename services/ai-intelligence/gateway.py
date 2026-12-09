@@ -121,6 +121,60 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
             raise HTTPException(503, "Invalid model list")
         return {"models": sorted({m["name"] for m in installed if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"] in models})}
 
+    @app.get("/v1/model-status")
+    async def model_status(request: Request):
+        if await authenticated(request):
+            raise HTTPException(400, "Unexpected body")
+        tags = await upstream("GET", "/api/tags")
+        running = await upstream("GET", "/api/ps")
+        def inventory(result):
+            if not isinstance(result.get("models"), list):
+                raise HTTPException(503, "Invalid model inventory")
+            return [{"name": m["name"], "size": m.get("size"), "size_vram": m.get("size_vram")} for m in result["models"] if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"] in models]
+        return {"installed": inventory(tags), "running": inventory(running), "allowlist": sorted(models)}
+
+    @app.post("/v1/model-control")
+    async def model_control(request: Request):
+        try:
+            data = json.loads(await authenticated(request))
+            if not isinstance(data, dict) or set(data) != {"model", "action"} or not isinstance(data["model"], str) or data["model"] not in models or data["action"] not in ["load", "unload", "benchmark"]:
+                raise ValueError()
+        except (ValueError, TypeError):
+            raise HTTPException(422, "Invalid model control request") from None
+        model, action = data["model"], data["action"]
+        if action == "benchmark":
+            started = time.monotonic()
+            out = await upstream("POST", "/api/chat", {"model": model, "stream": False, "messages": [{"role": "user", "content": "Explain the difference between a historical simulation and an observed market price in two sentences."}], "options": {"num_ctx": 2048, "num_predict": 128}, "keep_alive": "30s"})
+            if out.get("done") is not True or not isinstance(out.get("message"), dict) or not isinstance(out["message"].get("content"), str):
+                raise HTTPException(503, "Incomplete benchmark")
+            count, duration = out.get("eval_count"), out.get("eval_duration")
+            rate = count * 1e9 / duration if type(count) is int and type(duration) is int and count >= 0 and duration > 0 else None
+            return {"model": model, "action": action, "wallMs": round((time.monotonic()-started)*1000), "tokensPerSecond": rate, "sample": out["message"]["content"], "scope": "single-prompt performance only"}
+        result = await upstream("POST", "/api/generate", {"model": model, "prompt": "", "stream": False, "keep_alive": "2m" if action == "load" else 0, "options": {"num_ctx": 2048}})
+        if result.get("done") is not True:
+            raise HTTPException(503, "Model operation not confirmed")
+        return {"model": model, "action": action, "acknowledged": True}
+
+    @app.post("/v1/strategy")
+    async def generate_strategy(request: Request):
+        try:
+            data = Chat.model_validate_json(await authenticated(request))
+        except ValidationError:
+            raise HTTPException(422, "Invalid strategy request") from None
+        if data.model not in models:
+            raise HTTPException(403, "Model not allowed")
+        instruction = """Generate a research-only long-only strategy candidate as JSON. Return exactly {name, config, explanation, missing}. Name and explanation are strings; missing is an array of strings. Config is null if request is ambiguous or uses unsupported features. Otherwise config has exactly entry, exit, quantity, maxOrderValue, feeBps, slippageBps. Prices and maxOrderValue in integer paise. Conditions are {left,op,right} or {all:[conditions]} or {any:[conditions]}. Operands: {kind:"close"}, {kind:"volume"}, {kind:"constant",value:number}, {kind:"sma"|"ema"|"rsi",period:integer}. Operators: gt,lt,gte,lte,crossAbove,crossBelow. Never invent missing quantity, maxOrderValue, fees or slippage. Report missing details and use null config. Never promise returns or claim actual market data. No execution or arbitrary code."""
+        out = await upstream("POST", "/api/chat", {"model": data.model, "stream": False, "format": "json", "messages": [{"role": "system", "content": instruction}, {"role": "user", "content": data.prompt}], "options": {"num_ctx": 4096, "num_predict": 1024, "temperature": 0}, "keep_alive": "30s"})
+        try:
+            if out.get("done") is not True:
+                raise ValueError()
+            candidate = json.loads(out["message"]["content"])
+            if not isinstance(candidate, dict):
+                raise ValueError()
+        except (ValueError, TypeError, KeyError):
+            raise HTTPException(422, "Model returned invalid strategy JSON") from None
+        return {"model": data.model, "candidate": candidate, "scope": "research-only"}
+
     @app.post("/v1/chat")
     async def chat(request: Request):
         try:
