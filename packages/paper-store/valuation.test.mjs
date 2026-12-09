@@ -1,0 +1,5 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {markPortfolio} from './valuation.mjs';
+const now=1760000000000,book={mode:'PAPER',cashPaise:'9000',realizedPnlPaise:'100',positions:[{instrument:'A',quantity:'2',costPaise:'1000'}]};
+const quote={instrument:'A',pricePaise:'600',lastTradeAt:now-1000,receivedAt:now-100,stale:false};
+test('exact marked portfolio and realized plus unrealized P&L',()=>{const v=markPortfolio(book,{state:'CONNECTED',quotes:[quote]},now);assert.equal(v.equityPaise,'10200');assert.equal(v.unrealizedPnlPaise,'200');assert.equal(v.totalPnlPaise,'300');assert.equal(v.markToMarketAvailable,true);});
+test('unknown quote never treated as zero, and cash-only account can be valued',()=>{for(const feed of [null,{state:'CONNECTED',quotes:[{...quote,lastTradeAt:now-20000}]},{state:'CONNECTED',quotes:[{...quote,lastTradeAt:now+1}]}]){const v=markPortfolio(book,feed,now);assert.equal(v.equityPaise,null);assert.equal(v.unpricedPositions,1);assert.equal(v.positions[0].marketValuePaise,null);}assert.equal(markPortfolio({...book,positions:[]},null,now).equityPaise,'9000');});

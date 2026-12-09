@@ -50,6 +50,9 @@ test('authenticated API lifecycle and real MySQL persistence',async()=>{
  const stopped=await request('/api/automation/stop','POST',{});assert.equal(stopped.status,200);assert.equal(stopped.body.mode,'EMERGENCY_STOP');assert.equal(stopped.body.schedule.enabled,false);
  const rows=[100,120,80,110].map((p,i)=>({timestamp:1760000000000+i*60000,open:p,high:p,low:p,close:p,volume:100}));
  const bt=await request('/api/research/backtest','POST',{strategy:config,candles:rows,initialCapital:'10000',strategyRef:{id:created.body.id,version:1}});assert.equal(bt.status,200);assert.equal(bt.body.datasetHash.length,64);assert.ok(bt.body.metrics);const savedRun=await request('/api/research/backtests/'+bt.body.id);assert.equal(savedRun.status,200);assert.deepEqual(savedRun.body.candles,rows);assert.equal(savedRun.body.result.configHash,bt.body.configHash);assert.ok((await request('/api/research/backtests')).body.some(x=>x.id===bt.body.id));assert.equal((await request('/api/research/backtests/'+bt.body.id+'/remove','POST',{})).status,200);
+ const valuation=await request('/api/paper/valuation');assert.equal(valuation.status,200);assert.equal(valuation.body.openCostPaise,'200');assert.equal(valuation.body.equityPaise,null);assert.equal(valuation.body.unpricedPositions,1);
+ const exported=await request('/api/paper/export');assert.equal(exported.body.fills.length,1);assert.equal(exported.body.fills[0].dataSource,'MANUAL_SIMULATION');
+ const health=await request('/api/system/health');assert.equal(health.body.database.available,true);assert.equal(health.body.liveExecution,false);
  const loggedOut=await request('/api/logout','POST',{});assert.equal(loggedOut.status,200);
  assert.equal((await request('/api/session')).status,401);
 });

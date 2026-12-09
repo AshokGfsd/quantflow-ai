@@ -11,7 +11,7 @@ function safeOrder(order){
  if(!['BUY','SELL'].includes(order.side))throw new Error('Invalid side');
  return {...order};
 }
-function receipt(r,replayed=false){return {mode:'PAPER',orderId:r.order_id,instrument:r.instrument,side:r.side,quantity:String(r.quantity),price:String(r.price),cashAfter:String(r.cash_after),positionAfter:String(r.position_after),quoteTimestampMs:String(r.quote_timestamp_ms),executedAtMs:String(r.executed_at_ms),replayed};}
+function receipt(r,replayed=false){return {mode:'PAPER',orderId:r.order_id,instrument:r.instrument,side:r.side,quantity:String(r.quantity),price:String(r.price),cashAfter:String(r.cash_after),positionAfter:String(r.position_after),quoteTimestampMs:String(r.quote_timestamp_ms),executedAtMs:String(r.executed_at_ms),dataSource:r.auto_decision_id?'AUTOMATED_OBSERVED_LTPC':'MANUAL_SIMULATION',replayed};}
 async function transaction(pool,fn){
  const c=await pool.getConnection();
  try{await c.beginTransaction();const result=await fn(c);await c.commit();return result;}
@@ -63,11 +63,13 @@ export class MysqlPaperStore {
    else if(maxDailyRealizedLoss!==undefined)await c.execute('INSERT INTO paper_daily_loss_limits(account_id,max_realized_loss) VALUES (?,?) ON DUPLICATE KEY UPDATE max_realized_loss=?',[id,maxDailyRealizedLoss,maxDailyRealizedLoss]);
   });return this.getRisk(id);
  }
- async history(id){
+ async history(id,{all=false}={}){
   identifier(id,64);
   return transaction(this.pool,async c=>{
    await lockedAccount(c,id);
-   const [rows]=await c.execute('SELECT * FROM paper_fills WHERE account_id=? ORDER BY executed_at_ms DESC,order_id DESC LIMIT 200',[id]);
+   const limit=all?20001:200;
+   const [rows]=await c.execute("SELECT f.*,d.id AS auto_decision_id,s.seq FROM paper_fills f LEFT JOIN paper_auto_decisions d ON f.account_id='owner' AND f.order_id=d.id AND d.state='FILLED' LEFT JOIN paper_fill_sequence s ON f.account_id=s.account_id AND f.order_id=s.order_id WHERE f.account_id=? ORDER BY (s.seq IS NOT NULL) DESC,CASE WHEN s.seq IS NULL THEN f.executed_at_ms ELSE s.seq END DESC,f.order_id DESC LIMIT "+limit,[id]);
+   if(all&&rows.length>20000)throw Error('Invalid operation: ledger export exceeds 20,000 fill limit');
    return rows.map(r=>receipt(r));
   });
  }

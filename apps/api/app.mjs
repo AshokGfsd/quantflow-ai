@@ -1,3 +1,5 @@
+import {markPortfolio} from '../../packages/paper-store/valuation.mjs';
+import {systemHealth} from '../../packages/security/health.mjs';
 import {BacktestStore} from '../../packages/strategy-engine/store.mjs';
 import {decodeTotpSecret,matchedStep} from '../../packages/security/totp.mjs';
 import {PaperRunner} from '../../packages/automation/paper-runner.mjs';
@@ -137,6 +139,9 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   res.status(201).json(await store.snapshot('owner'));
  });
  app.get('/api/paper/account',async(req,res)=>res.json(await store.snapshot('owner')));
+ app.get('/api/paper/valuation',async(req,res)=>res.json(markPortfolio(await store.accounting('owner'),market?.snapshot(),clock())));
+ app.get('/api/paper/export',async(req,res)=>res.json({mode:'PAPER',exportedAt:new Date(clock()).toISOString(),fills:await store.history('owner',{all:true})}));
+ if(brokerPool)app.get('/api/system/health',async(req,res)=>res.json(await systemHealth({pool:brokerPool,market,ai:aiConnection,runner,clock})));
  app.get('/api/paper/accounting',async(req,res)=>res.json(await store.accounting('owner')));
  app.get('/api/paper/risk',async(req,res)=>res.json({limits:await store.getRisk('owner')}));
  app.post('/api/paper/risk',async(req,res)=>res.json({limits:await store.setRisk('owner',req.body)}));
