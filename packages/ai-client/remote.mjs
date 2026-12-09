@@ -1,0 +1,67 @@
+import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
+import {signAIRequest} from './index.mjs';
+export function validateOrigin(raw){
+ const url=new URL(raw);
+ if(url.protocol!=='https:'||url.origin!==raw||url.username||url.password||url.pathname!=='/'||url.search||url.hash||url.hostname==='localhost'||!url.hostname.includes('.'))throw Error('Invalid configured AI HTTPS origin');
+ return url.origin;
+}
+function checkKey(key){if(typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key))throw Error('Invalid AI key');}
+export function encryptKey(key,master,origin){
+ checkKey(key);if(!Buffer.isBuffer(master)||master.length!==32)throw Error('Invalid AI encryption key');
+ const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',master,iv);
+ cipher.setAAD(Buffer.from(origin));
+ const ciphertext=Buffer.concat([cipher.update(key,'utf8'),cipher.final()]);
+ return Buffer.concat([iv,cipher.getAuthTag(),ciphertext]);
+}
+export function decryptKey(blob,master,origin){
+ if(!Buffer.isBuffer(blob)||blob.length!==92||!Buffer.isBuffer(master)||master.length!==32)throw Error('Invalid encrypted AI key');
+ const decipher=createDecipheriv('aes-256-gcm',master,blob.subarray(0,12));
+ decipher.setAAD(Buffer.from(origin));decipher.setAuthTag(blob.subarray(12,28));
+ const key=Buffer.concat([decipher.update(blob.subarray(28)),decipher.final()]).toString('utf8');checkKey(key);return key;
+}
+export class AiRemote {
+ constructor({origin,fetcher=fetch}){this.origin=validateOrigin(origin);this.fetcher=fetcher;}
+ async request(path,method,body,key){
+  if(!['/v1/pair','/v1/models','/v1/chat'].includes(path))throw Error('Invalid AI endpoint');
+  const bytes=body===undefined?Buffer.alloc(0):Buffer.from(JSON.stringify(body));
+  const headers=body===undefined?{}:{'Content-Type':'application/json'};
+  if(key){checkKey(key);Object.assign(headers,signAIRequest({key:Buffer.from(key),method,path,body:bytes}));}
+  try{
+   const response=await this.fetcher(this.origin+path,{method,headers,body:body===undefined?undefined:bytes,redirect:'error',signal:AbortSignal.timeout(path==='/v1/chat'?70000:10000)});
+   if(!response.ok){await response.body?.cancel();throw Error('AI gateway rejected request');}
+   const chunks=[];let size=0;
+   for await(const chunk of response.body){size+=chunk.length;if(size>2*1024*1024)throw Error('Oversized AI response');chunks.push(Buffer.from(chunk));}
+   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  }catch{throw Error('AI gateway unavailable or rejected request');}
+ }
+ async pair(code){if(typeof code!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(code))throw Error('Invalid pairing code');const r=await this.request('/v1/pair','POST',{code});if(r.protocol!==1||r.scope!=='research-only')throw Error('Invalid AI pairing response');checkKey(r.key);return r.key;}
+ async models(key){const r=await this.request('/v1/models','GET',undefined,key);if(!Array.isArray(r.models)||r.models.length>1000||r.models.some(m=>typeof m!=='string'||m.length>128))throw Error('Invalid AI model response');return r.models;}
+ async chat(key,model,prompt){if(typeof model!=='string'||!model.length||model.length>128||typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)throw Error('Invalid AI chat');const r=await this.request('/v1/chat','POST',{model,prompt},key);if(r.scope!=='research-only'||r.verifiedMarketData!==false||typeof r.text!=='string'||r.text.length>100000||r.model!==model)throw Error('Invalid AI response');return {text:r.text,model:r.model,verifiedMarketData:false,scope:r.scope};}
+}
+export class AiConnection {
+ #busy=false;
+ constructor({pool,origin,master,remote}){this.pool=pool;this.origin=validateOrigin(origin);this.master=master;this.remote=remote??new AiRemote({origin});if(!Buffer.isBuffer(master)||master.length!==32)throw Error('Invalid AI encryption key');}
+ async key(){
+  const [rows]=await this.pool.execute('SELECT origin,encrypted_key FROM ai_connections WHERE id=1');
+  if(!rows.length||rows[0].origin!==this.origin)return null;
+  return decryptKey(rows[0].encrypted_key,this.master,this.origin);
+ }
+ async status(){
+  const key=await this.key();
+  if(!key)return {origin:this.origin,paired:false,reachable:false,models:[]};
+  const start=performance.now();
+  try{const models=await this.remote.models(key);return {origin:this.origin,paired:true,reachable:true,models,latencyMs:Math.round(performance.now()-start)};}
+  catch{return {origin:this.origin,paired:true,reachable:false,models:[]};}
+ }
+ async pair(code){
+  if(this.#busy)throw Error('Invalid operation: pairing busy');
+  this.#busy=true;
+  try{
+   const key=await this.remote.pair(code),encrypted=encryptKey(key,this.master,this.origin);
+   await this.pool.execute('INSERT INTO ai_connections (id,origin,encrypted_key) VALUES (1,?,?) ON DUPLICATE KEY UPDATE origin=?,encrypted_key=?,connected_at=CURRENT_TIMESTAMP(3)',[this.origin,encrypted,this.origin,encrypted]);
+   return this.status();
+  }finally{this.#busy=false;}
+ }
+ async disconnect(){if(this.#busy)throw Error('Invalid operation: pairing busy');await this.pool.execute('DELETE FROM ai_connections WHERE id=1');return this.status();}
+ async chat(model,prompt){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.chat(key,model,prompt);}
+}

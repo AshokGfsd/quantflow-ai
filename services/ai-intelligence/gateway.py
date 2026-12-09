@@ -7,6 +7,7 @@ import os
 import re
 import time
 from collections import OrderedDict
+from pairing import PairingState
 from contextlib import asynccontextmanager
 
 import httpx
@@ -24,8 +25,8 @@ class Chat(BaseModel):
     model: str = Field(min_length=1, max_length=128)
 
 
-def create_app(secret: bytes, models: set[str], transport=None, clock=time.time):
-    if len(secret) < 32 or not models or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}", m) for m in models):
+def create_app(secret: bytes | None, models: set[str], transport=None, clock=time.time, pairing_state=None):
+    if (pairing_state is None and (secret is None or len(secret) < 32)) or not models or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}", m) for m in models):
         raise ValueError("Configure a strong key and explicit model allowlist")
     nonces = OrderedDict()
     gate = asyncio.Semaphore(1)
@@ -48,6 +49,11 @@ def create_app(secret: bytes, models: set[str], transport=None, clock=time.time)
                 raise HTTPException(413, "Request too large")
         body = bytes(chunks)
         canonical = "\n".join([request.method, request.url.path, stamp, nonce, hashlib.sha256(body).hexdigest()]).encode()
+        if pairing_state is not None:
+            status = await asyncio.to_thread(pairing_state.verify, canonical, signature, nonce, int(stamp)+WINDOW, now)
+            if status != 200:
+                raise HTTPException(status, "Request authentication or replay rejected")
+            return body
         expected = hmac.new(secret, canonical, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, signature):
             raise HTTPException(401, "Invalid request authentication")
@@ -80,6 +86,27 @@ def create_app(secret: bytes, models: set[str], transport=None, clock=time.time)
             except (httpx.HTTPError, ValueError):
                 raise HTTPException(503, "Local model service unavailable") from None
 
+    @app.post("/v1/pair")
+    async def pair(request: Request):
+        if pairing_state is None or request.url.query:
+            raise HTTPException(404, "Pairing unavailable")
+        chunks = bytearray()
+        async for chunk in request.stream():
+            chunks.extend(chunk)
+            if len(chunks) > 1024:
+                raise HTTPException(413, "Request too large")
+        try:
+            obj = json.loads(chunks)
+            if not isinstance(obj, dict) or set(obj) != {"code"} or not isinstance(obj["code"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", obj["code"]):
+                raise ValueError()
+        except (ValueError, TypeError):
+            raise HTTPException(400, "Invalid pairing request") from None
+        key = await asyncio.to_thread(pairing_state.redeem, obj["code"])
+        if not key:
+            raise HTTPException(403, "Pairing expired, invalid or already used")
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"key": key, "scope": "research-only", "protocol": 1}, headers={"Cache-Control":"no-store"})
+
     @app.get("/health")
     async def health():
         return {"gateway": "ready", "scope": "research-only"}
@@ -111,4 +138,4 @@ def create_app(secret: bytes, models: set[str], transport=None, clock=time.time)
 
 
 def from_env():
-    return create_app(os.environ["QF_AI_SHARED_KEY"].encode(), {x.strip() for x in os.environ["QF_AI_MODELS"].split(",") if x.strip()})
+    return create_app(None, {x.strip() for x in os.environ["QF_AI_MODELS"].split(",") if x.strip()}, pairing_state=PairingState(os.environ["QF_AI_STATE_FILE"]))
