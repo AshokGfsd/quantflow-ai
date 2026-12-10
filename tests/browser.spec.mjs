@@ -101,6 +101,48 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
    expect(clipped).toBe(0);
   }
  }
+ // Connected-state fixtures test the UI and request contracts, not real inference.
+ const chatRequests=[];
+ let failNext=false;
+ await page.route('**/api/ai/status',route=>route.fulfill({json:{origin:'https://ai.example.test',paired:true,reachable:true,models:['qwen3.5:4b'],latencyMs:42}}));
+ await page.route('**/api/ai/chat',async route=>{chatRequests.push(route.request().postDataJSON());if(failNext){failNext=false;await route.fulfill({status:503,json:{error:'Fixture unavailable'}});}else await route.fulfill({json:{model:'qwen3.5:4b',text:'Fixture research answer',verifiedMarketData:false,scope:'research-only'}});});
+ await page.route('**/api/ai/context-chat',async route=>{chatRequests.push(route.request().postDataJSON());await route.fulfill({json:{model:'qwen3.5:4b',text:'Fixture context answer',context:{source:'RECONCILED_PAPER_LEDGER_AND_OBSERVED_MARKS'},scope:'research-only'}});});
+ await page.getByRole('button',{name:'Open navigation'}).click();
+ await page.getByRole('button',{name:'AI Workspace',exact:true}).click();
+ await expect(page.getByText('Connected · 42 ms')).toBeVisible();
+ await expect(page.getByLabel('One-time pairing code')).toBeHidden();
+ await page.getByLabel('Research question').fill('First independent question');
+ await page.getByLabel('Research question').press('Enter');
+ await expect(page.getByText('Fixture research answer')).toBeVisible();
+ await expect(page.getByLabel('Research question')).toHaveValue('');
+ await page.getByLabel('Research question').fill('Second independent question');
+ failNext=true;
+ await page.getByRole('button',{name:'Send',exact:true}).click();
+ await expect(page.getByText(/Fixture unavailable/)).toBeVisible();
+ await expect(page.getByLabel('Research question')).toHaveValue('Second independent question');
+ await page.getByRole('button',{name:'Send',exact:true}).click();
+ await expect(page.getByText('Fixture research answer')).toHaveCount(2);
+ expect(chatRequests[2]).toEqual({model:'qwen3.5:4b',prompt:'Second independent question',fallbackModel:null});
+ await page.getByLabel('Read-only context').selectOption('portfolio');
+ await page.getByLabel('Research question').fill('Review paper account');
+ await expect(page.getByRole('button',{name:'Send',exact:true})).toBeDisabled();
+ await page.getByRole('checkbox',{name:/Send the selected private research snapshot/}).check();
+ await page.getByRole('button',{name:'Send',exact:true}).click();
+ await expect(page.getByText('Fixture context answer')).toBeVisible();
+ expect(chatRequests[3].confirmation).toBe('SEND_PRIVATE_RESEARCH_CONTEXT');
+ await page.getByRole('button',{name:'Connection',exact:true}).click();
+ await expect(page.getByLabel('One-time pairing code')).toBeVisible();
+ await page.getByRole('button',{name:'Model & strategy tools',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Model lifecycle'})).toBeVisible();
+ await page.getByRole('button',{name:'Research chat',exact:true}).click();
+ await expect(page.getByText('Fixture context answer')).toBeVisible();
+ for(const width of [1440,1024,390]){
+  await page.setViewportSize({width,height:900});
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+ }
+ await page.getByRole('button',{name:'+ New chat',exact:true}).click();
+ await expect(page.getByText('Fixture context answer')).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'What are we researching today?'})).toBeVisible();
  await page.getByRole('button',{name:'Sign out'}).click();
  await expect(page.getByRole('heading',{name:'Research workspace'})).toBeVisible();
  expect(errors).toEqual([]);

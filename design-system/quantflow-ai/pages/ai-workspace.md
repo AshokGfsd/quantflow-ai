@@ -1,0 +1,3 @@
+# AI Studio — chat-first redesign
+
+User screenshot shows a working model but cramped chat, connection credentials on the main canvas, large settings form above answers and unrelated tooling below. Separate Research chat, Connection, and Model & strategy tools; verified status in toolbar; bounded in-memory transcript (20 answers), pending/error states, preserved failed drafts, explicit context consent per request, responsive composer. Requests remain independent, not multi-turn model memory. Prior messages are never sent automatically or stored outside the mounted workspace. No server/API changes or dependencies. Responses remain escaped text. Browser tests use explicit connected-state fixtures, not real inference.
