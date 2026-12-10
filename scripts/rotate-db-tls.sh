@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$(realpath "$0")")/.."
 [[ $# -eq 3 && "$3" == '--confirm-maintenance' && "$2" =~ ^age1[0-9a-z]{50,100}$ ]] || { echo 'Usage: rotate-db-tls BACKUP.age AGE_RECIPIENT --confirm-maintenance' >&2; exit 1; }
-for cmd in age openssl flock curl; do command -v "$cmd" >/dev/null || { echo "Missing $cmd" >&2; exit 1; }; done
+for cmd in age openssl flock curl python3; do command -v "$cmd" >/dev/null || { echo "Missing $cmd" >&2; exit 1; }; done
 [[ -f runtime/core/config.env && -d runtime/core/tls && ! -L runtime/core/tls ]] || { echo 'Core not installed.' >&2; exit 1; }
 exec 9>runtime/update.lock
 flock -n 9 || { echo 'Update or rotation already running.' >&2; exit 1; }
