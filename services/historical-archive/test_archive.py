@@ -88,6 +88,25 @@ class TrainingWorkerTest(unittest.TestCase):
             self.assertEqual(saved["state"],"SUCCEEDED",saved)
             self.assertFalse(saved["report"]["eligibleForLive"])
             self.assertEqual(ResearchWorker(folder).dispatch("GET","/ml/status")[1]["jobs"][0]["runId"],saved["runId"])
+            policy={"provider":"upstox","instrument":KEY,"interval":"1m","windowRows":900,"minNewRows":100,"costBps":10}
+            self.assertEqual(worker.dispatch("POST","/ml/candidate",policy)[1]["state"],"WAIT_NEW_DATA")
+            newer=[]
+            for i in range(900,1000):
+                o=p;p=max(1000,p+rng.randint(-150,150))
+                newer.append({"timestamp":START+i*60000,"open":o,"high":max(o,p)+5,"low":min(o,p)-5,"close":p,"volume":rng.randint(100,500)})
+            self.assertEqual(worker.dispatch("POST","/archive/import",{**batch(),"candles":newer,"to":"2026-12-10"})[0],200)
+            candidate=worker.dispatch("POST","/ml/candidate",policy)[1]
+            self.assertEqual(candidate["state"],"STARTED")
+            self.assertEqual(candidate["newRows"],100)
+            deadline=time.monotonic()+45
+            while worker.training.running and time.monotonic()<deadline:time.sleep(.05)
+            self.assertIsNone(worker.training.running)
+            trained=worker.training.read(candidate["jobId"])
+            self.assertEqual(trained["state"],"SUCCEEDED",trained)
+            self.assertEqual(trained["source"],"SCHEDULED_CANDIDATE")
+            self.assertFalse(trained["report"]["eligibleForLive"])
+            self.assertFalse((worker.training.runs/"active-research.json").exists())
+            self.assertEqual(worker.dispatch("POST","/ml/candidate",policy)[1]["state"],"WAIT_NEW_DATA")
             with self.assertRaises(ValueError):worker.dispatch("POST","/ml/train",{**request,"costBps":20})
             with self.assertRaises(ValueError):worker.dispatch("POST","/ml/promote",{"jobId":job["id"],"minTestRows":100,"maxBrier":.2,"confirmation":"LIVE"})
 

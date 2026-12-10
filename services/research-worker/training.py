@@ -7,7 +7,7 @@ import threading
 import uuid
 from datetime import datetime,timezone
 from pathlib import Path
-from archive import Archive,validate_series,day_range
+from archive import Archive,validate_series,day_range,IST
 from research import save_run,inspect_run,predict
 from registry import active,promote
 from monitoring import evaluate
@@ -76,11 +76,47 @@ class TrainingJobs:
             if len(list(self.jobs.glob("*.json")))>=MAX_JOBS:
                 raise ValueError("Research job quota reached")
             rows=self.dataset(s)
-            job={"id":ident,"series":s,"costBps":cost,"rows":len(rows),"datasetEndTimestamp":rows[-1]["timestamp"],"state":"RUNNING","startedAt":stamp(),"executionAllowed":False}
-            self.write(job);self.running=ident
-            thread=threading.Thread(target=self._run,args=(job,rows),daemon=True)
-            thread.start()
-            return job
+            return self._launch(ident,s,cost,rows,{"source":"MANUAL"})
+    def _launch(self,ident,s,cost,rows,metadata):
+        job={"id":ident,"series":s,"costBps":cost,"rows":len(rows),"datasetEndTimestamp":rows[-1]["timestamp"],"state":"RUNNING","startedAt":stamp(),"executionAllowed":False,**metadata}
+        self.write(job);self.running=ident
+        thread=threading.Thread(target=self._run,args=(job,rows),daemon=True)
+        thread.start()
+        return job
+    def candidate(self,body):
+        keys={"provider","instrument","interval","windowRows","minNewRows","costBps"}
+        if not isinstance(body,dict) or set(body)!=keys:
+            raise ValueError("Invalid candidate policy")
+        provider,instrument,interval=(body[k] for k in ("provider","instrument","interval"))
+        validate_series(provider,instrument,interval)
+        window,minimum,cost=(body[k] for k in ("windowRows","minNewRows","costBps"))
+        if not all(type(v) is int for v in (window,minimum,cost)) or not 500<=window<=10000 or not 100<=minimum<=window or not 0<=cost<=1000:
+            raise ValueError("Invalid candidate bounds")
+        def result(state,**extra):
+            return {"state":state,"executionAllowed":False,**extra}
+        with self.lock:
+            if self.running is not None:
+                return result("BUSY")
+            jobs=[json.loads(p.read_text()) for p in self.jobs.glob("*.json")]
+            if len(jobs)>=MAX_JOBS:
+                return result("QUOTA_REACHED")
+            db=Archive(self.archive_path)
+            try:rows=db.latest(provider,instrument,interval,window)
+            finally:db.close()
+            if len(rows)<window:
+                return result("INSUFFICIENT_HISTORY",rows=len(rows),requiredRows=window)
+            end=rows[-1]["timestamp"]
+            previous=max((j["datasetEndTimestamp"] for j in jobs if all(j["series"][k]==body[k] for k in ("provider","instrument","interval"))),default=None)
+            new_rows=sum(r["timestamp"]>previous for r in rows) if previous is not None else len(rows)
+            if new_rows<minimum:
+                return result("WAIT_NEW_DATA",newRows=new_rows,requiredNewRows=minimum,datasetEndTimestamp=end)
+            ident=str(uuid.uuid5(uuid.NAMESPACE_URL,json.dumps(["quantflow-candidate-v1",body,end],sort_keys=True,separators=(",",":"))))
+            if (self.jobs/(ident+".json")).exists():
+                return result("ALREADY_RECORDED",jobId=ident)
+            day=lambda t:datetime.fromtimestamp(t/1000,IST).date().isoformat()
+            s={"provider":provider,"instrument":instrument,"interval":interval,"from":day(rows[0]["timestamp"]),"to":day(end)}
+            self._launch(ident,s,cost,rows,{"source":"SCHEDULED_CANDIDATE","candidatePolicy":dict(body)})
+            return result("STARTED",jobId=ident,newRows=new_rows,datasetEndTimestamp=end)
     def _run(self,job,rows):
         try:
             report=save_run(rows,job["costBps"],self.runs)

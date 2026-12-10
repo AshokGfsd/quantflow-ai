@@ -111,6 +111,12 @@ class Archive:
         except Exception:
             self.db.execute("ROLLBACK")
             raise
+    def latest(self,provider,instrument,interval,limit):
+        validate_series(provider,instrument,interval)
+        if type(limit) is not int or not 500<=limit<=10000:
+            raise ValueError("Invalid candidate window")
+        rows=self.db.execute("SELECT ts,o,h,l,c,v FROM candles WHERE provider=? AND instrument=? AND bar_interval=? ORDER BY ts DESC LIMIT ?",[provider,instrument,interval,limit]).fetchall()
+        return [dict(zip(FIELDS,r)) for r in reversed(rows)]
     def inventory(self):
         rows=self.db.execute("SELECT provider,instrument,bar_interval,COUNT(*),MIN(ts),MAX(ts) FROM candles GROUP BY ALL ORDER BY provider,instrument,bar_interval").fetchall()
         return [{"provider":p,"instrument":i,"interval":iv,"rows":n,"firstTimestamp":a,"lastTimestamp":b,"provenance":"OWNER_IMPORTED_UNVERIFIED"} for p,i,iv,n,a,b in rows]

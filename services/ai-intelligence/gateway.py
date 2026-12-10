@@ -148,6 +148,10 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
     async def ml_status(request: Request):
         return await research_request(request,"GET","/ml/status")
 
+    @app.post("/v1/ml/candidate")
+    async def ml_candidate(request: Request):
+        return await research_request(request,"POST","/ml/candidate")
+
     @app.post("/v1/ml/train")
     async def ml_train(request: Request):
         return await research_request(request,"POST","/ml/train")

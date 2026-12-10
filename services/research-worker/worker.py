@@ -18,6 +18,8 @@ class ResearchWorker:
             return 200,{"available":True,"executionAllowed":False}
         if (method,path)==("GET","/ml/status"):
             return 200,self.training.status()
+        if (method,path)==("POST","/ml/candidate"):
+            return 200,self.training.candidate(body)
         if (method,path)==("POST","/ml/train"):
             return 200,self.training.start(body)
         if (method,path)==("POST","/ml/promote"):
