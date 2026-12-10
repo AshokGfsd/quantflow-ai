@@ -63,7 +63,8 @@ Backtest reporting and portfolio/journal commits passed seven of eight configure
 ## Latest continuation
 
 - [48443515546](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48443515546): all eight CI jobs passed for market snapshots and chronological calibration.
-- Opt-in hourly candidate-only rolling-window retraining is implemented; new regression includes a real second LightGBM training run after 100 newly archived candles. Check latest CI before deployment.
+- Opt-in hourly candidate-only rolling-window retraining is implemented; new regression includes a real second LightGBM training run after 100 newly archived candles. All eight jobs passed at [48444696902](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48444696902).
+- Terminal shell redesign introduces grouped searchable navigation, three appearance themes, read-only measured service status and workspace remount on expired or revoked sessions. Browser regression covers navigation, theme preference, real session revocation and draft clearing; consult latest CI.
 
 ## Implemented and tested boundaries
 
