@@ -32,7 +32,7 @@ export function normalizeCandles(r){
  return candles;
 }
 export class BrokerAdapter {
- constructor(provider,fetcher=fetch){this.provider=providerCheck(provider);this.fetcher=fetcher;}
+ constructor(provider,fetcher=fetch,clock=Date.now){this.provider=providerCheck(provider);this.fetcher=fetcher;this.clock=clock;}
  async request(path,{method='GET',headers={},body}={}){
   const r=await this.fetcher(hosts[this.provider]+path,{method,headers:{Accept:'application/json',...headers},body,redirect:'error',signal:AbortSignal.timeout(15000)});
   if(!r.ok){await r.body?.cancel();const e=new Error(r.status===401||r.status===403?'Broker authorization unavailable':'Broker request unavailable');e.brokerStatus=r.status;throw e;}
@@ -77,13 +77,13 @@ export class BrokerAdapter {
   if(this.provider!=='upstox')throw Error('Invalid market depth provider');
   const instrument=depthInstrument(input?.instrument);
   const r=await this.request('/v3/market-quote/quotes?'+new URLSearchParams({instrument_key:instrument}),{headers:this.headers(config,token)});
-  return normalizeDepth(r,instrument);
+  return normalizeDepth(r,instrument,this.clock());
  }
  async optionChain(config,token,input){
   if(this.provider!=='upstox')throw Error('Invalid option chain provider');
   const request=chainRequest(input);
   const r=await this.request('/v2/option/chain?'+new URLSearchParams({instrument_key:request.underlying,expiry_date:request.expiry}),{headers:this.headers(config,token)});
-  return normalizeChain(r,request);
+  return normalizeChain(r,request,this.clock());
  }
  async paperContext(config,token,{instrument,date}){
   if(this.provider!=='upstox'||typeof instrument!=='string'||!/^NSE_EQ\|[A-Z0-9]{12}$/.test(instrument)||typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('Invalid intraday context');

@@ -36,3 +36,9 @@ See [installation](docs/INSTALLATION.md), [secure AI pairing](docs/AI_PAIRING.md
 Node.js 22.18+ for local development. Install dependencies, then run `npm test`. Database, Redis, Python, Docker and browser suites are defined in [CI](.github/workflows/ci.yml). See [evidence and remaining work](docs/STATUS.md). Broker and Ollama integration tests use simulated provider responses. LightGBM CI training uses synthetic fixtures; no real-market performance or server benchmark is asserted.
 
 No order is routed to a live broker. A strategy or model output cannot authorize one.
+
+### Additional research and recovery capabilities
+
+- [Scheduled private historical synchronization](docs/ARCHIVE_SCHEDULE.md) and [read-only market depth / option chain](docs/MARKET_SNAPSHOTS.md).
+- [Post-training monitoring and validation calibration](docs/ML_MONITORING.md), with no automatic promotion or live execution.
+- [AI pairing restore](docs/AI_RECOVERY.md) and [offline research data recovery](docs/RESEARCH_RECOVERY.md). Check latest CI and perform actual host recovery drills before relying on these scripts.
