@@ -87,6 +87,8 @@ def train(rows,cost_bps):
             "bestIteration":model.best_iteration,"lightgbm":metrics(y[te],pred,net[te]),
             "constantProbabilityBaseline":metrics(y[te],baseline,net[te]),
             "limitations":"Uncalibrated probabilities; chronological single holdout; no portfolio simulation, actual fills or deployment approval. Walk-forward folds are separate research evaluations."}
+    report["datasetEndTimestamp"]=rows[-1]["timestamp"]
+    report["trainingReference"]={"mean":x[tr].mean(axis=0).tolist(),"std":x[tr].std(axis=0).tolist(),"rows":len(y[tr])}
     return model,report
 
 def save_run(rows,cost_bps,root):

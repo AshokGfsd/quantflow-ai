@@ -10,6 +10,7 @@ from pathlib import Path
 from archive import Archive,validate_series,day_range
 from research import save_run,inspect_run,predict
 from registry import active,promote
+from monitoring import evaluate
 
 SELECTOR={"provider","instrument","interval","from","to"}
 MAX_JOBS=30
@@ -42,6 +43,7 @@ class TrainingJobs:
         self.jobs.mkdir(mode=0o700,parents=True,exist_ok=True)
         self.runs.mkdir(mode=0o700,parents=True,exist_ok=True)
         self.lock=threading.RLock();self.running=None
+        self.monitor_file=self.root/"latest-monitor.json"
         for path in self.jobs.glob("*.json"):
             value=json.loads(path.read_text())
             if value.get("state")=="RUNNING":
@@ -95,7 +97,7 @@ class TrainingJobs:
             if (self.runs/"active-research.json").exists():
                 try:active_model=active(self.runs)
                 except Exception:review_error="Approved model integrity or review failed"
-            return {"available":True,"busy":self.running is not None,"jobs":jobs,"active":active_model,"reviewError":review_error,"executionAllowed":False}
+            return {"available":True,"busy":self.running is not None,"jobs":jobs,"active":active_model,"reviewError":review_error,"monitoring":json.loads(self.monitor_file.read_text()) if self.monitor_file.exists() else None,"executionAllowed":False}
     def approve(self,body):
         if not isinstance(body,dict) or set(body)!={"jobId","minTestRows","maxBrier","confirmation"} or type(body["maxBrier"]) not in (float,int):
             raise ValueError("Invalid review request")
@@ -122,3 +124,16 @@ class TrainingJobs:
             if rows[-1]["timestamp"]<=job["datasetEndTimestamp"]:
                 raise ValueError("Prediction requires newer archived candles than training dataset")
             return {**predict(self.runs,pointer["id"],rows),"series":s,"trainingDatasetEndTimestamp":job["datasetEndTimestamp"],"provenance":"OWNER_IMPORTED_UNVERIFIED","executionAllowed":False}
+
+    def monitor(self,body):
+        if not isinstance(body,dict) or set(body)!={"series","maxBrier","maxMeanShift"}:raise ValueError("Invalid monitoring request")
+        s=selector(body["series"])
+        with self.lock:
+            if self.running is not None:raise ValueError("Research training busy")
+            pointer=active(self.runs)
+            job=next((j for j in self.status()["jobs"] if j.get("runId")==pointer["id"] and j["state"]=="SUCCEEDED"),None)
+            if not job or any(s[k]!=job["series"][k] for k in ("provider","instrument","interval")):raise ValueError("Model is scoped to original archive series")
+            result=evaluate(self.runs,pointer["id"],self.dataset(s),job["datasetEndTimestamp"],body["maxBrier"],body["maxMeanShift"])
+            result.update({"series":s,"evaluatedAt":stamp(),"provenance":"OWNER_IMPORTED_UNVERIFIED"})
+            atomic(self.monitor_file,result)
+            return result

@@ -43,3 +43,19 @@ class HistoricalArchiveRegression(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
         self.assertIn("test_actual_training_job_persists_and_idempotent_replay",result.stderr)
         self.assertIn("test_json_and_real_parquet_export",result.stderr)
+
+class MonitoringTests(unittest.TestCase):
+    def test_later_data_only_and_reliability(self):
+        from monitoring import evaluate,reliability
+        rows=fixture()
+        with tempfile.TemporaryDirectory() as root:
+            report=save_run(rows,10,root)
+            end=rows[-1]["timestamp"]
+            with self.assertRaisesRegex(ValueError,"strictly after"):evaluate(root,report["id"],rows,end,.3,2)
+            later=[{**r,"timestamp":r["timestamp"]+end+60000} for r in rows]
+            result=evaluate(root,report["id"],later,end,.3,2)
+            self.assertFalse(result["executionAllowed"])
+            self.assertEqual(len(result["featureDrift"]),7)
+            self.assertEqual(sum(b["rows"] for b in result["calibration"]["bins"]),result["rows"])
+            self.assertTrue(0<=result["calibration"]["expectedCalibrationError"]<=1)
+            self.assertEqual(reliability(np.array([0,1]),np.array([0.,1.]))["expectedCalibrationError"],0)

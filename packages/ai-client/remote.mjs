@@ -34,12 +34,12 @@ function validateChatModel(r,model,fallbackModel){
 export class AiRemote {
  constructor({origin,fetcher=fetch}){this.origin=validateOrigin(origin);this.fetcher=fetcher;}
  async request(path,method,body,key){
-  if(!['/v1/pair','/v1/models','/v1/chat','/v1/model-status','/v1/model-control','/v1/strategy','/v1/context-chat','/v1/archive/status','/v1/archive/import','/v1/ml/status','/v1/ml/train','/v1/ml/promote','/v1/ml/revoke','/v1/ml/predict','/v1/sentiment/status','/v1/sentiment/classify'].includes(path))throw Error('Invalid AI endpoint');
+  if(!['/v1/pair','/v1/models','/v1/chat','/v1/model-status','/v1/model-control','/v1/strategy','/v1/context-chat','/v1/archive/status','/v1/archive/import','/v1/ml/status','/v1/ml/train','/v1/ml/promote','/v1/ml/revoke','/v1/ml/predict','/v1/ml/monitor','/v1/sentiment/status','/v1/sentiment/classify'].includes(path))throw Error('Invalid AI endpoint');
   const bytes=body===undefined?Buffer.alloc(0):Buffer.from(JSON.stringify(body));
   const headers=body===undefined?{}:{'Content-Type':'application/json'};
   if(key){checkKey(key);Object.assign(headers,signAIRequest({key:Buffer.from(key),method,path,body:bytes}));}
   try{
-   const response=await this.fetcher(this.origin+path,{method,headers,body:body===undefined?undefined:bytes,redirect:'error',signal:AbortSignal.timeout(['/v1/chat','/v1/strategy','/v1/model-control','/v1/context-chat','/v1/sentiment/classify','/v1/sentiment/status'].includes(path)?70000:['/v1/archive/status','/v1/archive/import','/v1/ml/status','/v1/ml/train','/v1/ml/promote','/v1/ml/revoke','/v1/ml/predict'].includes(path)?15000:10000)});
+   const response=await this.fetcher(this.origin+path,{method,headers,body:body===undefined?undefined:bytes,redirect:'error',signal:AbortSignal.timeout(['/v1/chat','/v1/strategy','/v1/model-control','/v1/context-chat','/v1/sentiment/classify','/v1/sentiment/status'].includes(path)?70000:['/v1/archive/status','/v1/archive/import','/v1/ml/status','/v1/ml/train','/v1/ml/promote','/v1/ml/revoke','/v1/ml/predict','/v1/ml/monitor'].includes(path)?15000:10000)});
    if(!response.ok){await response.body?.cancel();throw Error('AI gateway rejected request');}
    const chunks=[];let size=0;
    for await(const chunk of response.body){size+=chunk.length;if(size>2*1024*1024)throw Error('Oversized AI response');chunks.push(Buffer.from(chunk));}
@@ -51,7 +51,7 @@ export class AiRemote {
  async sentimentStatus(key){const r=await this.request('/v1/sentiment/status','GET',undefined,key);if(r.executionAllowed!==false||typeof r.available!=='boolean'||typeof r.loaded!=='boolean')throw Error('Invalid sentiment status');return r;}
  async sentiment(key,rows){if(!Array.isArray(rows)||rows.length<1||rows.length>5||Buffer.byteLength(JSON.stringify(rows))>32768)throw Error('Invalid sentiment batch');return this.request('/v1/sentiment/classify','POST',rows,key);}
  async ml(key,action,body){
-  if(!['status','train','promote','revoke','predict'].includes(action))throw Error('Invalid ML operation');
+  if(!['status','train','promote','revoke','predict','monitor'].includes(action))throw Error('Invalid ML operation');
   const r=await this.request('/v1/ml/'+action,action==='status'?'GET':'POST',action==='status'?undefined:body,key);
   if(!r||r.executionAllowed!==false)throw Error('Invalid ML research response');
   if(action==='status'&&(!Array.isArray(r.jobs)||r.jobs.length>30||typeof r.busy!=='boolean'))throw Error('Invalid ML status');

@@ -160,6 +160,10 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
     async def ml_revoke(request: Request):
         return await research_request(request,"POST","/ml/revoke")
 
+    @app.post("/v1/ml/monitor")
+    async def ml_monitor(request: Request):
+        return await research_request(request,"POST","/ml/monitor")
+
     @app.post("/v1/ml/predict")
     async def ml_predict(request: Request):
         return await research_request(request,"POST","/ml/predict")
