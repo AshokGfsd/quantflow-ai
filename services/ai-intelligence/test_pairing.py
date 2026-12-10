@@ -56,3 +56,5 @@ class PairingTests(unittest.TestCase):
             headers={"x-qf-time":str(self.now),"x-qf-nonce":nonce,"x-qf-signature":hmac.new(key.encode(),canonical,hashlib.sha256).hexdigest()}
             self.assertEqual(client.get("/v1/models",headers=headers).json(),{"models":["test:1b"]})
             self.assertEqual(client.get("/v1/models",headers=headers).status_code,409)
+
+from test_recovery import RecoveryTests
