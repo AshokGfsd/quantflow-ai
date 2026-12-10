@@ -46,6 +46,8 @@ export function freshQuote(feed,instrument,now){
  return q;
 }
 export function decidePaper({strategy,candles,held,quote,now,protection={exitReason:null,entryBlocked:false}}){
+ const timestamp=candles.at(-1)?.timestamp;
+ if(!Number.isSafeInteger(now)||timestamp!==Math.floor(now/MIN)*MIN-MIN)throw Error('Invalid operation: paper signal candle expired');
  const {strategy:s,entry,exit}=compileStrategy(strategy,candles),i=candles.length-1,c=candles[i],e=entry(i),x=exit(i),quantity=held>0n?held:BigInt(s.quantity);
  let decision='HOLD',reason='No matching condition',order=null;
  if(held>0n&&(protection.exitReason||x)){decision='EXIT';reason=protection.exitReason||'Exit rule matched';}
@@ -57,7 +59,7 @@ export function decidePaper({strategy,candles,held,quote,now,protection={exitRea
   if(price<=0n||price*quantity>BigInt(s.maxOrderValue)||quantity>BigInt(c.volume)){decision='REJECT';reason='Strategy order value or previous completed candle volume constraint';}
   else order={side:buy?'BUY':'SELL',quantity,price,feeBps:s.feeBps};
  }
- return {decision,reason,order,candleTimestamp:c.timestamp,entryMatched:e,exitMatched:x,expiresAt:Math.floor(now/MIN)*MIN+MIN,observedPricePaise:quote.pricePaise,simulatedPricePaise:order?String(order.price):null,simulatedFeePaise:order?String(paperFee(order.price*order.quantity,order.feeBps)):null,executionAllowed:false};
+ return {decision,reason,order,candleTimestamp:c.timestamp,entryMatched:e,exitMatched:x,expiresAt:c.timestamp+2*MIN,observedPricePaise:quote.pricePaise,simulatedPricePaise:order?String(order.price):null,simulatedFeePaise:order?String(paperFee(order.price*order.quantity,order.feeBps)):null,executionAllowed:false};
 }
 export function decisionId(strategyId,version,instrument,timestamp){return 'auto-'+createHash('sha256').update(JSON.stringify([strategyId,version,instrument,timestamp])).digest('hex').slice(0,59);}
 async function tx(pool,fn){const c=await pool.getConnection();try{await c.beginTransaction();const r=await fn(c);await c.commit();return r;}catch(e){try{await c.rollback();}catch{c.destroy();}throw e;}finally{c.release();}}
@@ -150,7 +152,9 @@ export class PaperRunner {
    if(account.halted){await this.disarm();return;}
    const protection=await this.protectiveState(config,candles,held);
    if(config.generation!==this.activeGeneration)return;
-   const q=freshQuote(this.market.snapshot(),config.instrument,this.clock()),d=decidePaper({strategy:strategy.config,candles,held,quote:q,now:this.clock(),protection});
+   const decisionTime=this.clock();if(Math.floor(decisionTime/MIN)!==minute)throw Error('Invalid operation: paper signal expired during preparation');
+   const q=freshQuote(this.market.snapshot(),config.instrument,decisionTime),d=decidePaper({strategy:strategy.config,candles,held,quote:q,now:decisionTime,protection});
+   if(this.clock()>=d.expiresAt||config.generation!==this.activeGeneration)return;
    const report={...d,order:undefined,protection,mode:'PAPER',dataSource:'AUTHORIZED_COMPLETED_CANDLES_AND_OBSERVED_LTPC',strategyId:strategy.id,version:strategy.version,modelId:null,processingMs:this.clock()-start,feesIncluded:true,executionAllowed:false};
    if(!d.order){await this.record(id,config,d.decision,'RECORDED',report);this.lastError=null;return;}
    const quote={instrument:config.instrument,price:d.order.price,timestampMs:q.lastTradeAt};
