@@ -29,16 +29,7 @@ certs(){
   chmod 700 "$dir"
   if [[ -f "$dir/ca.pem" && -f "$dir/server-cert.pem" && -f "$dir/server-key.pem" ]]; then return; fi
   if [[ -e "$dir/ca.pem" || -e "$dir/server-cert.pem" || -e "$dir/server-key.pem" ]]; then echo "Incomplete TLS directory; restore it before proceeding." >&2; exit 1; fi
-  local temp
-  temp=$(mktemp -d "$dir/.generate.XXXXXX")
-  openssl req -x509 -newkey rsa:3072 -nodes -days 730 -keyout "$temp/ca.key" -out "$temp/ca.pem" -subj "/CN=QuantFlow local database CA" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" >/dev/null 2>&1
-  openssl req -newkey rsa:2048 -nodes -keyout "$temp/server-key.pem" -out "$temp/server.csr" -subj "/CN=mysql" >/dev/null 2>&1
-  printf 'subjectAltName=DNS:mysql\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n' > "$temp/extensions"
-  openssl x509 -req -in "$temp/server.csr" -CA "$temp/ca.pem" -CAkey "$temp/ca.key" -CAcreateserial -out "$temp/server-cert.pem" -days 365 -sha256 -extfile "$temp/extensions" >/dev/null 2>&1
-  mv "$temp/ca.pem" "$temp/server-key.pem" "$temp/server-cert.pem" "$dir/"
-  chmod 644 "$dir/ca.pem" "$dir/server-cert.pem"
-  chmod 600 "$dir/server-key.pem"
-  rm -rf "$temp"
+  bash scripts/generate-db-tls.sh "$dir"
 }
 install_core(){
   preflight
@@ -123,11 +114,12 @@ case "$1" in
   backup-core|verify-backup|restore-core)
     case "$1" in backup-core) action=backup;; verify-backup) action=verify;; restore-core) action=restore-new;; esac
     shift; exec bash scripts/backup-core.sh "$action" "$@";;
+  rotate-db-tls) shift; exec bash scripts/rotate-db-tls.sh "$@";;
   verify-core|verify-ai) role=${1#verify-}; shift; exec python3 scripts/verify_host.py "$role" "$@";;
   diagnostics) preflight; [[ ! -f runtime/core/config.env ]] || core ps; [[ ! -f runtime/ai/config.env ]] || ai ps;;
   logs-core) core logs --tail=100;;
   logs-ai) ai logs --tail=100;;
   restart-core) core restart core;;
   restart-ai) ai restart gateway;;
-  *) echo "Usage: bash deploy.sh {core|ai|research-enable|research-disable|sentiment-enable|sentiment-disable|pair-code|revoke|model-pull TAG|backup-core|verify-backup|restore-core|backup-ai|verify-ai-backup|restore-ai|backup-research|verify-research-backup|restore-research|check-update|update-core|update-ai|verify-core|verify-ai|diagnostics|logs-core|logs-ai|restart-core|restart-ai}"; exit 1;;
+  *) echo "Usage: bash deploy.sh {core|ai|research-enable|research-disable|sentiment-enable|sentiment-disable|pair-code|revoke|model-pull TAG|backup-core|verify-backup|restore-core|backup-ai|verify-ai-backup|restore-ai|backup-research|verify-research-backup|restore-research|check-update|update-core|update-ai|verify-core|verify-ai|rotate-db-tls|diagnostics|logs-core|logs-ai|restart-core|restart-ai}"; exit 1;;
 esac

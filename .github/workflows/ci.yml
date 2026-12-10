@@ -173,6 +173,18 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y age
       - run: bash scripts/ci-deployment-smoke.sh
       - run: npm run test:browser
+      - name: Rotate database TLS without replacing paper ledger
+        run: |
+          umask 077
+          age-keygen -o "$RUNNER_TEMP/rotation-identity.txt"
+          recipient=$(age-keygen -y "$RUNNER_TEMP/rotation-identity.txt")
+          old=$(openssl x509 -in runtime/core/tls/server-cert.pem -noout -fingerprint -sha256)
+          bash deploy.sh rotate-db-tls "$RUNNER_TEMP/pre-rotation.age" "$recipient" --confirm-maintenance
+          new=$(openssl x509 -in runtime/core/tls/server-cert.pem -noout -fingerprint -sha256)
+          test "$old" != "$new"
+          bash deploy.sh verify-backup "$RUNNER_TEMP/pre-rotation.age" "$RUNNER_TEMP/rotation-identity.txt"
+          curl -fsS -c "$RUNNER_TEMP/rotation-cookies" -H 'Origin: http://127.0.0.1:4000' -H 'Content-Type: application/json' -d '{"password":"quantflow-browser-ci-password"}' http://127.0.0.1:4000/api/login >/dev/null
+          curl -fsS -b "$RUNNER_TEMP/rotation-cookies" http://127.0.0.1:4000/api/paper/account | python -c 'import sys,json; x=json.load(sys.stdin); assert x["cash"]=="98000" and x["halted"] and x["positions"][0]["instrument"]=="BROWSER_TEST"'
       - name: Encrypted backup and fresh restore drill
         run: |
           umask 077
