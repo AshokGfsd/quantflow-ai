@@ -1,3 +1,4 @@
+import {depthInstrument,chainRequest,normalizeDepth,normalizeChain} from './market-snapshots.mjs';
 import {createHash} from 'node:crypto';
 export const PROVIDERS=['upstox','zerodha'];
 const paths={
@@ -71,6 +72,18 @@ export class BrokerAdapter {
  async news(config,token,{keys}){
   if(this.provider!=='upstox'||!Array.isArray(keys)||keys.length<1||keys.length>30||keys.some(k=>typeof k!=='string'||!/^NSE_EQ\|[A-Z0-9]{12}$/.test(k)))throw Error('Invalid news instrument keys');
   return this.request('/v2/news?'+new URLSearchParams({category:'instrument_keys',instrument_keys:keys.join(','),page_number:'1',page_size:'50'}),{headers:this.headers(config,token)});
+ }
+ async depth(config,token,input){
+  if(this.provider!=='upstox')throw Error('Invalid market depth provider');
+  const instrument=depthInstrument(input?.instrument);
+  const r=await this.request('/v3/market-quote/quotes?'+new URLSearchParams({instrument_key:instrument}),{headers:this.headers(config,token)});
+  return normalizeDepth(r,instrument);
+ }
+ async optionChain(config,token,input){
+  if(this.provider!=='upstox')throw Error('Invalid option chain provider');
+  const request=chainRequest(input);
+  const r=await this.request('/v2/option/chain?'+new URLSearchParams({instrument_key:request.underlying,expiry_date:request.expiry}),{headers:this.headers(config,token)});
+  return normalizeChain(r,request);
  }
  async paperContext(config,token,{instrument,date}){
   if(this.provider!=='upstox'||typeof instrument!=='string'||!/^NSE_EQ\|[A-Z0-9]{12}$/.test(instrument)||typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('Invalid intraday context');
