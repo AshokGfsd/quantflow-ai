@@ -187,19 +187,26 @@ export class MysqlPaperStore {
    return pendingView(r);
   });
  }
- async evaluatePending(id,orderId,feed){
+ async evaluatePending(id,orderId,feed,automaticGuard=null){
   identifier(id,64);pendingId(orderId);
-  if(typeof feed!=='function')throw Error('Invalid observed feed');
+  if(typeof feed!=='function'||automaticGuard!==null&&typeof automaticGuard!=='function')throw Error('Invalid observed feed');
   return transaction(this.pool,async c=>{
    const a=await lockedAccount(c,id),[[r]]=await c.execute('SELECT * FROM paper_pending_orders WHERE account_id=? AND id=? FOR UPDATE',[id,orderId]);
    if(!r)throw Error('Invalid pending order ID');
+   if(automaticGuard){
+    automaticGuard();
+    const [[risk]]=await c.execute('SELECT account_id FROM paper_risk_limits WHERE account_id=?',[id]);
+    const [[loss]]=await c.execute('SELECT account_id FROM paper_daily_loss_limits WHERE account_id=?',[id]);
+    if(!risk||!loss)throw Error('Invalid operation: complete paper risk required');
+    automaticGuard();
+   }
    const order=pendingView(r),now=this.clock();
    const d=evaluatePending(order,feed(),now);
    if(d.action==='NONE')return {order,reason:d.reason,fill:null};
    if(d.action==='EXPIRE'){r.state='EXPIRED';await c.execute("UPDATE paper_pending_orders SET state='EXPIRED' WHERE account_id=? AND id=?",[id,orderId]);return {order:pendingView(r),reason:d.reason,fill:null};}
    if(a.halted)throw Error('Paper execution paused');
    if(d.action==='TRIGGER'||d.action==='WAIT'){
-    r.last_observed_ms=String(d.quote.lastTradeAt);if(d.action==='TRIGGER')r.state='TRIGGERED';
+    automaticGuard?.();r.last_observed_ms=String(d.quote.lastTradeAt);if(d.action==='TRIGGER')r.state='TRIGGERED';
     await c.execute('UPDATE paper_pending_orders SET state=?,last_observed_ms=? WHERE account_id=? AND id=?',[r.state,r.last_observed_ms,id,orderId]);
     return {order:pendingView(r),reason:d.reason,fill:null};
    }
@@ -207,7 +214,7 @@ export class MysqlPaperStore {
    const input=safeOrder({id:pendingFillId(orderId,sequence),instrument:order.instrument,side:order.side,quantity:d.quantity,feeBps:order.feeBps,mode:'PAPER'});
    const quote={instrument:order.instrument,price:d.price,timestampMs:d.quote.lastTradeAt};
    const fill=await this.#executeLocked(c,id,a,input,quote,null,{id:orderId,check:()=>{
-    const current=this.clock(),q=observedQuote(feed(),order.instrument,current);
+    automaticGuard?.();const current=this.clock(),q=observedQuote(feed(),order.instrument,current);
     if(current>=order.expiresAt||!q||q.lastTradeAt!==d.quote.lastTradeAt||q.pricePaise!==d.quote.pricePaise)throw Error('Invalid operation: observed trade changed or expired; evaluate again');
    }});
    if(fill.replayed)throw Error('Invalid operation: pending order reconciliation required');
