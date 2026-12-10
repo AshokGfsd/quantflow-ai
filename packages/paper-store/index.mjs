@@ -145,6 +145,10 @@ export class MysqlPaperStore {
    await c.execute('INSERT INTO paper_fills (account_id,order_id,instrument,side,quantity,price,cash_after,position_after,quote_timestamp_ms,executed_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?)',[id,...Object.values(row)]);
    await c.execute('INSERT INTO paper_fill_sequence(account_id,order_id) VALUES (?,?)',[id,order.id]);
    await c.execute('INSERT INTO paper_fill_costs(account_id,order_id,fee_bps,fee_paise) VALUES (?,?,?,?)',[id,order.id,order.feeBps,String(fee)]);
+   if(auto){
+    if(order.side==='BUY')await c.execute('UPDATE paper_auto_protection SET entry_price=?,entry_executed_ms=?,peak_close=? WHERE config_id=1 AND instrument=?',[String(q.price),String(now),String(q.price),order.instrument]);
+    else await c.execute('UPDATE paper_auto_protection SET entry_price=NULL,entry_executed_ms=NULL,peak_close=NULL,last_exit_candle_ms=? WHERE config_id=1 AND instrument=?',[String(auto.report.candleTimestamp),order.instrument]);
+   }
    if(auto)await c.execute("INSERT INTO paper_auto_decisions(id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report) VALUES (?,?,?,?,?,?,'FILLED',?)",[order.id,auto.strategyId,auto.version,order.instrument,String(auto.report.candleTimestamp),auto.report.decision,JSON.stringify({...auto.report,simulatedFillRecorded:true})]);
    if(pending)await c.execute('INSERT INTO paper_pending_fills(account_id,order_id,pending_id) VALUES (?,?,?)',[id,order.id,pending.id]);
    return receipt({...row,fee_bps:order.feeBps,fee_paise:String(fee),auto_decision_id:auto?order.id:null,pending_id:pending?.id});

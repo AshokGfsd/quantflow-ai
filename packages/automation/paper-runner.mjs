@@ -1,3 +1,4 @@
+import {defaultProtection,validateProtection,protectionDecision} from './protection.mjs';
 import {paperFee} from '../paper-engine/index.ts';
 import {randomUUID,createHash} from 'node:crypto';
 import {compileStrategy,validateCandles,validateStrategy} from '../strategy-engine/index.mjs';
@@ -13,15 +14,15 @@ export function normalizeAssignments(v){
  if(!v||typeof v!=='object')throw Error('Invalid paper assignments');
  let rows;
  if(v.assignments!==undefined){
-  if(v.strategyId!==undefined||v.version!==undefined||v.instrument!==undefined||v.instruments!==undefined||!Array.isArray(v.assignments))throw Error('Invalid conflicting assignment fields');
+  if(v.strategyId!==undefined||v.version!==undefined||v.instrument!==undefined||v.instruments!==undefined||v.protection!==undefined||!Array.isArray(v.assignments))throw Error('Invalid conflicting assignment fields');
   rows=v.assignments;
  }else{
   if(v.instrument!==undefined&&v.instruments!==undefined)throw Error('Invalid conflicting instrument fields');
-  rows=validateBasket(v.instruments??[v.instrument]).map(instrument=>({instrument,strategyId:v.strategyId,version:v.version}));
+  rows=validateBasket(v.instruments??[v.instrument]).map(instrument=>({instrument,strategyId:v.strategyId,version:v.version,...(v.protection===undefined?{}:{protection:v.protection})}));
  }
  validateBasket(rows.map(x=>x?.instrument));
- if(rows.some(x=>!x||Object.keys(x).sort().join(',')!=='instrument,strategyId,version'||!validStrategy(x.strategyId,x.version)))throw Error('Invalid strategy assignment');
- return rows.map(x=>({...x}));
+ if(rows.some(x=>!x||!['instrument,strategyId,version','instrument,protection,strategyId,version'].includes(Object.keys(x).sort().join(','))||!validStrategy(x.strategyId,x.version)))throw Error('Invalid strategy assignment');
+ return rows.map(x=>({...x,...(x.protection===undefined?{}:{protection:validateProtection(x.protection)})}));
 }
 const localDate=t=>new Date(t+19800000).toISOString().slice(0,10);
 export function sessionGuard(timing,now){
@@ -44,10 +45,11 @@ export function freshQuote(feed,instrument,now){
  if(!q||q.stale||typeof q.pricePaise!=='string'||!/^[1-9][0-9]{0,9}$/.test(q.pricePaise)||!Number.isSafeInteger(q.lastTradeAt)||!Number.isSafeInteger(q.receivedAt)||q.lastTradeAt>now||q.receivedAt>now||now-q.lastTradeAt>10000||now-q.receivedAt>10000)throw Error('Invalid operation: fresh observed quote unavailable');
  return q;
 }
-export function decidePaper({strategy,candles,held,quote,now}){
+export function decidePaper({strategy,candles,held,quote,now,protection={exitReason:null,entryBlocked:false}}){
  const {strategy:s,entry,exit}=compileStrategy(strategy,candles),i=candles.length-1,c=candles[i],e=entry(i),x=exit(i),quantity=held>0n?held:BigInt(s.quantity);
  let decision='HOLD',reason='No matching condition',order=null;
- if(held>0n&&x){decision='EXIT';reason='Exit rule matched';}
+ if(held>0n&&(protection.exitReason||x)){decision='EXIT';reason=protection.exitReason||'Exit rule matched';}
+ else if(held===0n&&e&&protection.entryBlocked){decision='SKIP';reason='Protective cooldown active';}
  else if(held===0n&&e&&x){decision='SKIP';reason='Conflicting entry and exit rules';}
  else if(held===0n&&e){decision='BUY';reason='Entry rule matched';}
  if(decision==='BUY'||decision==='EXIT'){
@@ -61,7 +63,7 @@ export function decisionId(strategyId,version,instrument,timestamp){return 'auto
 async function tx(pool,fn){const c=await pool.getConnection();try{await c.beginTransaction();const r=await fn(c);await c.commit();return r;}catch(e){try{await c.rollback();}catch{c.destroy();}throw e;}finally{c.release();}}
 export class PaperRunner {
  constructor({pool,store,strategies,broker,market,event,clock=Date.now}){Object.assign(this,{pool,store,strategies,broker,market,event,clock});this.activeGeneration=null;this.busy=false;this.timer=null;this.lastPoll=new Map();this.cursor=0;this.controlEpoch=0;this.lastError=null;}
- async row(){const [rows]=await this.pool.query('SELECT c.*,i.instrument AS member,a.strategy_id AS assigned_strategy,a.version AS assigned_version FROM paper_auto_config c LEFT JOIN paper_auto_instruments i ON i.config_id=c.id LEFT JOIN paper_auto_assignments a ON a.config_id=i.config_id AND a.instrument=i.instrument WHERE c.id=1 ORDER BY i.ordinal');if(!rows.length)return null;const assignments=rows.map(r=>({instrument:r.member??r.instrument,strategyId:r.assigned_strategy??r.strategy_id,version:Number(r.assigned_version??r.version)}));return {...rows[0],instruments:assignments.map(x=>x.instrument),assignments};}
+ async row(){const [rows]=await this.pool.query('SELECT c.*,i.instrument AS member,a.strategy_id AS assigned_strategy,a.version AS assigned_version,p.stop_loss_bps,p.target_profit_bps,p.trailing_stop_bps,p.cooldown_bars FROM paper_auto_config c LEFT JOIN paper_auto_instruments i ON i.config_id=c.id LEFT JOIN paper_auto_assignments a ON a.config_id=i.config_id AND a.instrument=i.instrument LEFT JOIN paper_auto_protection p ON p.config_id=i.config_id AND p.instrument=i.instrument WHERE c.id=1 ORDER BY i.ordinal');if(!rows.length)return null;const assignments=rows.map(r=>({instrument:r.member??r.instrument,strategyId:r.assigned_strategy??r.strategy_id,version:Number(r.assigned_version??r.version),protection:{stopLossBps:r.stop_loss_bps==null?null:Number(r.stop_loss_bps),targetProfitBps:r.target_profit_bps==null?null:Number(r.target_profit_bps),trailingStopBps:r.trailing_stop_bps==null?null:Number(r.trailing_stop_bps),cooldownBars:Number(r.cooldown_bars??0)}}));return {...rows[0],instruments:assignments.map(x=>x.instrument),assignments};}
  async status(){const r=await this.row();return {available:true,enabled:Boolean(r?.enabled&&r.generation===this.activeGeneration),requiresRearm:Boolean(r?.enabled&&r.generation!==this.activeGeneration),strategyId:r?.strategy_id??null,version:r?Number(r.version):null,instrument:r?.instrument??null,instruments:r?.instruments??[],assignments:r?.assignments??[],lastError:this.lastError,mode:'PAPER',liveExecution:false};}
  async arm(input){
   const assignments=normalizeAssignments(input),basket=assignments.map(x=>x.instrument),{strategyId,version}=assignments[0],{confirmation}=input;
@@ -92,6 +94,7 @@ export class PaperRunner {
    for(const [ordinal,a] of assignments.entries()){
     await c.execute('INSERT INTO paper_auto_instruments(config_id,instrument,ordinal) VALUES (1,?,?)',[a.instrument,ordinal]);
     await c.execute('INSERT INTO paper_auto_assignments(config_id,instrument,strategy_id,version) VALUES (1,?,?,?)',[a.instrument,a.strategyId,a.version]);
+    const p=a.protection??defaultProtection();await c.execute('INSERT INTO paper_auto_protection(config_id,instrument,stop_loss_bps,target_profit_bps,trailing_stop_bps,cooldown_bars) VALUES (1,?,?,?,?,?)',[a.instrument,p.stopLossBps,p.targetProfitBps,p.trailingStopBps,p.cooldownBars]);
    }
   });
   if(epoch!==this.controlEpoch){await this.pool.execute('UPDATE paper_auto_config SET enabled=FALSE WHERE id=1 AND generation=?',[generation]);throw Error('Invalid operation: paper automation configuration superseded');}
@@ -101,6 +104,19 @@ export class PaperRunner {
  async disarm(){this.controlEpoch++;this.activeGeneration=null;await this.pool.execute('UPDATE paper_auto_config SET enabled=FALSE WHERE id=1');return this.status();}
  async list(){const [r]=await this.pool.query('SELECT id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report FROM paper_auto_decisions ORDER BY created_at DESC,id LIMIT 200');return r.map(x=>({id:x.id,strategyId:x.strategy_id,version:Number(x.version),instrument:x.instrument,candleTimestamp:Number(x.candle_timestamp_ms),decision:x.decision,state:x.state,report:typeof x.report==='string'?JSON.parse(x.report):x.report}));}
  async record(id,config,decision,state,report){await this.pool.execute('INSERT IGNORE INTO paper_auto_decisions(id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report) VALUES (?,?,?,?,?,?,?,?)',[id,config.strategy_id,config.version,config.instrument,String(report.candleTimestamp),decision,state,JSON.stringify(report)]);}
+ async protectiveState(config,candles,held){
+  return tx(this.pool,async c=>{
+   const [[account]]=await c.execute("SELECT halted FROM paper_accounts WHERE id='owner' FOR UPDATE");
+   const [[active]]=await c.execute('SELECT generation,enabled FROM paper_auto_config WHERE id=1 FOR UPDATE');
+   if(!account||account.halted||!active?.enabled||active.generation!==config.generation||this.activeGeneration!==config.generation)throw Error('Invalid operation: paper protection disarmed');
+   const [[position]]=await c.execute("SELECT quantity FROM paper_positions WHERE account_id='owner' AND instrument=?",[config.instrument]);
+   if(BigInt(position?.quantity??0)!==held)throw Error('Invalid operation: paper position changed');
+   const [[row]]=await c.execute('SELECT * FROM paper_auto_protection WHERE config_id=1 AND instrument=? FOR UPDATE',[config.instrument]);
+   const state=protectionDecision({row,held,candles});
+   if(row&&state.peakClose!==null)await c.execute('UPDATE paper_auto_protection SET peak_close=? WHERE config_id=1 AND instrument=?',[state.peakClose,config.instrument]);
+   return state;
+  });
+ }
  async tick(){
   if(this.busy||!this.activeGeneration)return;
   const start=this.clock(),minute=Math.floor(start/MIN);
@@ -132,8 +148,10 @@ export class PaperRunner {
    if(strategy.archived||strategy.state!=='PUBLISHED_PAPER'||strategy.currentVersion!==Number(config.version)){await this.disarm();this.lastError='Strategy revision changed; rearm required';return;}
    const account=await this.store.snapshot('owner'),held=BigInt(account.positions.find(p=>p.instrument===config.instrument)?.quantity??0);
    if(account.halted){await this.disarm();return;}
-   const q=freshQuote(this.market.snapshot(),config.instrument,this.clock()),d=decidePaper({strategy:strategy.config,candles,held,quote:q,now:this.clock()});
-   const report={...d,order:undefined,mode:'PAPER',dataSource:'AUTHORIZED_COMPLETED_CANDLES_AND_OBSERVED_LTPC',strategyId:strategy.id,version:strategy.version,modelId:null,processingMs:this.clock()-start,feesIncluded:true,executionAllowed:false};
+   const protection=await this.protectiveState(config,candles,held);
+   if(config.generation!==this.activeGeneration)return;
+   const q=freshQuote(this.market.snapshot(),config.instrument,this.clock()),d=decidePaper({strategy:strategy.config,candles,held,quote:q,now:this.clock(),protection});
+   const report={...d,order:undefined,protection,mode:'PAPER',dataSource:'AUTHORIZED_COMPLETED_CANDLES_AND_OBSERVED_LTPC',strategyId:strategy.id,version:strategy.version,modelId:null,processingMs:this.clock()-start,feesIncluded:true,executionAllowed:false};
    if(!d.order){await this.record(id,config,d.decision,'RECORDED',report);this.lastError=null;return;}
    const quote={instrument:config.instrument,price:d.order.price,timestampMs:q.lastTradeAt};
    try{
