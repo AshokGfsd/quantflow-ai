@@ -8,9 +8,24 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByLabel('Administrator password').fill('quantflow-browser-ci-password');
  await page.getByRole('button',{name:'Sign in'}).click();
  await expect(page.getByRole('heading',{name:'Create virtual account'})).toBeVisible();
+ await page.setViewportSize({width:1440,height:900});
+ const setup=page.getByTestId('portfolio-setup');
+ await expect(setup).toBeVisible();
+ const layout=await setup.evaluate(el=>{const [form,guide]=el.children;const f=form.getBoundingClientRect(),g=guide.getBoundingClientRect();const fields=[...el.querySelectorAll('input')].map(n=>({height:n.getBoundingClientRect().height,radius:getComputedStyle(n).borderRadius}));return {gap:g.left-f.right,aligned:Math.abs(f.top-g.top),fields};});
+ expect(layout.gap).toBeGreaterThanOrEqual(15);
+ expect(layout.aligned).toBeLessThanOrEqual(1);
+ expect(layout.fields.every(f=>f.height>=44&&f.radius==='8px')).toBeTruthy();
+ for(const width of [1280,1024,768,390]){
+  await page.setViewportSize({width,height:844});
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+  await expect(page.getByRole('heading',{name:'Create virtual account'})).toBeVisible();
+ }
+ await page.setViewportSize({width:1440,height:900});
  await page.getByLabel('Initial capital (paise)').fill('100000');
+ await expect(page.locator('#cash-hint')).toHaveText('₹1,000.00');
  await page.getByLabel('Maximum order value (paise)').fill('10000');
  await page.getByLabel('Maximum shares per instrument').fill('20');
+ await expect(page.getByRole('button',{name:'Configure AI server'})).toBeVisible();
  await page.getByRole('button',{name:'Create paper account'}).click();
  await expect(page.getByText('₹1,000.00',{exact:true}).first()).toBeVisible();
  await page.getByRole('button',{name:'Paper orders',exact:true}).click();

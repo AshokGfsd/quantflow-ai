@@ -1,0 +1,7 @@
+# QuantFlow AI — workspace design system
+
+**Direction:** restrained, high-density financial terminal with real-data hierarchy. Retain React, existing theme palettes and local system fonts; no new network fonts, chart dependencies or UI framework migration. Semantic colors indicate state with text as well as color. Existing theme choices remain available.
+
+- Spacing tokens: 4, 8, 12, 16, 20, 24 CSS px. Panels 12px radius; controls 8px radius; primary control minimum 44px. Tables scroll within their own container. Desktop sidebar 248px (216px on narrow desktop); only the nav body scrolls, keeping appearance and sign-out visible. Mobile uses explicit navigation expansion.
+- Portfolio onboarding: desktop form + useful guided setup, collapses to one column at 1200px. Two-column form fields where space permits. Existing integer-paise API contract remains unchanged; show exact rupee equivalents and unit hints before submission. No fake balances, charts or connection states. Empty account actions lead to existing AI and broker screens.
+- Design baseline: screenshot supplied December 10, 2026 and source at a87946cad5ca030efb34b4268ded1363a3243ec0. Actual browser CSS viewport/zoom of screenshot unknown. Source-level audit only until CI measurements return. The supplied UI/UX Pro Max search script is unavailable in the current runtime, so use its supplied fallback guidelines rather than claim generated palette results.
