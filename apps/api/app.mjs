@@ -1,3 +1,4 @@
+import {transferArchive} from '../../packages/ai-client/archive-transfer.mjs';
 import {portfolioBacktest} from '../../packages/strategy-engine/portfolio.mjs';
 import {PendingMatcher} from '../../packages/automation/pending-matcher.mjs';
 import {collectResearchContext} from '../../packages/ai-client/context.mjs';
@@ -49,7 +50,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const pendingMatcher=market?new PendingMatcher({store,market,event:automation?.event.bind(automation),clock}):null;
  if(automationEnabled){automation?.start();runner?.start();pendingMatcher?.start();}
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
- let loginBusy=false,backtestBusy=false;
+ let loginBusy=false,backtestBusy=false,archiveBusy=false;
  app.disable('x-powered-by');
  app.use((req,res,next)=>{
   res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
@@ -135,11 +136,23 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.post('/api/brokers/:provider/authorize',async(req,res)=>{if(req.params.provider==='upstox'){await pendingMatcher?.disarm();await runner?.disarm();market.stop();}const result=await broker.start(req.params.provider,req.sessionToken);res.cookie((secure?'__Host-':'')+'qf_oauth_'+req.params.provider,result.state,{httpOnly:true,secure,sameSite:'lax',path:'/',maxAge:300000});res.json({url:result.url});});
   app.post('/api/brokers/:provider/disconnect',async(req,res)=>{if(req.params.provider==='upstox'){await pendingMatcher?.disarm();await runner?.disarm();market.stop();}res.json(await broker.disconnect(req.params.provider));});
   app.get('/api/brokers/:provider/data/:resource',async(req,res)=>{if(!['profile','funds','holdings','positions'].includes(req.params.resource))throw Error('Invalid broker resource');res.json({provider:req.params.provider,source:'BROKER_READ_ONLY',data:await broker.access(req.params.provider,req.params.resource),retrievedAt:new Date().toISOString()});});
+  app.post('/api/brokers/:provider/history-sync',async(req,res)=>{
+   if(!aiConnection)return res.status(503).json({error:'AI server not configured'});
+   const v=fields(req.body,['instrument','from','to','interval','confirmation']);
+   if(v.confirmation!=='TRANSFER_AUTHORIZED_HISTORY')throw Error('Invalid archive transfer approval');
+   if(archiveBusy)return res.status(429).json({error:'Archive transfer busy'});
+   archiveBusy=true;try{
+    await aiConnection.archiveStatus();
+    const batch=await broker.access(req.params.provider,'historical',{instrument:v.instrument,from:v.from,to:v.to,interval:v.interval});
+    res.json(await transferArchive(batch,part=>aiConnection.archiveImport(part)));
+   }finally{archiveBusy=false;}
+  });
   app.post('/api/brokers/:provider/history',async(req,res)=>res.json(await broker.access(req.params.provider,'historical',fields(req.body,['instrument','from','to','interval']))));
  }
  app.get('/api/ai/status',async(req,res)=>res.json(aiConnection?await aiConnection.status():{configured:false,paired:false,reachable:false,models:[]}));
  app.post('/api/ai/pair',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {code}=fields(req.body,['code']);res.json(await aiConnection.pair(code));});
  app.post('/api/ai/disconnect',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.disconnect());});
+ app.get('/api/ai/archive-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.archiveStatus());});
  app.get('/api/ai/model-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.modelStatus());});
  app.post('/api/ai/model-control',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,action}=fields(req.body,['model','action']);res.json(await aiConnection.control(model,action));});
  app.post('/api/ai/strategy',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt}=fields(req.body,['model','prompt']);res.json(await aiConnection.strategy(model,prompt));});

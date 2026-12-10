@@ -50,6 +50,7 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
         raise ValueError("Configure a strong key and explicit model allowlist")
     nonces = OrderedDict()
     gate = asyncio.Semaphore(1)
+    research_gate = asyncio.Semaphore(1)
     @asynccontextmanager
     async def lifespan(app):
         async with httpx.AsyncClient(base_url=OLLAMA_URL, transport=transport, timeout=60, trust_env=False, follow_redirects=False) as client:
@@ -105,6 +106,39 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
                 return result
             except (httpx.HTTPError, ValueError):
                 raise HTTPException(503, "Local model service unavailable") from None
+
+    async def research_request(request,method,path):
+        body=await authenticated(request)
+        if method=="GET" and body:
+            raise HTTPException(400,"Unexpected body")
+        if research_gate.locked():
+            raise HTTPException(429,"Research worker busy")
+        async with research_gate:
+            try:
+                async with httpx.AsyncClient(base_url="http://127.0.0.1:8766",timeout=12,trust_env=False,follow_redirects=False) as client:
+                    async with client.stream(method,path,content=body or None,headers={"Content-Type":"application/json"}) as response:
+                        if response.status_code==422:
+                            raise HTTPException(422,"Invalid research data or archive conflict")
+                        response.raise_for_status()
+                        data=bytearray()
+                        async for chunk in response.aiter_bytes():
+                            data.extend(chunk)
+                            if len(data)>2*1024*1024:
+                                raise ValueError("Oversized research response")
+                        result=json.loads(data)
+                        if not isinstance(result,dict) or result.get("executionAllowed") is not False:
+                            raise ValueError("Invalid research response")
+                        return result
+            except (httpx.HTTPError,ValueError):
+                raise HTTPException(503,"Local research worker unavailable") from None
+
+    @app.get("/v1/archive/status")
+    async def archive_status(request: Request):
+        return await research_request(request,"GET","/archive/status")
+
+    @app.post("/v1/archive/import")
+    async def archive_import(request: Request):
+        return await research_request(request,"POST","/archive/import")
 
     @app.post("/v1/pair")
     async def pair(request: Request):

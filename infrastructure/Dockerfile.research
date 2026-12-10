@@ -1,0 +1,8 @@
+FROM python:3.12-slim
+WORKDIR /app
+COPY services/historical-archive/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir --only-binary=:all: -r requirements.txt && useradd --create-home --uid 10002 quantflow && mkdir /research && chown quantflow:quantflow /research && chmod 700 /research
+COPY services/historical-archive/archive.py services/research-worker/worker.py ./
+USER quantflow
+ENV PYTHONUNBUFFERED=1 QF_RESEARCH_STATE=/research
+CMD ["python","worker.py"]

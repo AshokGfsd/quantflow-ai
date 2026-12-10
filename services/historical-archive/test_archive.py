@@ -43,3 +43,19 @@ class ArchiveTest(unittest.TestCase):
         for item in ({**batch(),"from":"2026-12-10"},{**batch(),"instrument":"../bad"},{**batch(),"candles":[{**batch()["candles"][0],"volume":True}]}):
             with self.assertRaises(ValueError):self.store.import_batch(item)
         self.assertEqual(self.store.inventory(),[])
+
+class WorkerContractTest(unittest.TestCase):
+    def test_private_dispatch_import_status_and_unknown_route(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"research-worker"))
+        from worker import ResearchWorker
+        with tempfile.TemporaryDirectory() as root:
+            worker=ResearchWorker(root)
+            self.assertEqual(worker.dispatch("GET","/archive/status")[1]["rows"],0)
+            code,receipt=worker.dispatch("POST","/archive/import",batch())
+            self.assertEqual(code,200)
+            self.assertEqual(receipt["added"],2)
+            self.assertFalse(receipt["executionAllowed"])
+            self.assertEqual(worker.dispatch("GET","/archive/status")[1]["rows"],2)
+            self.assertEqual(worker.dispatch("POST","/orders",{})[0],404)

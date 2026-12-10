@@ -36,6 +36,26 @@ services:
       timeout: 5s
       retries: 10
     mem_limit: 512m
+  research:
+    profiles: [research]
+    build:
+      context: .
+      dockerfile: infrastructure/Dockerfile.research
+    restart: unless-stopped
+    network_mode: "service:ollama"
+    volumes:
+      - research_state:/research
+    depends_on:
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8766/archive/status',timeout=5)"]
+      interval: 30s
+      timeout: 8s
+      retries: 5
+    mem_limit: 768m
+    cpus: 2
 volumes:
   models:
   ai_state:
+  research_state:

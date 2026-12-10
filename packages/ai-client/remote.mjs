@@ -34,12 +34,12 @@ function validateChatModel(r,model,fallbackModel){
 export class AiRemote {
  constructor({origin,fetcher=fetch}){this.origin=validateOrigin(origin);this.fetcher=fetcher;}
  async request(path,method,body,key){
-  if(!['/v1/pair','/v1/models','/v1/chat','/v1/model-status','/v1/model-control','/v1/strategy','/v1/context-chat'].includes(path))throw Error('Invalid AI endpoint');
+  if(!['/v1/pair','/v1/models','/v1/chat','/v1/model-status','/v1/model-control','/v1/strategy','/v1/context-chat','/v1/archive/status','/v1/archive/import'].includes(path))throw Error('Invalid AI endpoint');
   const bytes=body===undefined?Buffer.alloc(0):Buffer.from(JSON.stringify(body));
   const headers=body===undefined?{}:{'Content-Type':'application/json'};
   if(key){checkKey(key);Object.assign(headers,signAIRequest({key:Buffer.from(key),method,path,body:bytes}));}
   try{
-   const response=await this.fetcher(this.origin+path,{method,headers,body:body===undefined?undefined:bytes,redirect:'error',signal:AbortSignal.timeout(['/v1/chat','/v1/strategy','/v1/model-control','/v1/context-chat'].includes(path)?70000:10000)});
+   const response=await this.fetcher(this.origin+path,{method,headers,body:body===undefined?undefined:bytes,redirect:'error',signal:AbortSignal.timeout(['/v1/chat','/v1/strategy','/v1/model-control','/v1/context-chat'].includes(path)?70000:['/v1/archive/status','/v1/archive/import'].includes(path)?15000:10000)});
    if(!response.ok){await response.body?.cancel();throw Error('AI gateway rejected request');}
    const chunks=[];let size=0;
    for await(const chunk of response.body){size+=chunk.length;if(size>2*1024*1024)throw Error('Oversized AI response');chunks.push(Buffer.from(chunk));}
@@ -48,6 +48,8 @@ export class AiRemote {
  }
  async pair(code){if(typeof code!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(code))throw Error('Invalid pairing code');const r=await this.request('/v1/pair','POST',{code});if(r.protocol!==1||r.scope!=='research-only')throw Error('Invalid AI pairing response');checkKey(r.key);return r.key;}
  async models(key){const r=await this.request('/v1/models','GET',undefined,key);if(!Array.isArray(r.models)||r.models.length>1000||r.models.some(m=>typeof m!=='string'||m.length>128))throw Error('Invalid AI model response');return r.models;}
+ async archiveStatus(key){const r=await this.request('/v1/archive/status','GET',undefined,key);if(r.available!==true||r.executionAllowed!==false||!Number.isSafeInteger(r.rows)||r.rows<0||!Number.isSafeInteger(r.seriesCount)||!Array.isArray(r.series)||r.series.length>200)throw Error('Invalid archive status');return r;}
+ async archiveImport(key,batch){if(!batch||!Array.isArray(batch.candles)||batch.candles.length<1||batch.candles.length>150)throw Error('Invalid archive batch');const r=await this.request('/v1/archive/import','POST',batch,key);if(r.executionAllowed!==false||typeof r.digest!=='string'||!/^[a-f0-9]{64}$/.test(r.digest)||r.received!==batch.candles.length||!Number.isSafeInteger(r.added)||r.added<0||r.added>r.received||typeof r.replayed!=='boolean')throw Error('Invalid archive receipt');return r;}
  async modelStatus(key){const r=await this.request('/v1/model-status','GET',undefined,key);if(!Array.isArray(r.installed)||!Array.isArray(r.running)||!Array.isArray(r.allowlist))throw Error('Invalid inventory response');return r;}
  async control(key,model,action){if(typeof model!=='string'||!model.length||model.length>128||!['load','unload','benchmark'].includes(action))throw Error('Invalid model operation');return this.request('/v1/model-control','POST',{model,action},key);}
  async strategy(key,model,prompt){if(typeof model!=='string'||!model.length||model.length>128||typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)throw Error('Invalid strategy request');const r=await this.request('/v1/strategy','POST',{model,prompt},key);if(r.model!==model||r.scope!=='research-only')throw Error('Invalid strategy response');return {model,candidate:validateCandidate(r.candidate),scope:r.scope};}
@@ -84,6 +86,8 @@ export class AiConnection {
   }finally{this.#busy=false;}
  }
  async disconnect(){if(this.#busy)throw Error('Invalid operation: pairing busy');await this.pool.execute('DELETE FROM ai_connections WHERE id=1');return this.status();}
+ async archiveStatus(){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.archiveStatus(key);}
+ async archiveImport(batch){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.archiveImport(key,batch);}
  async modelStatus(){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.modelStatus(key);}
  async control(model,action){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.control(key,model,action);}
  async strategy(model,prompt){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.strategy(key,model,prompt);}

@@ -1,0 +1,73 @@
+"""Private loopback research worker. No public port, broker credentials or order routes."""
+import json
+import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from archive import Archive
+
+MAX_BODY=32768
+class ResearchWorker:
+    def __init__(self,root):
+        self.root=Path(root)
+        self.root.mkdir(mode=0o700,parents=True,exist_ok=True)
+        self.path=self.root/"archive.duckdb"
+    def dispatch(self,method,path,body=None):
+        if (method,path) not in {("GET","/archive/status"),("POST","/archive/import")}:
+            return 404,{"error":"Unknown research route"}
+        archive=Archive(self.path)
+        try:
+            if method=="GET":
+                rows=archive.inventory()
+                return 200,{"available":True,"seriesCount":len(rows),"rows":sum(r["rows"] for r in rows),"series":rows[:200],"truncated":len(rows)>200,"executionAllowed":False}
+            if not isinstance(body,dict) or not isinstance(body.get("candles"),list) or len(body["candles"])>150:
+                raise ValueError("Bounded archive batch required")
+            result=archive.import_batch(body)
+            return 200,{**result,"executionAllowed":False}
+        finally:
+            archive.close()
+
+def serve(worker,port=8766):
+    class Handler(BaseHTTPRequestHandler):
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(12)
+        def log_message(self,*args):
+            pass
+        def respond(self,code,result):
+            raw=json.dumps(result,separators=(",",":"),allow_nan=False).encode("utf8")
+            self.send_response(code)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Content-Length",str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        def do_GET(self):
+            self.handle_request("GET")
+        def do_POST(self):
+            self.handle_request("POST")
+        def handle_request(self,method):
+            try:
+                if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Encoding"):
+                    return self.respond(400,{"error":"Unsupported request encoding"})
+                body=None
+                if method=="POST":
+                    if self.headers.get_content_type()!="application/json":
+                        return self.respond(415,{"error":"Expected JSON"})
+                    length=int(self.headers.get("Content-Length","-1"))
+                    if not 0<length<=MAX_BODY:
+                        return self.respond(413,{"error":"Invalid body size"})
+                    raw=self.rfile.read(length)
+                    if len(raw)!=length:
+                        return self.respond(400,{"error":"Incomplete request"})
+                    body=json.loads(raw)
+                code,result=worker.dispatch(method,self.path,body)
+                return self.respond(code,result)
+            except (ValueError,TypeError,KeyError):
+                return self.respond(422,{"error":"Invalid research input or conflicting archive data"})
+            except Exception:
+                return self.respond(503,{"error":"Local research worker unavailable"})
+    HTTPServer(("127.0.0.1",port),Handler).serve_forever()
+
+if __name__=="__main__":
+    os.umask(0o077)
+    serve(ResearchWorker(os.environ.get("QF_RESEARCH_STATE","/research")))

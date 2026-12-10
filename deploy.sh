@@ -93,6 +93,8 @@ fi
 case "$1" in
   core) install_core;;
   ai) install_ai;;
+  research-enable) [[ -f runtime/ai/config.env ]] || { echo 'Install AI role first.' >&2; exit 1; }; preflight; ai --profile research up -d --build --wait --wait-timeout 240 research;;
+  research-disable) ai --profile research stop research;;
   pair-code) ai exec -T gateway python pairing.py issue;;
   revoke) ai exec -T gateway python pairing.py revoke;;
   model-pull)
@@ -113,5 +115,5 @@ case "$1" in
   logs-ai) ai logs --tail=100;;
   restart-core) core restart core;;
   restart-ai) ai restart gateway;;
-  *) echo "Usage: bash deploy.sh {core|ai|pair-code|revoke|model-pull TAG|backup-core|verify-backup|restore-core|backup-ai|check-update|update-core|update-ai|diagnostics|logs-core|logs-ai|restart-core|restart-ai}"; exit 1;;
+  *) echo "Usage: bash deploy.sh {core|ai|research-enable|research-disable|pair-code|revoke|model-pull TAG|backup-core|verify-backup|restore-core|backup-ai|check-update|update-core|update-ai|diagnostics|logs-core|logs-ai|restart-core|restart-ai}"; exit 1;;
 esac
