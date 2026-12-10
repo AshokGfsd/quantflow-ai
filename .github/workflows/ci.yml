@@ -159,15 +159,8 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest -v test_research.py test_walk_forward.py
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - name: Install pinned archive dependencies
-        working-directory: services/historical-archive
-        run: python -m pip install --only-binary=:all: -r requirements.txt
-      - name: Historical archive deduplication and actual Parquet test
-        working-directory: services/historical-archive
-        run: python -m unittest -v test_archive.py
+      - run: python -m pip install --only-binary=:all: -r ../historical-archive/requirements.txt
+      - run: cd ../historical-archive && python -m unittest -v test_archive.py
   deployment-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 20
