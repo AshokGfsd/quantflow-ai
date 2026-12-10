@@ -130,6 +130,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: for file in deploy.sh infrastructure/mysql/init-runtime.sh scripts/*.sh; do bash -n "$file"; done
       - run: bash scripts/test-update-policy.sh
+      - run: python3 -m unittest discover -s scripts -p test_verify_host.py
       - name: Validate compose configuration
         env:
           QF_DB_ROOT_PASSWORD: ci-only

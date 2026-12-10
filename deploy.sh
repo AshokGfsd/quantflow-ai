@@ -123,10 +123,11 @@ case "$1" in
   backup-core|verify-backup|restore-core)
     case "$1" in backup-core) action=backup;; verify-backup) action=verify;; restore-core) action=restore-new;; esac
     shift; exec bash scripts/backup-core.sh "$action" "$@";;
+  verify-core|verify-ai) role=${1#verify-}; shift; exec python3 scripts/verify_host.py "$role" "$@";;
   diagnostics) preflight; [[ ! -f runtime/core/config.env ]] || core ps; [[ ! -f runtime/ai/config.env ]] || ai ps;;
   logs-core) core logs --tail=100;;
   logs-ai) ai logs --tail=100;;
   restart-core) core restart core;;
   restart-ai) ai restart gateway;;
-  *) echo "Usage: bash deploy.sh {core|ai|research-enable|research-disable|sentiment-enable|sentiment-disable|pair-code|revoke|model-pull TAG|backup-core|verify-backup|restore-core|backup-ai|verify-ai-backup|restore-ai|backup-research|verify-research-backup|restore-research|check-update|update-core|update-ai|diagnostics|logs-core|logs-ai|restart-core|restart-ai}"; exit 1;;
+  *) echo "Usage: bash deploy.sh {core|ai|research-enable|research-disable|sentiment-enable|sentiment-disable|pair-code|revoke|model-pull TAG|backup-core|verify-backup|restore-core|backup-ai|verify-ai-backup|restore-ai|backup-research|verify-research-backup|restore-research|check-update|update-core|update-ai|verify-core|verify-ai|diagnostics|logs-core|logs-ai|restart-core|restart-ai}"; exit 1;;
 esac

@@ -13,3 +13,5 @@ hash=$(node --input-type=module -e 'import {scryptSync} from "node:crypto";const
 } > runtime/core/config.env
 bash deploy.sh core
 curl --fail --silent http://127.0.0.1:4000/api/health
+
+python3 scripts/verify_host.py core
