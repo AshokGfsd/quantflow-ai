@@ -8,6 +8,21 @@ export function validateBasket(instruments){
  if(!Array.isArray(instruments)||instruments.length<1||instruments.length>5||!instruments.every(validInstrument)||new Set(instruments).size!==instruments.length)throw Error('Invalid paper automation basket: use 1–5 distinct NSE equity keys');
  return [...instruments];
 }
+const validStrategy=(id,version)=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id)&&Number.isInteger(version)&&version>=1&&version<=4294967295;
+export function normalizeAssignments(v){
+ if(!v||typeof v!=='object')throw Error('Invalid paper assignments');
+ let rows;
+ if(v.assignments!==undefined){
+  if(v.strategyId!==undefined||v.version!==undefined||v.instrument!==undefined||v.instruments!==undefined||!Array.isArray(v.assignments))throw Error('Invalid conflicting assignment fields');
+  rows=v.assignments;
+ }else{
+  if(v.instrument!==undefined&&v.instruments!==undefined)throw Error('Invalid conflicting instrument fields');
+  rows=validateBasket(v.instruments??[v.instrument]).map(instrument=>({instrument,strategyId:v.strategyId,version:v.version}));
+ }
+ validateBasket(rows.map(x=>x?.instrument));
+ if(rows.some(x=>!x||Object.keys(x).sort().join(',')!=='instrument,strategyId,version'||!validStrategy(x.strategyId,x.version)))throw Error('Invalid strategy assignment');
+ return rows.map(x=>({...x}));
+}
 const localDate=t=>new Date(t+19800000).toISOString().slice(0,10);
 export function sessionGuard(timing,now){
  const [day,endDay]=indiaDayBounds(now),weekday=new Date(day+19800000).getUTCDay();
@@ -46,12 +61,12 @@ export function decisionId(strategyId,version,instrument,timestamp){return 'auto
 async function tx(pool,fn){const c=await pool.getConnection();try{await c.beginTransaction();const r=await fn(c);await c.commit();return r;}catch(e){try{await c.rollback();}catch{c.destroy();}throw e;}finally{c.release();}}
 export class PaperRunner {
  constructor({pool,store,strategies,broker,market,event,clock=Date.now}){Object.assign(this,{pool,store,strategies,broker,market,event,clock});this.activeGeneration=null;this.busy=false;this.timer=null;this.lastPoll=new Map();this.cursor=0;this.controlEpoch=0;this.lastError=null;}
- async row(){const [rows]=await this.pool.query('SELECT c.*,i.instrument AS member FROM paper_auto_config c LEFT JOIN paper_auto_instruments i ON i.config_id=c.id WHERE c.id=1 ORDER BY i.ordinal');if(!rows.length)return null;return {...rows[0],instruments:rows[0].member===null?[rows[0].instrument]:rows.map(r=>r.member)};}
- async status(){const r=await this.row();return {available:true,enabled:Boolean(r?.enabled&&r.generation===this.activeGeneration),requiresRearm:Boolean(r?.enabled&&r.generation!==this.activeGeneration),strategyId:r?.strategy_id??null,version:r?Number(r.version):null,instrument:r?.instrument??null,instruments:r?.instruments??[],lastError:this.lastError,mode:'PAPER',liveExecution:false};}
- async arm({strategyId,version,instrument,instruments,confirmation}){
-  const basket=validateBasket(instruments??[instrument]);if(instrument!==undefined&&instruments!==undefined)throw Error('Invalid conflicting instrument fields');
+ async row(){const [rows]=await this.pool.query('SELECT c.*,i.instrument AS member,a.strategy_id AS assigned_strategy,a.version AS assigned_version FROM paper_auto_config c LEFT JOIN paper_auto_instruments i ON i.config_id=c.id LEFT JOIN paper_auto_assignments a ON a.config_id=i.config_id AND a.instrument=i.instrument WHERE c.id=1 ORDER BY i.ordinal');if(!rows.length)return null;const assignments=rows.map(r=>({instrument:r.member??r.instrument,strategyId:r.assigned_strategy??r.strategy_id,version:Number(r.assigned_version??r.version)}));return {...rows[0],instruments:assignments.map(x=>x.instrument),assignments};}
+ async status(){const r=await this.row();return {available:true,enabled:Boolean(r?.enabled&&r.generation===this.activeGeneration),requiresRearm:Boolean(r?.enabled&&r.generation!==this.activeGeneration),strategyId:r?.strategy_id??null,version:r?Number(r.version):null,instrument:r?.instrument??null,instruments:r?.instruments??[],assignments:r?.assignments??[],lastError:this.lastError,mode:'PAPER',liveExecution:false};}
+ async arm(input){
+  const assignments=normalizeAssignments(input),basket=assignments.map(x=>x.instrument),{strategyId,version}=assignments[0],{confirmation}=input;
   const epoch=++this.controlEpoch;
-  if(typeof strategyId!=='string'||!/^[a-f0-9-]{36}$/.test(strategyId)||!Number.isInteger(version)||version<1||confirmation!=='ENABLE_PAPER_ONLY')throw Error('Invalid paper automation configuration');
+  if(confirmation!=='ENABLE_PAPER_ONLY')throw Error('Invalid paper automation configuration');
   if(!(await this.broker.status()).some(b=>b.provider==='upstox'&&b.authorized))throw Error('Invalid operation: Upstox authorization required');
   const generation=randomUUID();
   await tx(this.pool,async c=>{
@@ -66,13 +81,18 @@ export class PaperRunner {
    const [[risk]]=await c.execute("SELECT account_id FROM paper_risk_limits WHERE account_id='owner'");
    const [[loss]]=await c.execute("SELECT account_id FROM paper_daily_loss_limits WHERE account_id='owner'");
    if(!risk||!loss)throw Error('Invalid operation: complete paper risk limits including daily realized loss required');
-   const [[s]]=await c.execute("SELECT l.current_version,l.archived,r.state,r.config FROM strategy_library l JOIN strategy_revisions r ON r.strategy_id=l.id AND r.version=? WHERE l.id=? FOR UPDATE",[version,strategyId]);
-   if(!s||s.archived||Number(s.current_version)!==version||s.state!=='PUBLISHED_PAPER')throw Error('Invalid operation: current published strategy required');
-   validateStrategy(typeof s.config==='string'?JSON.parse(s.config):s.config);
+   for(const assignment of [...assignments].sort((a,b)=>a.strategyId.localeCompare(b.strategyId)||a.version-b.version)){
+    const [[s]]=await c.execute("SELECT l.current_version,l.archived,r.state,r.config FROM strategy_library l JOIN strategy_revisions r ON r.strategy_id=l.id AND r.version=? WHERE l.id=? FOR UPDATE",[assignment.version,assignment.strategyId]);
+    if(!s||s.archived||Number(s.current_version)!==assignment.version||s.state!=='PUBLISHED_PAPER')throw Error('Invalid operation: current published strategy required for each instrument');
+    validateStrategy(typeof s.config==='string'?JSON.parse(s.config):s.config);
+   }
    // Validate published parameters before arming. Fees are recorded on each simulated fill.
    await c.execute('INSERT INTO paper_auto_config(id,generation,strategy_id,version,instrument,enabled,armed_at_ms) VALUES (1,?,?,?,?,TRUE,?) ON DUPLICATE KEY UPDATE generation=?,strategy_id=?,version=?,instrument=?,enabled=TRUE,armed_at_ms=?',[generation,strategyId,version,basket[0],String(this.clock()),generation,strategyId,version,basket[0],String(this.clock())]);
    await c.execute('DELETE FROM paper_auto_instruments WHERE config_id=1');
-   for(const [ordinal,key] of basket.entries())await c.execute('INSERT INTO paper_auto_instruments(config_id,instrument,ordinal) VALUES (1,?,?)',[key,ordinal]);
+   for(const [ordinal,a] of assignments.entries()){
+    await c.execute('INSERT INTO paper_auto_instruments(config_id,instrument,ordinal) VALUES (1,?,?)',[a.instrument,ordinal]);
+    await c.execute('INSERT INTO paper_auto_assignments(config_id,instrument,strategy_id,version) VALUES (1,?,?,?)',[a.instrument,a.strategyId,a.version]);
+   }
   });
   if(epoch!==this.controlEpoch){await this.pool.execute('UPDATE paper_auto_config SET enabled=FALSE WHERE id=1 AND generation=?',[generation]);throw Error('Invalid operation: paper automation configuration superseded');}
   this.activeGeneration=generation;this.lastError=null;this.lastPoll.clear();this.cursor=0;
@@ -97,7 +117,8 @@ export class PaperRunner {
    for(let j=0;j<keys.length;j++){const i=(this.cursor+j)%keys.length;if(this.lastPoll.get(keys[i])!==minute){instrument=keys[i];this.cursor=(i+1)%keys.length;break;}}
    if(!instrument)return;
    this.lastPoll.set(instrument,minute);
-   const config={...row,instrument};
+   const assignment=row.assignments.find(a=>a.instrument===instrument);
+   const config={...row,instrument,strategy_id:assignment.strategyId,version:assignment.version};
    freshQuote(this.market.snapshot(),instrument,start);
    const context=await this.broker.access('upstox','paperContext',{instrument:config.instrument,date:localDate(start)});
    const now=this.clock();if(Math.floor(now/MIN)!==minute)throw Error('Invalid operation: intraday request exceeded signal minute');
@@ -118,7 +139,7 @@ export class PaperRunner {
    try{
     const fill=await this.store.execute('owner',{id,instrument:config.instrument,side:d.order.side,quantity:d.order.quantity,feeBps:d.order.feeBps,mode:'PAPER'},quote,{generation:config.generation,strategyId:config.strategy_id,version:Number(config.version),expectedHeld:held,report,check:()=>{
      const current=this.clock();if(this.activeGeneration!==config.generation||current>=d.expiresAt||current-q.lastTradeAt>10000)throw Error('Invalid operation: paper signal expired or disarmed');
-     sessionGuard(context.timing,current);freshQuote(this.market.snapshot(),config.instrument,current);
+     sessionGuard(context.timing,current);const latest=freshQuote(this.market.snapshot(),config.instrument,current);if(latest.lastTradeAt!==q.lastTradeAt||latest.pricePaise!==q.pricePaise)throw Error('Invalid operation: observed trade changed; wait for new signal');
     }});
     if(!fill.replayed)await this.event?.('PAPER_FILL','Automated simulated fill recorded.','paper:'+id);
     this.lastError=null;

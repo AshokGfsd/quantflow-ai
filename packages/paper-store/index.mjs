@@ -108,7 +108,8 @@ export class MysqlPaperStore {
     const [members]=job?.enabled?await c.execute('SELECT instrument FROM paper_auto_instruments WHERE config_id=1'): [[]];
     const member=Boolean(job?.enabled&&(members.length?members.some(r=>r.instrument===order.instrument):job.instrument===order.instrument));
     if(auto){
-     if(!member||job.generation!==auto.generation||job.strategy_id!==auto.strategyId||Number(job.version)!==auto.version||held!==auto.expectedHeld||typeof auto.check!=='function')throw Error('Invalid operation: paper automation disarmed or changed');
+     const [[assignment]]=member?await c.execute('SELECT strategy_id,version FROM paper_auto_assignments WHERE config_id=1 AND instrument=?',[order.instrument]):[[]];
+     if(!member||job.generation!==auto.generation||(assignment?.strategy_id??job.strategy_id)!==auto.strategyId||Number(assignment?.version??job.version)!==auto.version||held!==auto.expectedHeld||typeof auto.check!=='function')throw Error('Invalid operation: paper automation disarmed or changed');
      const [[s]]=await c.execute("SELECT l.current_version,l.archived,r.state,r.config FROM strategy_library l JOIN strategy_revisions r ON r.strategy_id=l.id AND r.version=? WHERE l.id=? FOR UPDATE",[auto.version,auto.strategyId]);
      if(!s||s.archived||Number(s.current_version)!==auto.version||s.state!=='PUBLISHED_PAPER'||(typeof s.config==='string'?JSON.parse(s.config):s.config).feeBps!==order.feeBps)throw Error('Invalid operation: strategy revision changed');
      const [[risk]]=await c.execute("SELECT account_id FROM paper_risk_limits WHERE account_id='owner'");
