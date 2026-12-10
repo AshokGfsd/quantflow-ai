@@ -61,13 +61,13 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  if(automationEnabled)archiveScheduler?.start();
  app.disable('x-powered-by');
  app.use((req,res,next)=>{
-  res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
+  res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Cross-Origin-Resource-Policy':'same-origin','Permissions-Policy':'camera=(), microphone=(), geolocation=(), payment=(), usb=()','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
   if(secure)res.set('Strict-Transport-Security','max-age=31536000');
-  if(req.path.startsWith('/api/'))res.set('Cache-Control','no-store');
+  if(/^\/api(?:\/|$)/i.test(req.path))res.set({'Cache-Control':'no-store','Pragma':'no-cache'});
   if(!['GET','HEAD'].includes(req.method)&&(req.get('origin')!==origin||!req.is('application/json')))return res.status(403).json({error:'Origin or content type rejected'});
   next();
  });
- app.use(express.json({limit:'1mb',strict:true}));
+ app.use(express.json({limit:'1mb',strict:true,inflate:false}));
  const cookieOptions={httpOnly:true,secure,sameSite:'strict',path:'/',maxAge:8*60*60*1000};
  const getToken=req=>{
   const cookies=(req.headers.cookie||'').split(';').map(s=>s.trim()).filter(s=>s.startsWith(cookieName+'='));
@@ -264,6 +264,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.use((err,req,res,next)=>{
   if(res.headersSent)return next(err);
   if(err.type==='entity.too.large')return res.status(413).json({error:'Request too large'});
+  if(err.type==='encoding.unsupported')return res.status(415).json({error:'Compressed request bodies are not supported'});
   if(err.type==='entity.parse.failed')return res.status(400).json({error:'Invalid JSON'});
   if(err.code==='ER_DUP_ENTRY')return res.status(409).json({error:'Account already exists'});
   if(safeError(err))return res.status(400).json({error:err.message});

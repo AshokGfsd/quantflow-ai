@@ -11,12 +11,18 @@ const origin='http://127.0.0.1:4000',password='integration-test-password-only';
 async function request(path,method='GET',body,cookies=cookie,requestOrigin=origin){
  const headers={};if(cookies)headers.cookie=cookies;if(method!=='GET'){headers.origin=requestOrigin;headers['content-type']='application/json';}
  const r=await fetch(base+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
- return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')};
+ return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie'),headers:r.headers};
 }
 before(async()=>{await migratePaper(pool);const app=createApp({store,strategyStore:new StrategyStore(pool),brokerPool:pool,passwordHash:await hashPassword(password),origin});server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));base='http://127.0.0.1:'+server.address().port;});
 after(async()=>{if(server)await new Promise(r=>server.close(r));await pool.end();});
 test('authenticated API lifecycle and real MySQL persistence',async()=>{
- assert.equal((await request('/api/paper/account')).status,401);
+ const unauthorized=await request('/api/paper/account');assert.equal(unauthorized.status,401);
+ assert.equal(unauthorized.headers.get('cache-control'),'no-store');
+ assert.equal(unauthorized.headers.get('cross-origin-resource-policy'),'same-origin');
+ assert.match(unauthorized.headers.get('permissions-policy'),/camera=\(\)/);
+ const caseVariant=await request('/API/SESSION');assert.equal(caseVariant.status,401);assert.equal(caseVariant.headers.get('cache-control'),'no-store');
+ const encoded=await fetch(base+'/api/login',{method:'POST',headers:{origin,'content-type':'application/json','content-encoding':'gzip'},body:Buffer.from('not compressed')});
+ assert.equal(encoded.status,415);assert.equal(encoded.headers.get('cache-control'),'no-store');
  assert.equal((await request('/api/login','POST',{password},null,'https://evil.test')).status,403);
  assert.equal((await request('/api/login','POST',{password:'wrong'},null)).status,401);
  const login=await request('/api/login','POST',{password},null);assert.equal(login.status,200);assert.match(login.cookie,/HttpOnly/i);assert.match(login.cookie,/SameSite=Strict/i);cookie=login.cookie.split(';')[0];

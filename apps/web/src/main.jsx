@@ -6,7 +6,7 @@ import PendingOrders from './PendingOrders.jsx';
 import {PortfolioValuation,TradeJournal,SystemHealth} from './PortfolioTools.jsx';
 import BacktestResults from './BacktestResults.jsx';
 import Automation from './Automation.jsx';
-import React,{useEffect,useState} from 'react';
+import React,{useCallback,useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
 import StrategyLibrary from './StrategyLibrary.jsx';
@@ -16,11 +16,11 @@ import RiskResearch from './RiskResearch.jsx';
 import MarketWatch from './MarketWatch.jsx';
 import SandboxNews from './SandboxNews.jsx';
 let sessionEpoch=0;
-async function api(path,body){
+async function requestApi(path,body){
  const epoch=sessionEpoch;
  const r=await fetch('/api/'+path,{cache:'no-store',method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
  if(r.status===401&&!['login','session','health'].includes(path)&&epoch===sessionEpoch)window.dispatchEvent(new Event('qf-session-expired'));
- const data=await r.json();if(!r.ok)throw Error(data.error||'Request failed');return data;
+ const data=await r.json();if(epoch!==sessionEpoch)throw Error('Session changed.');if(!r.ok)throw Error(data.error||'Request failed');return data;
 }
 function rupees(v){try{const n=BigInt(v),a=n<0n?-n:n;return (n<0n?'-':'')+'₹'+(a/100n).toLocaleString('en-IN')+'.'+String(a%100n).padStart(2,'0');}catch{return '—';}}
 function Input({label,name,type='text',...rest}){return <label>{label}<input name={name} type={type} required {...rest}/></label>;}
@@ -30,17 +30,19 @@ function App(){
   let mounted=true;
   const expire=()=>{sessionEpoch++;setAuthenticated(false);setMessage('Session ended. Sign in again.');};
   window.addEventListener('qf-session-expired',expire);
-  api('health').then(h=>{if(mounted)setTotpRequired(Boolean(h.totpRequired));}).catch(()=>{});
-  api('session').then(()=>{if(mounted)setAuthenticated(true);}).catch(e=>{if(mounted){setAuthenticated(false);if(e.message!=='Authentication required')setMessage(e.message);}});
+  requestApi('health').then(h=>{if(mounted)setTotpRequired(Boolean(h.totpRequired));}).catch(()=>{});
+  requestApi('session').then(()=>{if(mounted)setAuthenticated(true);}).catch(e=>{if(mounted){setAuthenticated(false);if(e.message!=='Authentication required')setMessage(e.message);}});
   return ()=>{mounted=false;window.removeEventListener('qf-session-expired',expire);};
  },[]);
- async function login(e){e.preventDefault();setBusy(true);setMessage('');try{await api('login',Object.fromEntries(new FormData(e.currentTarget)));sessionEpoch++;setAuthenticated(true);}catch(e){setMessage(e.message);}finally{setBusy(false);}}
- async function logout(){await api('logout',{});sessionEpoch++;setAuthenticated(false);setMessage('');}
+ async function login(e){e.preventDefault();setBusy(true);setMessage('');try{await requestApi('login',Object.fromEntries(new FormData(e.currentTarget)));sessionEpoch++;setAuthenticated(true);}catch(e){setMessage(e.message);}finally{setBusy(false);}}
+ async function logout(){const epoch=sessionEpoch;await requestApi('logout',{});if(epoch===sessionEpoch){sessionEpoch++;setAuthenticated(false);setMessage('');}}
  if(authenticated===null)return <main><p>Checking session…</p></main>;
  if(!authenticated)return <main className="login"><section><div className="eyebrow">QUANTFLOW AI / PRIVATE TERMINAL</div><h1>Research workspace</h1><p>Paper trading only. Live trading is unavailable.</p><form onSubmit={login}><Input label="Administrator password" name="password" type="password" autoComplete="current-password"/>{totpRequired&&<Input label="Authenticator code" name="totp" inputMode="numeric" autoComplete="one-time-code" maxLength="6" pattern="[0-9]{6}"/>}<button disabled={busy}>Sign in</button></form>{message&&<p role="alert">{message}</p>}<ThemePicker theme={theme} onTheme={setTheme}/></section></main>;
  return <Workspace theme={theme} onTheme={setTheme} onLogout={logout}/>;
 }
 function Workspace({theme,onTheme,onLogout}){
+ const [workspaceEpoch]=useState(()=>sessionEpoch);
+ const api=useCallback((path,body)=>{if(workspaceEpoch!==sessionEpoch)return Promise.reject(Error('Session changed.'));return requestApi(path,body);},[workspaceEpoch]);
  const [account,setAccount]=useState(null),[loading,setLoading]=useState(true),[tab,setTab]=useState(new URLSearchParams(location.search).has('broker')?'Connections':'Portfolio'),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[result,setResult]=useState(null);
  const [backtestCapital,setBacktestCapital]=useState(''),[strategyRef,setStrategyRef]=useState(null),[candleDraft,setCandleDraft]=useState(''),[strategyDraft,setStrategyDraft]=useState(''),[history,setHistory]=useState([]);
  const [orderId,setOrderId]=useState(''),[receipt,setReceipt]=useState(null);
