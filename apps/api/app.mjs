@@ -1,3 +1,4 @@
+import {SentimentRunner} from '../../packages/news/runner.mjs';
 import {transferArchive} from '../../packages/ai-client/archive-transfer.mjs';
 import {portfolioBacktest} from '../../packages/strategy-engine/portfolio.mjs';
 import {PendingMatcher} from '../../packages/automation/pending-matcher.mjs';
@@ -43,6 +44,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const broker=brokerFactory?.(sessionStore);
  const sandbox=brokerPool&&brokerKey?new SandboxService(brokerPool,brokerKey):null;
  const news=brokerPool&&broker?new NewsStore(brokerPool,broker):null;
+ const sentimentRunner=news&&aiConnection?new SentimentRunner({news,ai:aiConnection,clock}):null;if(automationEnabled)sentimentRunner?.start();
  const market=broker?new MarketFeed({authorize:()=>broker.marketFeedAuthorization()}):null;
  store.bindMarketSnapshot?.(()=>market?.snapshot()??null);
  const automation=brokerPool?new AutomationControl({pool:brokerPool,store,strategies:strategyStore,broker,ai:aiConnection,market,notifier,clock}):null;
@@ -118,6 +120,10 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.post('/api/sandbox/review',async(req,res)=>{const v=fields(req.body,['id','confirmation']);res.json(await sandbox.review(v.id,v.confirmation));});
  }
  app.get('/api/news',async(req,res)=>res.json(news?await news.list():[]));
+ app.get('/api/news/sentiment-status',async(req,res)=>res.json(sentimentRunner?.status()??{available:false,enabled:false,busy:false,last:null,executionAllowed:false}));
+ app.post('/api/news/sentiment-enable',async(req,res)=>{if(!sentimentRunner)return res.status(503).json({error:'Sentiment worker unavailable'});res.json(await sentimentRunner.enable(fields(req.body,['confirmation']).confirmation));});
+ app.post('/api/news/sentiment-disable',async(req,res)=>{fields(req.body,[]);res.json(sentimentRunner?.disable()??{available:false,enabled:false,executionAllowed:false});});
+ app.post('/api/news/sentiment-process',async(req,res)=>{fields(req.body,[]);if(!sentimentRunner?.status().enabled)throw Error('Invalid operation: enable private sentiment first');await sentimentRunner.tick();res.json(sentimentRunner.status());});
  app.get('/api/news/sentiment-export',async(req,res)=>{if(!news)return res.status(503).json({error:'News provider unavailable'});res.json(await news.exportSentiment());});
  app.post('/api/news/sentiment-import',async(req,res)=>{if(!news)return res.status(503).json({error:'News provider unavailable'});res.json(await news.importSentiment(req.body));});
  app.post('/api/news/refresh',async(req,res)=>{if(!news)return res.status(503).json({error:'News provider unavailable'});res.json(await news.refresh(fields(req.body,['instruments']).instruments));});
@@ -150,8 +156,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.post('/api/brokers/:provider/history',async(req,res)=>res.json(await broker.access(req.params.provider,'historical',fields(req.body,['instrument','from','to','interval']))));
  }
  app.get('/api/ai/status',async(req,res)=>res.json(aiConnection?await aiConnection.status():{configured:false,paired:false,reachable:false,models:[]}));
- app.post('/api/ai/pair',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {code}=fields(req.body,['code']);res.json(await aiConnection.pair(code));});
- app.post('/api/ai/disconnect',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.disconnect());});
+ app.post('/api/ai/pair',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {code}=fields(req.body,['code']);sentimentRunner?.disable();res.json(await aiConnection.pair(code));});
+ app.post('/api/ai/disconnect',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});sentimentRunner?.disable();res.json(await aiConnection.disconnect());});
  app.get('/api/ai/ml/status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.ml('status'));});
  for(const [action,keys] of Object.entries({train:['id','series','costBps'],promote:['jobId','minTestRows','maxBrier','confirmation'],revoke:[],predict:['provider','instrument','interval','from','to']})){
   app.post('/api/ai/ml/'+action,async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.ml(action,fields(req.body,keys)));});
@@ -249,6 +255,6 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   if(safeError(err))return res.status(400).json({error:err.message});
   res.status(503).json({error:'Operation unavailable; verify current state before retry'});
  });
- app.locals.shutdown=()=>{pendingMatcher?.stop();runner?.stop();automation?.stop();market?.stop();};
+ app.locals.shutdown=()=>{sentimentRunner?.stop();pendingMatcher?.stop();runner?.stop();automation?.stop();market?.stop();};
  return app;
 }

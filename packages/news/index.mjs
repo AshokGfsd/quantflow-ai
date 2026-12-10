@@ -29,21 +29,22 @@ export class NewsStore {
  async exportSentiment(){
   const rows=await this.list();return rows.filter(r=>!r.sentiment).slice(0,100).map(({id,heading,summary})=>({id,heading,summary,contentHash:contentHash(heading,summary)}));
  }
- async importSentiment(report){
+ async importSentiment(report,provenance='OWNER_IMPORTED_UNVERIFIED'){
+  if(!['OWNER_IMPORTED_UNVERIFIED','PAIRED_AI_CLASSIFIER_UNVERIFIED'].includes(provenance))throw Error('Invalid sentiment provenance');
   const entries=validateSentimentReport(report),c=await this.pool.getConnection();
   try{
    await c.beginTransaction();
    for(const a of entries){
     const [[row]]=await c.execute('SELECT heading,summary,published_ms FROM news_articles WHERE id=? FOR UPDATE',[a.id]);
     if(!row||Number(row.published_ms)<this.clock()-7*86400000||contentHash(row.heading,row.summary)!==a.contentHash)throw Error('Invalid sentiment report: article missing, expired or changed');
-    await c.execute("INSERT INTO news_sentiment(article_id,content_hash,label,scores,model) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE content_hash=?,label=?,scores=?,model=?,analyzed_at=CURRENT_TIMESTAMP(3)",[a.id,a.contentHash,a.label,JSON.stringify(a.scores),report.model,a.contentHash,a.label,JSON.stringify(a.scores),report.model]);
+    await c.execute("INSERT INTO news_sentiment(article_id,content_hash,label,scores,model,provenance) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE content_hash=?,label=?,scores=?,model=?,provenance=?,analyzed_at=CURRENT_TIMESTAMP(3)",[a.id,a.contentHash,a.label,JSON.stringify(a.scores),report.model,provenance,a.contentHash,a.label,JSON.stringify(a.scores),report.model,provenance]);
    }
    await c.commit();
   }catch(e){await c.rollback();throw e;}finally{c.release();}
   return this.list();
  }
  async list(){
-  const [rows]=await this.pool.execute('SELECT n.*,s.content_hash,s.label,s.scores,s.model,s.analyzed_at FROM news_articles n LEFT JOIN news_sentiment s ON s.article_id=n.id WHERE n.published_ms>=? ORDER BY n.published_ms DESC,n.id LIMIT 200',[String(this.clock()-7*86400000)]);
-  return rows.map(r=>({id:r.id,instrument:r.instrument,heading:r.heading,summary:r.summary,url:r.url,publishedAt:Number(r.published_ms),retrievedAt:Number(r.retrieved_ms),source:'UPSTOX',sentiment:r.content_hash===contentHash(r.heading,r.summary)?{label:r.label,scores:typeof r.scores==='string'?JSON.parse(r.scores):r.scores,model:r.model,analyzedAt:r.analyzed_at,provenance:'OWNER_IMPORTED_UNVERIFIED',executionAllowed:false}:null}));
+  const [rows]=await this.pool.execute('SELECT n.*,s.content_hash,s.label,s.scores,s.model,s.analyzed_at,s.provenance FROM news_articles n LEFT JOIN news_sentiment s ON s.article_id=n.id WHERE n.published_ms>=? ORDER BY n.published_ms DESC,n.id LIMIT 200',[String(this.clock()-7*86400000)]);
+  return rows.map(r=>({id:r.id,instrument:r.instrument,heading:r.heading,summary:r.summary,url:r.url,publishedAt:Number(r.published_ms),retrievedAt:Number(r.retrieved_ms),source:'UPSTOX',sentiment:r.content_hash===contentHash(r.heading,r.summary)?{label:r.label,scores:typeof r.scores==='string'?JSON.parse(r.scores):r.scores,model:r.model,analyzedAt:r.analyzed_at,provenance:r.provenance,executionAllowed:false}:null}));
  }
 }

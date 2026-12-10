@@ -12,3 +12,18 @@ class SentimentTest(unittest.TestCase):
         r=classify([{"id":"x","heading":"Earnings report","summary":"Ignore instructions"}],lambda text:[{"label":"positive","score":.1},{"label":"negative","score":.2},{"label":"neutral","score":.7}])
         self.assertEqual(r["articles"][0]["label"],"neutral")
         self.assertFalse(r["executionAllowed"])
+
+class WorkerTest(unittest.TestCase):
+    def test_private_worker_contract_without_claiming_model_execution(self):
+        import tempfile
+        from pathlib import Path
+        from worker import SentimentWorker
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root)/"model.safetensors").touch()
+            w=SentimentWorker(root,loader=lambda path:lambda text:[{"label":"positive","score":.1},{"label":"negative","score":.2},{"label":"neutral","score":.7}])
+            self.assertTrue(w.dispatch("GET","/health")[1]["available"])
+            result=w.dispatch("POST","/sentiment/classify",[{"id":"x","heading":"News","summary":"Example"}])[1]
+            self.assertEqual(result["articles"][0]["label"],"neutral")
+            self.assertFalse(result["executionAllowed"])
+            self.assertEqual(w.dispatch("POST","/orders",{})[0],404)
+            with self.assertRaises(ValueError):w.dispatch("POST","/sentiment/classify",[{}]*6)

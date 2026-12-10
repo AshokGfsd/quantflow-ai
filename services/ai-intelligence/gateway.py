@@ -51,6 +51,7 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
     nonces = OrderedDict()
     gate = asyncio.Semaphore(1)
     research_gate = asyncio.Semaphore(1)
+    sentiment_gate = asyncio.Semaphore(1)
     @asynccontextmanager
     async def lifespan(app):
         async with httpx.AsyncClient(base_url=OLLAMA_URL, transport=transport, timeout=60, trust_env=False, follow_redirects=False) as client:
@@ -107,15 +108,16 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
             except (httpx.HTTPError, ValueError):
                 raise HTTPException(503, "Local model service unavailable") from None
 
-    async def research_request(request,method,path):
+    async def research_request(request,method,path,*,sentiment=False):
         body=await authenticated(request)
         if method=="GET" and body:
             raise HTTPException(400,"Unexpected body")
-        if research_gate.locked():
+        local_gate=sentiment_gate if sentiment else research_gate
+        if local_gate.locked():
             raise HTTPException(429,"Research worker busy")
-        async with research_gate:
+        async with local_gate:
             try:
-                async with httpx.AsyncClient(base_url="http://127.0.0.1:8766",timeout=12,trust_env=False,follow_redirects=False) as client:
+                async with httpx.AsyncClient(base_url="http://127.0.0.1:8767" if sentiment else "http://127.0.0.1:8766",timeout=60 if sentiment else 12,trust_env=False,follow_redirects=False) as client:
                     async with client.stream(method,path,content=body or None,headers={"Content-Type":"application/json"}) as response:
                         if response.status_code==429:
                             raise HTTPException(429,"Local research worker busy")
@@ -161,6 +163,14 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
     @app.post("/v1/ml/predict")
     async def ml_predict(request: Request):
         return await research_request(request,"POST","/ml/predict")
+
+    @app.get("/v1/sentiment/status")
+    async def sentiment_status(request: Request):
+        return await research_request(request,"GET","/health",sentiment=True)
+
+    @app.post("/v1/sentiment/classify")
+    async def sentiment_classify(request: Request):
+        return await research_request(request,"POST","/sentiment/classify",sentiment=True)
 
     @app.post("/v1/pair")
     async def pair(request: Request):

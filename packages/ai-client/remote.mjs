@@ -34,12 +34,12 @@ function validateChatModel(r,model,fallbackModel){
 export class AiRemote {
  constructor({origin,fetcher=fetch}){this.origin=validateOrigin(origin);this.fetcher=fetcher;}
  async request(path,method,body,key){
-  if(!['/v1/pair','/v1/models','/v1/chat','/v1/model-status','/v1/model-control','/v1/strategy','/v1/context-chat','/v1/archive/status','/v1/archive/import','/v1/ml/status','/v1/ml/train','/v1/ml/promote','/v1/ml/revoke','/v1/ml/predict'].includes(path))throw Error('Invalid AI endpoint');
+  if(!['/v1/pair','/v1/models','/v1/chat','/v1/model-status','/v1/model-control','/v1/strategy','/v1/context-chat','/v1/archive/status','/v1/archive/import','/v1/ml/status','/v1/ml/train','/v1/ml/promote','/v1/ml/revoke','/v1/ml/predict','/v1/sentiment/status','/v1/sentiment/classify'].includes(path))throw Error('Invalid AI endpoint');
   const bytes=body===undefined?Buffer.alloc(0):Buffer.from(JSON.stringify(body));
   const headers=body===undefined?{}:{'Content-Type':'application/json'};
   if(key){checkKey(key);Object.assign(headers,signAIRequest({key:Buffer.from(key),method,path,body:bytes}));}
   try{
-   const response=await this.fetcher(this.origin+path,{method,headers,body:body===undefined?undefined:bytes,redirect:'error',signal:AbortSignal.timeout(['/v1/chat','/v1/strategy','/v1/model-control','/v1/context-chat'].includes(path)?70000:['/v1/archive/status','/v1/archive/import','/v1/ml/status','/v1/ml/train','/v1/ml/promote','/v1/ml/revoke','/v1/ml/predict'].includes(path)?15000:10000)});
+   const response=await this.fetcher(this.origin+path,{method,headers,body:body===undefined?undefined:bytes,redirect:'error',signal:AbortSignal.timeout(['/v1/chat','/v1/strategy','/v1/model-control','/v1/context-chat','/v1/sentiment/classify','/v1/sentiment/status'].includes(path)?70000:['/v1/archive/status','/v1/archive/import','/v1/ml/status','/v1/ml/train','/v1/ml/promote','/v1/ml/revoke','/v1/ml/predict'].includes(path)?15000:10000)});
    if(!response.ok){await response.body?.cancel();throw Error('AI gateway rejected request');}
    const chunks=[];let size=0;
    for await(const chunk of response.body){size+=chunk.length;if(size>2*1024*1024)throw Error('Oversized AI response');chunks.push(Buffer.from(chunk));}
@@ -48,6 +48,8 @@ export class AiRemote {
  }
  async pair(code){if(typeof code!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(code))throw Error('Invalid pairing code');const r=await this.request('/v1/pair','POST',{code});if(r.protocol!==1||r.scope!=='research-only')throw Error('Invalid AI pairing response');checkKey(r.key);return r.key;}
  async models(key){const r=await this.request('/v1/models','GET',undefined,key);if(!Array.isArray(r.models)||r.models.length>1000||r.models.some(m=>typeof m!=='string'||m.length>128))throw Error('Invalid AI model response');return r.models;}
+ async sentimentStatus(key){const r=await this.request('/v1/sentiment/status','GET',undefined,key);if(r.executionAllowed!==false||typeof r.available!=='boolean'||typeof r.loaded!=='boolean')throw Error('Invalid sentiment status');return r;}
+ async sentiment(key,rows){if(!Array.isArray(rows)||rows.length<1||rows.length>5||Buffer.byteLength(JSON.stringify(rows))>32768)throw Error('Invalid sentiment batch');return this.request('/v1/sentiment/classify','POST',rows,key);}
  async ml(key,action,body){
   if(!['status','train','promote','revoke','predict'].includes(action))throw Error('Invalid ML operation');
   const r=await this.request('/v1/ml/'+action,action==='status'?'GET':'POST',action==='status'?undefined:body,key);
@@ -93,6 +95,8 @@ export class AiConnection {
   }finally{this.#busy=false;}
  }
  async disconnect(){if(this.#busy)throw Error('Invalid operation: pairing busy');await this.pool.execute('DELETE FROM ai_connections WHERE id=1');return this.status();}
+ async sentimentStatus(){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.sentimentStatus(key);}
+ async sentiment(rows){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.sentiment(key,rows);}
  async ml(action,body){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.ml(key,action,body);}
  async archiveStatus(){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.archiveStatus(key);}
  async archiveImport(batch){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.archiveImport(key,batch);}

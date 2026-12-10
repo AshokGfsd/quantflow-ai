@@ -93,7 +93,14 @@ fi
 case "$1" in
   core) install_core;;
   ai) install_ai;;
-  research-enable) [[ -f runtime/ai/config.env ]] || { echo 'Install AI role first.' >&2; exit 1; }; preflight; ai --profile research up -d --build --wait --wait-timeout 240 research;;
+  research-enable) [[ -f runtime/ai/config.env ]] || { echo 'Install AI role first.' >&2; exit 1; }; preflight; [[ -z "$(ai --profile sentiment ps -q --status running sentiment)" ]] || { echo 'Stop sentiment worker before enabling research.' >&2; exit 1; }; ai --profile research up -d --build --wait --wait-timeout 240 research;;
+  sentiment-enable)
+    [[ -f runtime/ai/config.env && -f runtime/ai/finbert/model.safetensors && -f runtime/ai/finbert/config.json ]] || { echo 'Install AI role and provision trusted local FinBERT safetensors/config first.' >&2; exit 1; }
+    preflight
+    [[ -z "$(ai --profile research ps -q --status running research)" ]] || { echo 'Stop research worker before enabling sentiment.' >&2; exit 1; }
+    [[ $(df -Pk . | awk 'NR==2 {print $4}') -ge 6291456 ]] || { echo 'Need at least 6 GiB free for optional CPU inference image.' >&2; exit 1; }
+    ai --profile sentiment up -d --build --wait --wait-timeout 240 sentiment;;
+  sentiment-disable) ai --profile sentiment stop sentiment;;
   research-disable) ai --profile research stop research;;
   pair-code) ai exec -T gateway python pairing.py issue;;
   revoke) ai exec -T gateway python pairing.py revoke;;
@@ -115,5 +122,5 @@ case "$1" in
   logs-ai) ai logs --tail=100;;
   restart-core) core restart core;;
   restart-ai) ai restart gateway;;
-  *) echo "Usage: bash deploy.sh {core|ai|research-enable|research-disable|pair-code|revoke|model-pull TAG|backup-core|verify-backup|restore-core|backup-ai|check-update|update-core|update-ai|diagnostics|logs-core|logs-ai|restart-core|restart-ai}"; exit 1;;
+  *) echo "Usage: bash deploy.sh {core|ai|research-enable|research-disable|sentiment-enable|sentiment-disable|pair-code|revoke|model-pull TAG|backup-core|verify-backup|restore-core|backup-ai|check-update|update-core|update-ai|diagnostics|logs-core|logs-ai|restart-core|restart-ai}"; exit 1;;
 esac
