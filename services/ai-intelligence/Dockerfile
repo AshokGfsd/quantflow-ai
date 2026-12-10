@@ -2,7 +2,7 @@ FROM python:3.13-slim
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt && useradd --create-home --uid 10001 quantflow && mkdir /state && chown quantflow:quantflow /state && chmod 700 /state
-COPY gateway.py pairing.py ./
+COPY --chmod=0644 gateway.py pairing.py ./
 USER quantflow
 ENV QF_AI_STATE_FILE=/state/pairing.sqlite PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 EXPOSE 8000

@@ -145,8 +145,17 @@ jobs:
         run: |
           docker compose -f docker-compose.core.yml config --quiet
           docker compose -f docker-compose.ai.yml config --quiet
+      - name: Reproduce restrictive update checkout permissions
+        run: |
+          chmod -R go-rwx apps packages database scripts
+          chmod 600 services/ai-intelligence/gateway.py services/ai-intelligence/pairing.py
       - run: docker build -f infrastructure/Dockerfile.core -t quantflow-core-ci .
+      - name: Verify Core source is readable by its non-root runtime
+        run: |
+          docker run --rm --entrypoint node quantflow-core-ci -e 'const fs=require("node:fs");const path=require("node:path");function check(p){const st=fs.lstatSync(p);if(st.isSymbolicLink())return;if(st.isDirectory()){for(const f of fs.readdirSync(p))check(path.join(p,f));}else if(st.isFile()){fs.accessSync(p,fs.constants.R_OK);}};for(const p of ["/app/apps","/app/packages","/app/database","/app/scripts"])check(p);if(process.getuid()===0)throw Error("Unexpected root runtime");'
       - run: docker build -t quantflow-ai-ci services/ai-intelligence
+      - name: Verify Gateway imports under its non-root runtime
+        run: docker run --rm --entrypoint python quantflow-ai-ci -c 'import os,gateway,pairing; assert os.getuid()!=0; assert gateway.ollama_chat_payload({"model":"qwen3.5:4b"})["think"] is False'
   ml-research:
     runs-on: ubuntu-latest
     timeout-minutes: 10
