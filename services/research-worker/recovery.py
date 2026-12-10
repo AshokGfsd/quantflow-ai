@@ -40,7 +40,7 @@ def verify_data(root):
             c.execute("SELECT COUNT(*) FROM import_batches").fetchone()
         finally:c.close()
     for directory in (root/"models").glob("*"):
-        if directory.is_dir():
+        if directory.is_dir() and not directory.name.startswith('.'):
             inspect_run(root/"models",directory.name)
     for path in (root/"jobs").glob("*.json"):
         job=json.loads(path.read_text())

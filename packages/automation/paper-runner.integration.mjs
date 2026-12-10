@@ -14,3 +14,16 @@ test('explicit arm, bounded basket with two durable simulated fills, restart no 
  now=start+4*60000+8000;await runner.tick();const exit=(await runner.list()).find(x=>x.strategyId===s.id&&x.decision==='EXIT');assert.equal(exit?.state,'FILLED');assert.equal(exit.report.reason,'Completed-close target profit');assert.equal((await store.snapshot('owner')).positions.some(p=>p.instrument===instrument),false);
  const restarted=new PaperRunner({pool,store,strategies,broker,market,clock:()=>now});assert.equal((await restarted.status()).requiresRearm,true);await runner.disarm();assert.equal((await store.snapshot('owner')).positions.find(p=>p.instrument===second).quantity,'2');
 });
+
+import {ArchiveScheduler} from './archive-scheduler.mjs';
+
+test('daily archive synchronization claims persist in MySQL and repeated/restarted attempts do not duplicate',async()=>{
+ const key='NSE_EQ|INE002A01018',series={provider:'upstox',instrument:key,interval:'1m'};
+ let fetches=0,sends=0;const time=Date.parse('2026-12-09T18:30:00+05:30');
+ const config={enabled:true,time:'18:00',series:[series],confirmation:'AUTHORIZE_DAILY_PRIVATE_ARCHIVE'};
+ const options={pool,clock:()=>time,withArchiveLock:f=>f(),broker:{access:async(provider,operation,input)=>{fetches++;assert.equal(operation,'historical');assert.equal(input.from,'2026-12-09');return {...series,from:input.from,to:input.to,retrievedAt:new Date(time).toISOString(),dataSource:'AUTHORIZED_HISTORICAL',candles:[{timestamp:start,open:100,high:100,low:100,close:100,volume:1}]};}},ai:{archiveStatus:async()=>({available:true}),archiveImport:async()=>{sends++;return {received:1,added:1,replayed:false};}}};
+ const a=new ArchiveScheduler(options);a.start();
+ try{await a.configure(config);await a.tick();await a.tick();assert.equal(fetches,1);assert.equal(sends,1);const run=(await a.status()).runs[0];assert.equal(run.state,'COMPLETE');assert.equal(run.day,'2026-12-09');assert.equal(run.confirmedRows,1);}finally{a.stop();}
+ const b=new ArchiveScheduler(options);b.start();
+ try{assert.equal((await b.status()).requiresRearm,true);await b.tick();await b.configure(config);await b.tick();assert.equal(fetches,1);assert.equal(sends,1);}finally{b.stop();}
+});
