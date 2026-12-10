@@ -66,6 +66,9 @@ Backtest reporting and portfolio/journal commits passed seven of eight configure
 - Opt-in hourly candidate-only rolling-window retraining is implemented; new regression includes a real second LightGBM training run after 100 newly archived candles. All eight jobs passed at [48444696902](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48444696902).
 - Terminal shell redesign introduces grouped searchable navigation, three appearance themes, read-only measured service status and workspace remount on expired or revoked sessions. Browser regression covers navigation, theme preference, real session revocation and draft clearing; consult latest CI.
 
+- [48445676125](https://github.com/AshokGfsd/quantflow-ai/actions/runs/48445676125): all eight CI jobs passed with terminal redesign, session-scoped requests and private API header controls.
+- Deployed Core startup checks exact migration history and persistent Redis configuration; separate dependency readiness and container privilege restrictions added. Check latest CI before installation.
+
 ## Implemented and tested boundaries
 
 The CI suites exercise simulation, schema validation, mocked external provider contracts, MySQL transactions/migrations, Redis sessions, AI gateway authentication and pairing, offline ML training on synthetic fixtures, Docker builds, browser deployment and restore drills. None of these is evidence that a real brokerage account, market-data entitlement, actual Ollama model, Instabox public endpoint or two-host link has been verified.

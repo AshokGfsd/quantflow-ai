@@ -18,6 +18,10 @@ services:
       retries: 10
     mem_limit: 5g
   gateway:
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m"]
     build:
       context: services/ai-intelligence
       dockerfile: Dockerfile
@@ -37,6 +41,8 @@ services:
       retries: 10
     mem_limit: 512m
   research:
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     profiles: [research]
     build:
       context: .
@@ -56,6 +62,8 @@ services:
     mem_limit: 1g
     cpus: 2
   sentiment:
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     profiles: [sentiment]
     build:
       context: .

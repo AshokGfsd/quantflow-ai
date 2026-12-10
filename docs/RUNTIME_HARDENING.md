@@ -1,0 +1,7 @@
+# Core startup and container hardening
+
+Deployed Core requires the dedicated runtime database user, pre-applied migrations and persistent Redis sessions. It refuses CI TLS identity exceptions and verifies the exact migration names and SHA-256 checksums before serving requests. A newer, missing or modified migration history blocks startup; restore a matching verified database/application checkpoint rather than editing migration history. This verifies the migration journal, not an independent full database schema audit.
+
+The unauthenticated /api/health endpoint remains a minimal liveness check. /api/ready reports only a Boolean readiness result and the paper/live lock; it checks MySQL and Redis concurrently with a 2.5-second response budget and coalesces overlapping requests. A timed-out check is not canceled; additional checks reuse it until it finishes. Compose uses readiness to determine Core health. This is dependency readiness, not exchange or AI model readiness.
+
+Core, migration and AI gateway use read-only root filesystems, no-new-privileges, all Linux capabilities dropped and a bounded temporary filesystem. Dedicated writable data volumes remain available. Optional research/sentiment workers also drop capabilities and prohibit privilege elevation; research retains writable temporary storage for recovery. MySQL, Redis, Ollama and TLS initialization retain their existing vendor-container requirements. These controls reduce attack surface but do not constitute a full security audit or real host certification.

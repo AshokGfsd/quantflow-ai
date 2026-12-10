@@ -2,7 +2,7 @@ import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createPaperPool} from './pool.mjs';
-import {migratePaper} from './migrate.mjs';
+import {migratePaper,verifySchema,migrationNames} from './migrate.mjs';
 import {MysqlPaperStore} from './index.mjs';
 const pool=createPaperPool();
 const limits={maxOrderValue:100000n,maxPositionQuantity:100n,maxQuoteAgeMs:100};
@@ -10,7 +10,7 @@ const now=10000, store=new MysqlPaperStore(pool,{clock:()=>now});
 const quote={instrument:'TEST',price:100n,timestampMs:now};
 const order=(id='order',quantity=1n,side='BUY')=>({id,instrument:'TEST',side,quantity,mode:'PAPER'});
 async function account(cash=10000n){const id=randomUUID();await store.createAccount(id,cash,limits);return id;}
-before(async()=>{await migratePaper(pool);await migratePaper(pool);});
+before(async()=>{await migratePaper(pool);await migratePaper(pool);assert.equal((await verifySchema(pool)).appliedMigrations,migrationNames.length);});
 after(async()=>pool.end());
 test('exact balances and durable restart/retry',async()=>{const id=await account(9007199254740993n);const first=await store.execute(id,order(),quote);assert.equal(first.cashAfter,'9007199254740893');const secondPool=createPaperPool();try{const second=new MysqlPaperStore(secondPool);const replay=await second.execute(id,order(),null);assert.equal(replay.replayed,true);assert.equal(replay.cashAfter,first.cashAfter);assert.equal((await second.snapshot(id)).cash,first.cashAfter);}finally{await secondPool.end();}});
 test('concurrent duplicate commits only once',async()=>{const id=await account();const r=await Promise.all(Array.from({length:8},()=>store.execute(id,order(),quote)));assert.equal(r.filter(x=>!x.replayed).length,1);assert.equal((await store.snapshot(id)).cash,'9900');});

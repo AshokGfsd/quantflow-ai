@@ -14,3 +14,11 @@ test('TOTP is optional but mandatory when configured; replay rejected; secure co
   assert.equal((await send({password,totp})).status,429);
  }finally{await new Promise(r=>server.close(r));}
 });
+
+test('readiness is separate from liveness and does not disclose dependency details',async()=>{
+ let ready=false;
+ const app=createApp({store:{},passwordHash:await hashPassword('readiness-test-password'),origin:'http://127.0.0.1:4000',readiness:async()=>ready});
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const base='http://127.0.0.1:'+server.address().port;
+ try{assert.equal((await fetch(base+'/api/health')).status,200);const before=await fetch(base+'/api/ready');assert.equal(before.status,503);assert.deepEqual(await before.json(),{ready:false,mode:'PAPER',liveExecution:false});ready=true;const after=await fetch(base+'/api/ready');assert.equal(after.status,200);assert.equal(after.headers.get('cache-control'),'no-store');}
+ finally{await new Promise(r=>server.close(r));}
+});

@@ -48,6 +48,10 @@ services:
       retries: 10
     mem_limit: 256m
   migrate:
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m"]
     build:
       context: .
       dockerfile: infrastructure/Dockerfile.core
@@ -64,6 +68,10 @@ services:
       mysql:
         condition: service_healthy
   core:
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m"]
     build:
       context: .
       dockerfile: infrastructure/Dockerfile.core
@@ -96,7 +104,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD","node","-e","fetch('http://127.0.0.1:4000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:4000/api/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 10

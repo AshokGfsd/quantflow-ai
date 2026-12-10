@@ -34,7 +34,7 @@ const integer=(v,zero=false)=>{
 };
 function fields(v,keys){if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k))||keys.some(k=>!Object.hasOwn(v,k)))throw Error('Invalid request fields');return v;}
 const safeError=e=>/^(Invalid |Unknown paper account|Duplicate order|Order ID conflict|Order value limit|Position limit|Insufficient |Paper execution paused|Live execution unavailable|Quote required|Strategy too complex)/.test(e.message);
-export function createApp({store,strategyStore,researchStore,aiConnection,brokerFactory,brokerPool,brokerKey,sessionStore=new MemorySessions(),automationEnabled=false,notifier,totpSecret,passwordHash,origin,webDir,clock=Date.now}){
+export function createApp({store,strategyStore,researchStore,aiConnection,brokerFactory,brokerPool,brokerKey,sessionStore=new MemorySessions(),automationEnabled=false,notifier,totpSecret,passwordHash,origin,webDir,readiness,clock=Date.now}){
  const url=new URL(origin);
  if(url.origin!==origin||!(url.protocol==='https:'||(url.protocol==='http:'&&['127.0.0.1','localhost'].includes(url.hostname))))throw Error('Invalid application origin');
  if(!/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(passwordHash))throw Error('Invalid password hash');
@@ -76,6 +76,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   return /^[a-f0-9]{64}$/.test(token)?sessionDigest(token):null;
  };
  app.get('/api/health',(req,res)=>res.json({service:'ready',mode:'PAPER',liveExecution:false,totpRequired:Boolean(totp)}));
+ app.get('/api/ready',async(req,res)=>{const ready=Boolean(readiness&&await readiness().catch(()=>false));res.status(ready?200:503).json({ready,mode:'PAPER',liveExecution:false});});
  app.post('/api/login',async(req,res)=>{
   if(loginBusy)return res.status(429).json({error:'Login temporarily limited'});
   const p=req.body?.password;if(typeof p!=='string'||Buffer.byteLength(p)>256||p.length===0||Object.keys(req.body).some(k=>!['password','totp'].includes(k)))return res.status(400).json({error:'Invalid login'});
