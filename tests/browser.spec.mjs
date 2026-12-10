@@ -86,6 +86,21 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'Backtesting',exact:true}).click();
  await expect(page.getByLabel('Strategy JSON')).toHaveValue('');
  await expect(page.getByLabel('OHLCV candle array')).toHaveValue('');
+ // Visit every workspace in the authenticated disposable deployment.
+ await page.setViewportSize({width:1440,height:900});
+ const routes=['Portfolio','Paper orders','Trade Journal','Market Watch','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','ML Research','Automation','Connections','Sandbox','System'];
+ for(const width of [1440,1024,390]){
+  await page.setViewportSize({width,height:900});
+  for(const route of routes){
+   if(width<=760)await page.getByRole('button',{name:'Open navigation'}).click();
+   await page.getByRole('button',{name:route,exact:true}).click();
+   await expect(page.locator('main h1')).toHaveText(route);
+   await expect(page.locator('[data-workspace]')).toHaveAttribute('data-workspace',route);
+   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+   const clipped=await page.locator('[data-workspace]').evaluate(el=>[...el.querySelectorAll('input:not([type=checkbox]),select,textarea')].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().right>window.innerWidth+1).length);
+   expect(clipped).toBe(0);
+  }
+ }
  await page.getByRole('button',{name:'Sign out'}).click();
  await expect(page.getByRole('heading',{name:'Research workspace'})).toBeVisible();
  expect(errors).toEqual([]);
