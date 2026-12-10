@@ -11,6 +11,7 @@ from pathlib import Path
 
 import lightgbm as lgb
 import numpy as np
+from calibration import fit_calibration,apply_calibration
 
 FEATURES = ["return_1", "return_5", "return_20", "range_fraction", "close_sma20", "relative_volume", "volatility20"]
 MAX_ROWS = 100000
@@ -68,9 +69,10 @@ def train(rows,cost_bps):
     x,y,net=prepare(rows,cost_bps)
     n=len(y); boundary=int(n*.6); test_boundary=int(n*.8)
     # Purge 2 rows before each split so training labels cannot cross boundaries.
-    tr=slice(0,boundary-2); va=slice(boundary,test_boundary-2); te=slice(test_boundary,n)
-    if len(set(y[tr]))<2 or len(set(y[va]))<2 or len(set(y[te]))<2:
-        raise ValueError("Both target classes required in each chronological split")
+    cal_boundary=int(n*.7)
+    tr=slice(0,boundary-2); va=slice(boundary,cal_boundary-2); ca=slice(cal_boundary,test_boundary-2); te=slice(test_boundary,n)
+    if any(len(y[s])<30 or len(set(y[s]))<2 for s in (tr,va,ca,te)):
+        raise ValueError("Both target classes and at least 30 observations required in each chronological split")
     params={"objective":"binary","metric":"binary_logloss","verbosity":-1,"num_threads":2,
             "seed":42,"deterministic":True,"force_col_wise":True,"num_leaves":15,
             "learning_rate":.05,"min_data_in_leaf":20}
@@ -87,6 +89,10 @@ def train(rows,cost_bps):
             "bestIteration":model.best_iteration,"lightgbm":metrics(y[te],pred,net[te]),
             "constantProbabilityBaseline":metrics(y[te],baseline,net[te]),
             "limitations":"Uncalibrated probabilities; chronological single holdout; no portfolio simulation, actual fills or deployment approval. Walk-forward folds are separate research evaluations."}
+    calibrator=fit_calibration(model.predict(x[ca],num_iteration=model.best_iteration,num_threads=2),y[ca])
+    calibrated=apply_calibration(pred,calibrator)
+    report["calibration"]={**calibrator,"startTimestamp":rows[20+cal_boundary]["timestamp"],"labelEndTimestamp":rows[20+test_boundary-1]["timestamp"],"validationLabelEndTimestamp":rows[20+cal_boundary-1]["timestamp"],"testMetrics":metrics(y[te],calibrated,net[te]),"scope":"VALIDATION_FIT_UNTOUCHED_TEST_EVALUATION"}
+    report["limitations"]="Raw and validation-fitted sigmoid scores are separate research estimates; calibration may worsen untouched test performance. No portfolio simulation, actual fills or deployment approval. Walk-forward folds are separate raw-score evaluations."
     report["datasetEndTimestamp"]=rows[-1]["timestamp"]
     report["trainingReference"]={"mean":x[tr].mean(axis=0).tolist(),"std":x[tr].std(axis=0).tolist(),"rows":len(y[tr])}
     return model,report
@@ -131,7 +137,8 @@ def predict(root,run_id,rows):
     p=float(model.predict(np.array([feature_at(rows,len(rows)-1)]),num_threads=2)[0])
     if not math.isfinite(p) or not 0<=p<=1:
         raise ValueError("Invalid prediction")
-    return {"modelId":report["id"],"timestamp":rows[-1]["timestamp"],"probability":p,"scope":"OFFLINE_RESEARCH","executionAllowed":False}
+    calibrated=float(apply_calibration([p],report["calibration"])[0]) if "calibration" in report else None
+    return {"modelId":report["id"],"timestamp":rows[-1]["timestamp"],"probability":p,"rawProbability":p,"calibratedProbability":calibrated,"scope":"OFFLINE_RESEARCH","executionAllowed":False}
 
 def read_rows(path):
     path=Path(path)

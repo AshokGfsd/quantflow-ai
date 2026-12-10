@@ -5,6 +5,7 @@ import numpy as np
 import lightgbm as lgb
 from pathlib import Path
 from research import FEATURES,prepare,metrics,inspect_run
+from calibration import apply_calibration
 
 def reliability(y,p):
     bins=[]
@@ -36,9 +37,10 @@ def evaluate(root,run_id,rows,training_end,max_brier,max_shift):
     p=np.asarray(model.predict(x,num_threads=2),dtype=float)
     if p.shape!=y.shape or not np.isfinite(p).all() or (p<0).any() or (p>1).any():raise ValueError("Invalid model scores")
     scores=metrics(y,p,net)
+    calibrated=apply_calibration(p,report["calibration"]) if "calibration" in report else None
     shifts=drift(report["trainingReference"],x)
     reasons=[]
     if scores["brier"]>max_brier:reasons.append("BRIER_THRESHOLD_EXCEEDED")
     if any(v["standardizedMeanShift"]>max_shift for v in shifts):reasons.append("FEATURE_MEAN_SHIFT_EXCEEDED")
     if len(set(y))<2:reasons.append("SINGLE_OUTCOME_CLASS")
-    return {"modelId":run_id,"trainingDatasetEndTimestamp":training_end,"evaluationStartTimestamp":rows[0]["timestamp"],"evaluationEndTimestamp":rows[-1]["timestamp"],"datasetSha256":hashlib.sha256(json.dumps(rows,sort_keys=True,separators=(",",":")).encode()).hexdigest(),"rows":len(y),"metrics":scores,"calibration":reliability(y,p),"featureDrift":shifts,"thresholds":{"maxBrier":max_brier,"maxMeanShift":max_shift},"state":"REVIEW_REQUIRED" if reasons else "WITHIN_SELECTED_THRESHOLDS","reasons":reasons,"scope":"POST_TRAINING_RESEARCH_MONITORING","executionAllowed":False,"limitations":"Mean shift is a heuristic, not a statistical significance test. Reliability metrics evaluate raw probabilities; no recalibration or promotion performed."}
+    return {"modelId":run_id,"trainingDatasetEndTimestamp":training_end,"evaluationStartTimestamp":rows[0]["timestamp"],"evaluationEndTimestamp":rows[-1]["timestamp"],"datasetSha256":hashlib.sha256(json.dumps(rows,sort_keys=True,separators=(",",":")).encode()).hexdigest(),"rows":len(y),"metrics":scores,"calibration":reliability(y,p),"calibratedMetrics":metrics(y,calibrated,net) if calibrated is not None else None,"calibratedReliability":reliability(y,calibrated) if calibrated is not None else None,"featureDrift":shifts,"thresholds":{"maxBrier":max_brier,"maxMeanShift":max_shift},"state":"REVIEW_REQUIRED" if reasons else "WITHIN_SELECTED_THRESHOLDS","reasons":reasons,"scope":"POST_TRAINING_RESEARCH_MONITORING","executionAllowed":False,"limitations":"Mean shift is a heuristic, not a statistical significance test. Thresholds apply to raw scores. Calibrated metrics use the original frozen validation-fitted mapping if available; no refitting or promotion performed."}

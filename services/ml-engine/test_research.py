@@ -28,8 +28,11 @@ class ResearchTest(unittest.TestCase):
             self.assertFalse(r["approved"]);self.assertFalse(r["eligibleForLive"])
             self.assertLess(r["trainEndTimestamp"],r["testStartTimestamp"])
             self.assertGreater(r["testRows"],100)
+            self.assertLess(r["calibration"]["validationLabelEndTimestamp"],r["calibration"]["startTimestamp"])
+            self.assertLess(r["calibration"]["labelEndTimestamp"],r["testStartTimestamp"])
+            self.assertTrue(0<=r["calibration"]["testMetrics"]["brier"]<=1)
             self.assertEqual(inspect_run(root,r["id"])["id"],r["id"])
-            p=predict(root,r["id"],rows);self.assertTrue(0<=p["probability"]<=1);self.assertFalse(p["executionAllowed"])
+            p=predict(root,r["id"],rows);self.assertTrue(0<=p["probability"]<=1);self.assertTrue(0<=p["calibratedProbability"]<=1);self.assertFalse(p["executionAllowed"])
             with (Path(root)/r["id"]/"model.txt").open("a") as f:f.write("tampered")
             with self.assertRaises(ValueError):inspect_run(root,r["id"])
 
@@ -59,3 +62,14 @@ class MonitoringTests(unittest.TestCase):
             self.assertEqual(sum(b["rows"] for b in result["calibration"]["bins"]),result["rows"])
             self.assertTrue(0<=result["calibration"]["expectedCalibrationError"]<=1)
             self.assertEqual(reliability(np.array([0,1]),np.array([0.,1.]))["expectedCalibrationError"],0)
+
+class CalibrationTests(unittest.TestCase):
+    def test_sigmoid_fit_is_bounded_and_input_checked(self):
+        from calibration import fit_calibration,apply_calibration
+        p=np.linspace(.01,.99,100);y=np.array([0]*50+[1]*50)
+        fit=fit_calibration(p,y);result=apply_calibration(p,fit)
+        self.assertTrue(np.all(np.diff(result)>=0));self.assertTrue(np.isfinite(result).all())
+        self.assertEqual(fit["rows"],100)
+        self.assertLess(float(np.mean((result-y)**2)),float(np.mean((p-y)**2)))
+        with self.assertRaises(ValueError):fit_calibration(p,np.zeros(100))
+        with self.assertRaises(ValueError):apply_calibration([1.1],fit)
