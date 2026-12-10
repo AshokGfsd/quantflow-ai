@@ -8,7 +8,7 @@ export async function migratePaper(pool){
   if(Number(result.acquired)!==1)throw Error('Migration lock unavailable');
   locked=true;
   await c.query('CREATE TABLE IF NOT EXISTS schema_migrations (name VARCHAR(120) PRIMARY KEY, checksum CHAR(64) NOT NULL, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB');
-  for(const name of ['001_paper.sql','002_strategy_library.sql','003_ai_connections.sql','004_brokers.sql','005_risk_research.sql','006_sandbox_news.sql','007_automation.sql','008_telegram.sql','009_news_sentiment.sql','010_paper_accounting.sql','011_paper_runner.sql','012_backtest_runs.sql','013_watchlists.sql','014_paper_fill_costs.sql','015_paper_auto_baskets.sql','016_paper_pending.sql','017_paper_portfolio_limits.sql','018_sentiment_provenance.sql','019_independent_paper_assignments.sql','020_paper_auto_protection.sql']){
+  for(const name of ['001_paper.sql','002_strategy_library.sql','003_ai_connections.sql','004_brokers.sql','005_risk_research.sql','006_sandbox_news.sql','007_automation.sql','008_telegram.sql','009_news_sentiment.sql','010_paper_accounting.sql','011_paper_runner.sql','012_backtest_runs.sql','013_watchlists.sql','014_paper_fill_costs.sql','015_paper_auto_baskets.sql','016_paper_pending.sql','017_paper_portfolio_limits.sql','018_sentiment_provenance.sql','019_independent_paper_assignments.sql','020_paper_auto_protection.sql','021_archive_sync.sql']){
    const sql=await readFile(new URL('../../database/migrations/'+name,import.meta.url),'utf8');
    const checksum=createHash('sha256').update(sql).digest('hex');
    const [previous]=await c.execute('SELECT checksum FROM schema_migrations WHERE name=?',[name]);
