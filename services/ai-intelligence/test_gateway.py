@@ -99,3 +99,32 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(self.signed_post("/v1/context-chat",{**req,"context":{**snapshot,"executionAllowed":True}}).status_code,422)
         self.assertEqual(self.signed_post("/v1/context-chat",{**req,"context":{**snapshot,"brokerToken":"secret"}}).status_code,422)
         self.assertEqual(self.client.post("/v1/context-chat",json=req).status_code,401)
+
+class FallbackTest(unittest.TestCase):
+    def test_fallback_is_allowlisted_explicit_and_at_most_once(self):
+        requests=[]
+        def handler(request):
+            payload=json.loads(request.content); requests.append(payload["model"])
+            self.assertNotIn("tools",payload)
+            if payload["model"]=="primary:4b":
+                return httpx.Response(503,json={"error":"unavailable"})
+            return httpx.Response(200,json={"done":True,"message":{"content":"Research explanation"}})
+        app=create_app(KEY,{"primary:4b","fallback:1b"},transport=httpx.MockTransport(handler),clock=lambda:NOW)
+        with TestClient(app) as client:
+            def send(v):
+                body=json.dumps(v).encode()
+                return client.post("/v1/chat",content=body,headers=headers("POST","/v1/chat",body))
+            base={"model":"primary:4b","prompt":"Explain research"}
+            self.assertEqual(send(base).status_code,503)
+            self.assertEqual(requests,["primary:4b"])
+            requests.clear()
+            response=send({**base,"fallbackModel":"fallback:1b"})
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.json()["model"],"fallback:1b")
+            self.assertEqual(response.json()["requestedModel"],"primary:4b")
+            self.assertTrue(response.json()["fallbackUsed"])
+            self.assertEqual(requests,["primary:4b","fallback:1b"])
+            requests.clear()
+            self.assertEqual(send({**base,"fallbackModel":"unapproved"}).status_code,403)
+            self.assertEqual(send({**base,"fallbackModel":"primary:4b"}).status_code,422)
+            self.assertEqual(requests,[])
