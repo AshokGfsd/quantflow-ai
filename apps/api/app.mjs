@@ -1,3 +1,4 @@
+import {portfolioBacktest} from '../../packages/strategy-engine/portfolio.mjs';
 import {PendingMatcher} from '../../packages/automation/pending-matcher.mjs';
 import {collectResearchContext} from '../../packages/ai-client/context.mjs';
 import {WatchlistStore} from '../../packages/market-data/watchlists.mjs';
@@ -208,6 +209,11 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.get('/api/research/backtests/:id',async(req,res)=>res.json(await backtests.get(req.params.id)));
   app.post('/api/research/backtests/:id/remove',async(req,res)=>{fields(req.body,[]);res.json(await backtests.remove(req.params.id));});
  }
+ app.post('/api/research/portfolio-backtest',async(req,res)=>{
+  if(backtestBusy)return res.status(429).json({error:'Research busy'});
+  const v=fields(req.body,['initialCapital','limits','series']);backtestBusy=true;
+  try{res.json({...portfolioBacktest({...v,initialCapital:Number(integer(v.initialCapital))}),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
+ });
  app.post('/api/research/backtest',async(req,res)=>{
   const v=fields(req.body,Object.hasOwn(req.body??{},'strategyRef')?['strategy','candles','initialCapital','strategyRef']:['strategy','candles','initialCapital']);
   if(!Array.isArray(v.candles)||v.candles.length>5000)throw Error('Invalid candle count (maximum 5000)');
