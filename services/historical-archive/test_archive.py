@@ -90,3 +90,35 @@ class TrainingWorkerTest(unittest.TestCase):
             self.assertEqual(ResearchWorker(folder).dispatch("GET","/ml/status")[1]["jobs"][0]["runId"],saved["runId"])
             with self.assertRaises(ValueError):worker.dispatch("POST","/ml/train",{**request,"costBps":20})
             with self.assertRaises(ValueError):worker.dispatch("POST","/ml/promote",{"jobId":job["id"],"minTestRows":100,"maxBrier":.2,"confirmation":"LIVE"})
+
+class ResearchRecoveryTest(unittest.TestCase):
+    def test_backup_real_database_restore_and_no_active_approval(self):
+        import sys,io
+        root=Path(__file__).resolve().parents[1]
+        sys.path.insert(0,str(root/"research-worker"))
+        sys.path.insert(0,str(root/"ml-engine"))
+        import recovery
+        with tempfile.TemporaryDirectory() as folder,tempfile.TemporaryDirectory() as dest:
+            p=Path(folder)
+            store=Archive(p/"archive.duckdb");store.import_batch(batch());store.close()
+            (p/"models").mkdir();(p/"models"/"active-research.json").write_text("{}")
+            stream=io.BytesIO();recovery.export(p,stream);stream.seek(0)
+            recovery.restore(stream,dest)
+            self.assertFalse((Path(dest)/"models"/"active-research.json").exists())
+            db=Archive(Path(dest)/"archive.duckdb")
+            try:self.assertEqual(db.inventory()[0]["rows"],2)
+            finally:db.close()
+            stream.seek(0)
+            with self.assertRaises(ValueError):recovery.restore(stream,dest)
+    def test_unexpected_manifest_path_is_rejected(self):
+        import sys,io,tarfile
+        root=Path(__file__).resolve().parents[1]
+        sys.path.insert(0,str(root/"research-worker"))
+        import recovery
+        stream=io.BytesIO()
+        raw=json.dumps({"format":"quantflow-research-v1","files":[{"path":"../escape","size":1,"sha256":"a"*64}]}).encode()
+        with tarfile.open(fileobj=stream,mode="w") as tar:
+            m=tarfile.TarInfo("manifest.json");m.size=len(raw);tar.addfile(m,io.BytesIO(raw))
+        stream.seek(0)
+        with tempfile.TemporaryDirectory() as dest:
+            with self.assertRaises(ValueError):recovery.restore(stream,dest)

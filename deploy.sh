@@ -113,6 +113,9 @@ case "$1" in
   check-update) exec bash scripts/update.sh check;;
   update-core|update-ai)
     role=${1#update-}; shift; exec bash scripts/update.sh "$role" "$@";;
+  backup-research|verify-research-backup|restore-research)
+    case "$1" in backup-research) action=backup;; verify-research-backup) action=verify;; restore-research) action=restore;; esac
+    shift; exec bash scripts/research-recovery.sh "$action" "$@";;
   backup-ai) shift; exec bash scripts/backup-ai.sh "$@";;
   verify-ai-backup|restore-ai)
     action=verify; [[ "$1" != restore-ai ]] || action=restore-new
@@ -125,5 +128,5 @@ case "$1" in
   logs-ai) ai logs --tail=100;;
   restart-core) core restart core;;
   restart-ai) ai restart gateway;;
-  *) echo "Usage: bash deploy.sh {core|ai|research-enable|research-disable|sentiment-enable|sentiment-disable|pair-code|revoke|model-pull TAG|backup-core|verify-backup|restore-core|backup-ai|verify-ai-backup|restore-ai|check-update|update-core|update-ai|diagnostics|logs-core|logs-ai|restart-core|restart-ai}"; exit 1;;
+  *) echo "Usage: bash deploy.sh {core|ai|research-enable|research-disable|sentiment-enable|sentiment-disable|pair-code|revoke|model-pull TAG|backup-core|verify-backup|restore-core|backup-ai|verify-ai-backup|restore-ai|backup-research|verify-research-backup|restore-research|check-update|update-core|update-ai|diagnostics|logs-core|logs-ai|restart-core|restart-ai}"; exit 1;;
 esac
