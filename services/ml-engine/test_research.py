@@ -32,3 +32,13 @@ class ResearchTest(unittest.TestCase):
             p=predict(root,r["id"],rows);self.assertTrue(0<=p["probability"]<=1);self.assertFalse(p["executionAllowed"])
             with (Path(root)/r["id"]/"model.txt").open("a") as f:f.write("tampered")
             with self.assertRaises(ValueError):inspect_run(root,r["id"])
+
+class HistoricalArchiveRegression(unittest.TestCase):
+    def test_archive_suite_uses_real_duckdb_and_parquet(self):
+        import subprocess
+        import sys
+        from pathlib import Path
+        directory=Path(__file__).resolve().parents[1]/"historical-archive"
+        result=subprocess.run([sys.executable,"-m","unittest","-v","test_archive.py"],cwd=directory,capture_output=True,text=True,timeout=60)
+        self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
+        self.assertIn("Ran 3 tests",result.stderr)
