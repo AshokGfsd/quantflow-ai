@@ -88,3 +88,7 @@ The CI suites exercise simulation, schema validation, mocked external provider c
 ## Owner actions and installation
 
 See [installation](INSTALLATION.md), [pairing](AI_PAIRING.md), [broker setup](BROKER_SETUP.md), [automation](AUTOMATION.md) and [backup/restore](BACKUP_RESTORE.md). Use the dashboard to create a virtual account and configure risk limits. Run tests with disposable credentials only. Never use production tokens in test fixtures. No real-money orders were placed in development.
+
+## AI inference compatibility
+
+The deployed host returned a valid Ollama Qwen3.5:4b answer in 5.02 seconds with `think:false`. The gateway previously omitted this option. The gateway now sends it for Qwen3.5 chat, context chat, benchmark and JSON strategy generation, including selected fallback attempts. Other model families are unchanged. Safe diagnostic warnings report only fixed operation paths, error categories and HTTP status, never prompts, signatures or provider response bodies. Mocked regression added; this is a compatibility fix, not a confirmed diagnosis of the original forwarded request. Real signed browser retest is required. Previous all-page UI checkpoint 2530ca7 passed all eight CI jobs (48458210902).

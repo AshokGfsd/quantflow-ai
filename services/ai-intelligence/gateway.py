@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import time
@@ -20,6 +21,14 @@ MAX_BODY = 32768
 WINDOW = 30
 MAX_NONCES = 4096
 OLLAMA_URL = "http://127.0.0.1:11434"
+LOGGER = logging.getLogger("uvicorn.error")
+
+def ollama_chat_payload(payload):
+    # The deployed Qwen3.5 family supports non-thinking mode. Do not send
+    # this option to unrelated models whose APIs may reject it.
+    if re.fullmatch(r"qwen3\.5(?::[A-Za-z0-9_.-]+)?", payload.get("model", "")):
+        return {**payload, "think": False}
+    return payload
 
 async def bounded_body(request,limit,deadline=5):
     if request.headers.get("content-encoding","identity").lower()!="identity":
@@ -136,6 +145,8 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
             raise HTTPException(429, "AI worker busy")
         async with gate:
             try:
+                if path=="/api/chat":
+                    payload=ollama_chat_payload(payload)
                 async with app.state.client.stream(method, path, json=payload) as response:
                     response.raise_for_status()
                     data = bytearray()
@@ -147,7 +158,9 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
                 if not isinstance(result, dict):
                     raise ValueError("Invalid response")
                 return result
-            except (httpx.HTTPError, ValueError):
+            except (httpx.HTTPError, ValueError) as exc:
+                status=exc.response.status_code if isinstance(exc,httpx.HTTPStatusError) else None
+                LOGGER.warning("Ollama operation failed: path=%s category=%s status=%s",path,type(exc).__name__,status)
                 raise HTTPException(503, "Local model service unavailable") from None
 
     async def research_request(request,method,path,*,sentiment=False):
@@ -317,9 +330,11 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
             try:
                 result = await asyncio.wait_for(upstream("POST","/api/chat",{**payload,"model":name}),timeout=budget)
             except TimeoutError:
+                LOGGER.warning("Research chat exceeded inference deadline")
                 raise HTTPException(503,"Local model timed out") from None
             message=result.get("message")
             if result.get("done") is not True or not isinstance(message,dict) or not isinstance(message.get("content"),str) or not message["content"].strip():
+                LOGGER.warning("Research chat returned no usable final answer")
                 raise HTTPException(503,"Incomplete model response")
             return {"model":name,"text":message["content"],"scope":"research-only","verifiedMarketData":False,"requestedModel":model,"fallbackUsed":name!=model}
         try:

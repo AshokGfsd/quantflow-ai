@@ -168,3 +168,30 @@ class RequestBoundaryTests(unittest.TestCase):
                 await bounded_body(Truncated(),1024)
             self.assertEqual(error.exception.status_code,400)
         asyncio.run(run())
+
+class QwenNonThinkingTest(unittest.TestCase):
+    def test_qwen_chat_context_benchmark_and_strategy_disable_thinking(self):
+        seen=[]
+        def handler(request):
+            payload=json.loads(request.content)
+            seen.append(payload)
+            if payload.get("think") is not False:
+                return httpx.Response(200,json={"done":True,"message":{"content":"","thinking":"not a final answer"}})
+            result=json.dumps({"name":"Test","config":None,"explanation":"Missing input","missing":["quantity"]}) if payload.get("format")=="json" else "OK"
+            return httpx.Response(200,json={"done":True,"message":{"content":result},"eval_count":2,"eval_duration":1000000000})
+        with TestClient(create_app(KEY,{"qwen3.5:4b"},httpx.MockTransport(handler),clock=lambda:NOW)) as client:
+            def post(path,data):
+                raw=json.dumps(data).encode()
+                return client.post(path,content=raw,headers=headers("POST",path,raw))
+            base={"model":"qwen3.5:4b","prompt":"Reply with OK"}
+            self.assertEqual(post("/v1/chat",base).json()["text"],"OK")
+            snapshot={"scope":"portfolio","source":"RECONCILED_PAPER_LEDGER_AND_OBSERVED_MARKS","capturedAt":NOW*1000,"mode":"PAPER_RESEARCH","executionAllowed":False,"data":{}}
+            self.assertEqual(post("/v1/context-chat",{**base,"context":snapshot}).json()["text"],"OK")
+            self.assertEqual(post("/v1/model-control",{"model":"qwen3.5:4b","action":"benchmark"}).status_code,200)
+            self.assertEqual(post("/v1/strategy",base).status_code,200)
+            self.assertEqual(len(seen),4)
+            self.assertTrue(all(p["think"] is False and "tools" not in p for p in seen))
+    def test_unrelated_model_options_unchanged(self):
+        from gateway import ollama_chat_payload
+        self.assertEqual(ollama_chat_payload({"model":"local:4b","stream":False}),{"model":"local:4b","stream":False})
+        self.assertEqual(ollama_chat_payload({"model":"qwen3.5:4b","stream":False})["think"],False)
