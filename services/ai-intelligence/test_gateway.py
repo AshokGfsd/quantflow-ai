@@ -128,3 +128,43 @@ class FallbackTest(unittest.TestCase):
             self.assertEqual(send({**base,"fallbackModel":"unapproved"}).status_code,403)
             self.assertEqual(send({**base,"fallbackModel":"primary:4b"}).status_code,422)
             self.assertEqual(requests,[])
+
+class RequestBoundaryTests(unittest.TestCase):
+    def test_duplicate_signatures_encoding_and_expiry_after_body(self):
+        calls=[]
+        times=iter([NOW,NOW+31])
+        app=create_app(KEY,{"local:4b"},httpx.MockTransport(lambda r:(calls.append(r),httpx.Response(200,json={"models":[]}))[1]),clock=lambda:next(times))
+        with TestClient(app) as client:
+            h=headers("GET","/v1/models")
+            duplicate=client.get("/v1/models",headers=list(h.items())+[("x-qf-signature",h["x-qf-signature"])])
+            self.assertEqual(duplicate.status_code,401)
+            self.assertEqual(duplicate.headers["cache-control"],"no-store")
+            self.assertEqual(client.get("/v1/models",headers=h).status_code,401)
+            self.assertEqual(calls,[])
+        with TestClient(create_app(KEY,{"local:4b"},clock=lambda:NOW)) as client:
+            body=b"{}"
+            h=headers("POST","/v1/chat",body)
+            self.assertEqual(client.post("/v1/chat",content=body,headers={**h,"Content-Encoding":"gzip"}).status_code,415)
+            self.assertEqual(client.post("/v1/chat",content=body,headers={**h,"Content-Length":"99999"}).status_code,413)
+    def test_slow_stream_deadline_and_length_mismatch(self):
+        import asyncio
+        from gateway import bounded_body
+        from starlette.datastructures import Headers
+        from fastapi import HTTPException
+        class Slow:
+            headers=Headers()
+            async def stream(self):
+                await asyncio.sleep(.1)
+                yield b"x"
+        class Truncated:
+            headers=Headers({"content-length":"2"})
+            async def stream(self):
+                yield b"x"
+        async def run():
+            with self.assertRaises(HTTPException) as error:
+                await bounded_body(Slow(),1024,deadline=.01)
+            self.assertEqual(error.exception.status_code,408)
+            with self.assertRaises(HTTPException) as error:
+                await bounded_body(Truncated(),1024)
+            self.assertEqual(error.exception.status_code,400)
+        asyncio.run(run())

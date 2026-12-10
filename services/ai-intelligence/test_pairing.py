@@ -46,6 +46,8 @@ class PairingTests(unittest.TestCase):
         app=create_app(None,{"test:1b"},transport,lambda:self.now,pairing_state=self.state)
         with TestClient(app) as client:
             code=self.state.issue()
+            self.assertEqual(client.post("/v1/pair",content=b"x"*1025).status_code,413)
+            self.assertEqual(client.post("/v1/pair",json={"code":code},headers={"Content-Encoding":"gzip"}).status_code,415)
             res=client.post("/v1/pair",json={"code":code})
             self.assertEqual(res.status_code,200)
             key=res.json()["key"]

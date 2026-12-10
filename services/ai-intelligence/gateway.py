@@ -13,12 +13,37 @@ from typing import Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
+from starlette.requests import ClientDisconnect
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 MAX_BODY = 32768
 WINDOW = 30
 MAX_NONCES = 4096
 OLLAMA_URL = "http://127.0.0.1:11434"
+
+async def bounded_body(request,limit,deadline=5):
+    if request.headers.get("content-encoding","identity").lower()!="identity":
+        raise HTTPException(415,"Unsupported request encoding")
+    lengths=request.headers.getlist("content-length")
+    if len(lengths)>1 or lengths and not re.fullmatch(r"[0-9]{1,10}",lengths[0]):
+        raise HTTPException(400,"Invalid content length")
+    declared=int(lengths[0]) if lengths else None
+    if declared is not None and declared>limit:
+        raise HTTPException(413,"Request too large")
+    chunks=bytearray()
+    try:
+        async with asyncio.timeout(deadline):
+            async for chunk in request.stream():
+                if len(chunks)+len(chunk)>limit:
+                    raise HTTPException(413,"Request too large")
+                chunks.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(408,"Request body deadline exceeded") from None
+    except ClientDisconnect:
+        raise HTTPException(400,"Incomplete request") from None
+    if declared is not None and declared!=len(chunks):
+        raise HTTPException(400,"Invalid content length")
+    return bytes(chunks)
 
 class Chat(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -59,17 +84,34 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
             yield
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
+    body_gate=asyncio.Semaphore(8)
+    @app.middleware("http")
+    async def private_responses(request,call_next):
+        response=await call_next(request)
+        response.headers["Cache-Control"]="no-store"
+        response.headers["X-Content-Type-Options"]="nosniff"
+        response.headers["X-Frame-Options"]="DENY"
+        response.headers["Referrer-Policy"]="no-referrer"
+        return response
+
+    async def read_body(request,limit):
+        if body_gate.locked():
+            raise HTTPException(429,"Request reader busy")
+        async with body_gate:
+            return await bounded_body(request,limit)
+
     async def authenticated(request: Request):
-        stamp, nonce, signature = (request.headers.get(k, "") for k in ("x-qf-time", "x-qf-nonce", "x-qf-signature"))
+        keys=("x-qf-time","x-qf-nonce","x-qf-signature")
+        if any(len(request.headers.getlist(k))!=1 for k in keys):
+            raise HTTPException(401,"Invalid request authentication")
+        stamp,nonce,signature=(request.headers[k] for k in keys)
         now = int(clock())
         if not re.fullmatch(r"[0-9]{1,12}", stamp) or abs(now-int(stamp)) > WINDOW or not re.fullmatch(r"[0-9a-f]{32}", nonce) or not re.fullmatch(r"[0-9a-f]{64}", signature) or request.url.query:
             raise HTTPException(401, "Invalid request authentication")
-        chunks = bytearray()
-        async for chunk in request.stream():
-            chunks.extend(chunk)
-            if len(chunks) > MAX_BODY:
-                raise HTTPException(413, "Request too large")
-        body = bytes(chunks)
+        body=await read_body(request,MAX_BODY)
+        now=int(clock())
+        if abs(now-int(stamp))>WINDOW:
+            raise HTTPException(401,"Invalid request authentication")
         canonical = "\n".join([request.method, request.url.path, stamp, nonce, hashlib.sha256(body).hexdigest()]).encode()
         if pairing_state is not None:
             status = await asyncio.to_thread(pairing_state.verify, canonical, signature, nonce, int(stamp)+WINDOW, now)
@@ -184,13 +226,9 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
     async def pair(request: Request):
         if pairing_state is None or request.url.query:
             raise HTTPException(404, "Pairing unavailable")
-        chunks = bytearray()
-        async for chunk in request.stream():
-            chunks.extend(chunk)
-            if len(chunks) > 1024:
-                raise HTTPException(413, "Request too large")
+        body=await read_body(request,1024)
         try:
-            obj = json.loads(chunks)
+            obj=json.loads(body)
             if not isinstance(obj, dict) or set(obj) != {"code"} or not isinstance(obj["code"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", obj["code"]):
                 raise ValueError()
         except (ValueError, TypeError):

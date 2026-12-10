@@ -6,4 +6,4 @@ COPY gateway.py pairing.py ./
 USER quantflow
 ENV QF_AI_STATE_FILE=/state/pairing.sqlite PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 EXPOSE 8000
-CMD ["uvicorn","gateway:from_env","--factory","--host","0.0.0.0","--port","8000","--workers","1"]
+CMD ["uvicorn","gateway:from_env","--factory","--host","0.0.0.0","--port","8000","--workers","1","--limit-concurrency","32","--timeout-keep-alive","5","--no-access-log","--no-server-header"]
