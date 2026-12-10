@@ -49,11 +49,11 @@ services:
       ollama:
         condition: service_healthy
     healthcheck:
-      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8766/archive/status',timeout=5)"]
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8766/health',timeout=5)"]
       interval: 30s
       timeout: 8s
       retries: 5
-    mem_limit: 768m
+    mem_limit: 1g
     cpus: 2
 volumes:
   models:

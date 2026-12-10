@@ -117,6 +117,8 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
             try:
                 async with httpx.AsyncClient(base_url="http://127.0.0.1:8766",timeout=12,trust_env=False,follow_redirects=False) as client:
                     async with client.stream(method,path,content=body or None,headers={"Content-Type":"application/json"}) as response:
+                        if response.status_code==429:
+                            raise HTTPException(429,"Local research worker busy")
                         if response.status_code==422:
                             raise HTTPException(422,"Invalid research data or archive conflict")
                         response.raise_for_status()
@@ -139,6 +141,26 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
     @app.post("/v1/archive/import")
     async def archive_import(request: Request):
         return await research_request(request,"POST","/archive/import")
+
+    @app.get("/v1/ml/status")
+    async def ml_status(request: Request):
+        return await research_request(request,"GET","/ml/status")
+
+    @app.post("/v1/ml/train")
+    async def ml_train(request: Request):
+        return await research_request(request,"POST","/ml/train")
+
+    @app.post("/v1/ml/promote")
+    async def ml_promote(request: Request):
+        return await research_request(request,"POST","/ml/promote")
+
+    @app.post("/v1/ml/revoke")
+    async def ml_revoke(request: Request):
+        return await research_request(request,"POST","/ml/revoke")
+
+    @app.post("/v1/ml/predict")
+    async def ml_predict(request: Request):
+        return await research_request(request,"POST","/ml/predict")
 
     @app.post("/v1/pair")
     async def pair(request: Request):

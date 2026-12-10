@@ -4,6 +4,7 @@ import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from archive import Archive
+from training import TrainingJobs
 
 MAX_BODY=32768
 class ResearchWorker:
@@ -11,9 +12,24 @@ class ResearchWorker:
         self.root=Path(root)
         self.root.mkdir(mode=0o700,parents=True,exist_ok=True)
         self.path=self.root/"archive.duckdb"
+        self.training=TrainingJobs(self.root,self.path)
     def dispatch(self,method,path,body=None):
+        if (method,path)==("GET","/health"):
+            return 200,{"available":True,"executionAllowed":False}
+        if (method,path)==("GET","/ml/status"):
+            return 200,self.training.status()
+        if (method,path)==("POST","/ml/train"):
+            return 200,self.training.start(body)
+        if (method,path)==("POST","/ml/promote"):
+            return 200,self.training.approve(body)
+        if (method,path)==("POST","/ml/revoke"):
+            return 200,self.training.revoke(body)
+        if (method,path)==("POST","/ml/predict"):
+            return 200,self.training.inference(body)
         if (method,path) not in {("GET","/archive/status"),("POST","/archive/import")}:
             return 404,{"error":"Unknown research route"}
+        if self.training.running is not None:
+            return 429,{"error":"Research training busy"}
         archive=Archive(self.path)
         try:
             if method=="GET":

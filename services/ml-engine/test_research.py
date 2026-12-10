@@ -41,4 +41,5 @@ class HistoricalArchiveRegression(unittest.TestCase):
         directory=Path(__file__).resolve().parents[1]/"historical-archive"
         result=subprocess.run([sys.executable,"-m","unittest","-v","test_archive.py"],cwd=directory,capture_output=True,text=True,timeout=60)
         self.assertEqual(result.returncode,0,result.stdout+"\n"+result.stderr)
-        self.assertIn("Ran 4 tests",result.stderr)
+        self.assertIn("test_actual_training_job_persists_and_idempotent_replay",result.stderr)
+        self.assertIn("test_json_and_real_parquet_export",result.stderr)

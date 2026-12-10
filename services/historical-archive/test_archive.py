@@ -49,6 +49,7 @@ class WorkerContractTest(unittest.TestCase):
         import sys
         from pathlib import Path
         sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"research-worker"))
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"ml-engine"))
         from worker import ResearchWorker
         with tempfile.TemporaryDirectory() as root:
             worker=ResearchWorker(root)
@@ -59,3 +60,33 @@ class WorkerContractTest(unittest.TestCase):
             self.assertFalse(receipt["executionAllowed"])
             self.assertEqual(worker.dispatch("GET","/archive/status")[1]["rows"],2)
             self.assertEqual(worker.dispatch("POST","/orders",{})[0],404)
+
+class TrainingWorkerTest(unittest.TestCase):
+    def test_actual_training_job_persists_and_idempotent_replay(self):
+        import sys,random,time,uuid
+        root=Path(__file__).resolve().parents[1]
+        sys.path.insert(0,str(root/"research-worker"))
+        sys.path.insert(0,str(root/"ml-engine"))
+        from worker import ResearchWorker
+        with tempfile.TemporaryDirectory() as folder:
+            worker=ResearchWorker(folder)
+            rng=random.Random(42);p=10000;rows=[]
+            for i in range(900):
+                o=p;p=max(1000,p+rng.randint(-150,150))
+                rows.append({"timestamp":START+i*60000,"open":o,"high":max(o,p)+5,"low":min(o,p)-5,"close":p,"volume":rng.randint(100,500)})
+            for i in range(0,len(rows),150):
+                data={**batch(),"candles":rows[i:i+150],"to":"2026-12-10"}
+                self.assertEqual(worker.dispatch("POST","/archive/import",data)[0],200)
+            request={"id":str(uuid.uuid4()),"series":{"provider":"upstox","instrument":KEY,"interval":"1m","from":"2026-12-09","to":"2026-12-10"},"costBps":10}
+            job=worker.dispatch("POST","/ml/train",request)[1]
+            self.assertEqual(job["state"],"RUNNING")
+            self.assertEqual(worker.dispatch("POST","/ml/train",request)[1]["id"],job["id"])
+            deadline=time.monotonic()+45
+            while worker.training.running and time.monotonic()<deadline:time.sleep(.05)
+            self.assertIsNone(worker.training.running)
+            saved=worker.dispatch("GET","/ml/status")[1]["jobs"][0]
+            self.assertEqual(saved["state"],"SUCCEEDED",saved)
+            self.assertFalse(saved["report"]["eligibleForLive"])
+            self.assertEqual(ResearchWorker(folder).dispatch("GET","/ml/status")[1]["jobs"][0]["runId"],saved["runId"])
+            with self.assertRaises(ValueError):worker.dispatch("POST","/ml/train",{**request,"costBps":20})
+            with self.assertRaises(ValueError):worker.dispatch("POST","/ml/promote",{"jobId":job["id"],"minTestRows":100,"maxBrier":.2,"confirmation":"LIVE"})
