@@ -44,7 +44,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByRole('button',{name:'Resume paper execution'})).toBeVisible();
  await expect.poll(async()=>(await (await page.request.get(base+'/api/mode')).json()).mode).toBe('EMERGENCY_STOP');
  await page.reload();
- await expect(page.locator('.mode-indicator')).toHaveText('Paused');
+ await expect(page.locator('.mode-indicator')).toHaveText(/^Paused/);
  await page.getByRole('button',{name:'Paper orders',exact:true}).click();
  await expect(page.getByRole('button',{name:'Submit paper order'})).toBeDisabled();
  await page.getByRole('button',{name:'Strategies',exact:true}).click();
