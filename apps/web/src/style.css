@@ -150,7 +150,7 @@ td,th{padding:11px 12px}.table-scroll tr:last-child td{border-bottom:0}
 .mini-metrics>div{display:grid;gap:6px;min-width:0;padding:12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-alt)}
 .mini-metrics small{font-size:11px}.mini-metrics strong{font-size:14px;overflow-wrap:anywhere}
 .state-chip{display:inline-flex;align-items:center;font-size:11px;font-weight:650;border:1px solid var(--line);border-radius:6px;padding:4px 8px;background:var(--surface-alt);max-width:100%;overflow-wrap:anywhere}
-.state-chip.positive{color:var(--ok)}.state-chip.muted{color:var(--muted)}
+.state-chip.positive{color:var(--ok)}.state-chip.muted{color:var(--muted)}.state-chip.warning{color:var(--warning);border-color:var(--warning-line)}.state-chip.negative{color:var(--error);border-color:var(--error-line)}
 .endpoint-text{overflow-wrap:anywhere;word-break:break-word;color:var(--muted);font-size:12px}
 .page-paper-orders>.order-ticket,.page-paper-orders>.order-history{grid-column:span 6}
 .page-market-watch>.watchlist-panel,.page-market-watch>.feed-panel{grid-column:span 6}

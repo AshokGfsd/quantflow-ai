@@ -126,7 +126,30 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
    await page.getByRole('button',{name:route,exact:true}).click();
    await expect(page.locator('main h1')).toHaveText(route);
    await expect(page.locator('[data-workspace]')).toHaveAttribute('data-workspace',route);
-   if(route==='Automation'&&width===1440){await expect(page.getByRole('heading',{name:'Emergency controls'})).toBeVisible();await page.getByRole('button',{name:'Stop new entries'}).click();await expect(page.getByText('New entries: Stopped')).toBeVisible();await page.getByRole('button',{name:'Resume new entries'}).click();await expect(page.getByText('New entries: Allowed')).toBeVisible();}
+   if(route==='Automation'&&width===1440){await expect(page.getByRole('heading',{name:'Emergency controls'})).toBeVisible();await page.getByRole('button',{name:'Stop new entries'}).click();await expect(page.getByText('New entries: Stopped')).toBeVisible();await page.getByRole('button',{name:'Resume new entries'}).click();await expect(page.getByText('New entries: Allowed')).toBeVisible();
+    // Start All against the real deployment: checks first, then only what passes; nothing live.
+    await page.getByRole('button',{name:'Run checks'}).click();
+    const preChecks=page.getByRole('table',{name:'Automation pre-checks'});
+    await expect(preChecks.getByRole('row')).toHaveCount(15);
+    await expect(preChecks.getByRole('row',{name:/^Broker connection Fail /})).toBeVisible();
+    await expect(page.getByRole('table',{name:'Automated operations'}).getByRole('row',{name:/Authorized live execution Locked Locked\. Live trading/})).toBeVisible();
+    await page.getByRole('button',{name:'Start All Automation'}).click();
+    await expect(page.getByRole('group',{name:'Confirm Start All'})).toContainText('Live execution stays locked.');
+    await page.getByRole('button',{name:'Confirm Start All'}).click();
+    await expect(page.getByRole('list',{name:'Start All results'})).toContainText('Daily activity reports:');
+    await page.getByRole('button',{name:'Stop All Automation'}).click();
+    await expect(page.getByRole('list',{name:'Stop All results'})).toContainText('Strategy evaluation and paper execution:');
+    // Daily schedule: off until enabled, times limited to each job's window.
+    await expect(page.getByRole('heading',{name:'Daily schedule'})).toBeVisible();
+    await page.getByLabel('Run System health verification each trading day').check();
+    await page.getByRole('button',{name:'Save daily schedule'}).click();
+    await expect(page.getByText('Schedule saved.')).toBeVisible();
+    await page.getByRole('button',{name:'Run System health verification now'}).click();
+    await expect(page.getByRole('table',{name:'Scheduled jobs'}).getByRole('row',{name:/System health verification/})).toContainText('Needs attention');
+    await page.getByLabel('Run System health verification each trading day').uncheck();
+    await page.getByRole('button',{name:'Save daily schedule'}).click();
+    await expect(page.getByText('Schedule saved.')).toBeVisible();
+   }
    if(route==='Market Watch'){await expect(page.getByRole('heading',{name:'NSE trading calendar'})).toBeVisible();await expect(page.getByText('Calendar sources (2026')).toBeVisible();}
    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
    const clipped=await page.locator('[data-workspace]').evaluate(el=>[...el.querySelectorAll('input:not([type=checkbox]),select,textarea')].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().right>window.innerWidth+1).length);
