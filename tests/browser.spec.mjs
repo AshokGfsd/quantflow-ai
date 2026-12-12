@@ -89,7 +89,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByLabel('OHLCV candle array')).toHaveValue('');
  // Visit every workspace in the authenticated disposable deployment.
  await page.setViewportSize({width:1440,height:900});
- const routes=['Portfolio','Paper orders','Trade Journal','Market Watch','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','ML Research','Automation','Connections','Sandbox','System'];
+ const routes=['Portfolio','Paper orders','Trade Journal','Trading Terminal','Market Watch','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','ML Research','Automation','Connections','Sandbox','System'];
  for(const width of [1440,1024,390]){
   await page.setViewportSize({width,height:900});
   for(const route of routes){
@@ -171,6 +171,35 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'+ New chat',exact:true}).click();
  await expect(page.getByText('Fixture context answer')).toHaveCount(0);
  await expect(page.getByRole('heading',{name:'What are we researching today?'})).toBeVisible();
+ // Trading Terminal: authorized history and a live quote, both mocked here.
+ const bars=Array.from({length:200},(_,i)=>({timestamp:Date.UTC(2026,11,11,3,45)+i*300000,open:250000+i*10,high:250025+i*10,low:249980+i*10,close:250005+i*10,volume:1000+i}));
+ const historyRequests=[];
+ await page.route('**/api/brokers/upstox/history',route=>{historyRequests.push(route.request().postDataJSON());return route.fulfill({json:{provider:'upstox',instrument:'NSE_EQ|INE002A01018',interval:'5m',from:'2026-12-06',to:'2026-12-12',candles:bars,dataSource:'AUTHORIZED_HISTORICAL',retrievedAt:'2026-12-12T08:00:00.000Z'}});});
+ await page.route('**/api/market/status',route=>route.fulfill({json:{state:'CONNECTED',marketStatus:'NORMAL_OPEN',instruments:['NSE_EQ|INE002A01018'],quotes:[{instrument:'NSE_EQ|INE002A01018',pricePaise:'252100',receivedAt:1765526400000}],executionAllowed:false}}));
+ await page.setViewportSize({width:1440,height:900});
+ await page.getByRole('button',{name:'Trading Terminal',exact:true}).click();
+ await page.getByLabel('Instrument key').fill('nse_eq|ine002a01018');
+ await page.getByRole('button',{name:'Load chart'}).click();
+ expect(historyRequests[0]).toMatchObject({instrument:'NSE_EQ|INE002A01018',interval:'5m'});
+ const terminal=page.getByRole('region',{name:'NSE_EQ|INE002A01018 · 5 minutes'});
+ await expect(terminal.getByRole('img',{name:'Candlestick chart, NSE_EQ|INE002A01018, 120 candles'})).toBeVisible();
+ await expect(terminal).toContainText('Live price₹2,521.00');
+ await expect(terminal).toContainText('Candles shown120 of 200');
+ await expect(terminal).toContainText('Regime (latest candle)trend up');
+ const readout=page.getByTestId('chart-readout');
+ await expect(readout).toContainText('C ₹2,519.95');
+ await terminal.getByLabel(/Chart controls/).focus();
+ await page.keyboard.press('Home');
+ await expect(readout).toContainText('O ₹2,508.00');
+ await page.keyboard.press('+');
+ await expect(terminal).toContainText('Candles shown80 of 200');
+ await terminal.getByLabel('Bollinger 20, 2').check();
+ await expect(terminal.locator('polyline.overlay-bollinger')).toHaveCount(2);
+ for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
+ await page.setViewportSize({width:1440,height:900});
+ await terminal.getByRole('button',{name:'Backtest these candles'}).click();
+ await expect(page.locator('main h1')).toHaveText('Backtesting');
+ await expect.poll(async()=>JSON.parse(await page.getByLabel('OHLCV candle array').inputValue()).length).toBe(200);
  // A finished training run shows LightGBM against the XGBoost comparison model.
  const m=(logLoss,brier,accuracy)=>({logLoss,brier,accuracy,signals:10,meanNetReturnOnSelected:null});
  await page.route('**/api/ai/ml/status',route=>route.fulfill({json:{available:true,busy:false,active:null,reviewError:null,monitoring:null,executionAllowed:false,jobs:[{id:'job-1',state:'SUCCEEDED',rows:900,startedAt:'2026-12-12T08:00:00Z',series:{provider:'upstox',instrument:'NSE_EQ|INE002A01018',interval:'1minute'},report:{bestIteration:12,lightgbm:m(.6912,.2489,.52),xgboost:{bestIteration:9,metrics:m(.6934,.2501,.51),scope:'COMPARISON_ONLY'},modelComparison:{holdout:{lowerLogLoss:'lightgbm',lowerBrier:'lightgbm'},walkForwardLogLossWins:{lightgbm:2,xgboost:1,tie:0},folds:3,promotedLibrary:'lightgbm'}}}]}}));
