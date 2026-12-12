@@ -38,12 +38,18 @@ export class MysqlPaperStore {
   identifier(id,64);if(typeof halted!=='boolean')throw new Error('Invalid halt flag');
   return transaction(this.pool,async c=>{await lockedAccount(c,id);await c.execute('UPDATE paper_accounts SET halted = ? WHERE id = ?',[halted?1:0,id]);});
  }
+ // Blocks new buys while leaving sells, exits and pending cancellations available.
+ async setEntriesStopped(id,stopped){
+  identifier(id,64);if(typeof stopped!=='boolean')throw new Error('Invalid entry stop flag');
+  return transaction(this.pool,async c=>{await lockedAccount(c,id);if(stopped)await c.execute('INSERT IGNORE INTO paper_entry_stops(account_id) VALUES (?)',[id]);else await c.execute('DELETE FROM paper_entry_stops WHERE account_id=?',[id]);});
+ }
  async snapshot(id){
   identifier(id,64);
   return transaction(this.pool,async c=>{
    const a=await lockedAccount(c,id);
    const [positions]=await c.execute('SELECT instrument,quantity FROM paper_positions WHERE account_id = ? ORDER BY instrument',[id]);
-   return {mode:'PAPER',id,cash:String(a.cash),initialCash:String(a.initial_cash),halted:Boolean(a.halted),positions:positions.map(p=>({instrument:p.instrument,quantity:String(p.quantity)}))};
+   const [[stop]]=await c.execute('SELECT stopped_at FROM paper_entry_stops WHERE account_id=?',[id]);
+   return {mode:'PAPER',id,cash:String(a.cash),initialCash:String(a.initial_cash),halted:Boolean(a.halted),entriesStopped:Boolean(stop),positions:positions.map(p=>({instrument:p.instrument,quantity:String(p.quantity)}))};
   });
  }
  async accounting(id){
@@ -130,6 +136,8 @@ export class MysqlPaperStore {
    }else if(auto)throw Error('Invalid automatic paper account');
    let portfolioGuard=null,markedGuard=null,bandGuard=null;
    if(order.side==='BUY'){
+    const [[stop]]=await c.execute('SELECT account_id FROM paper_entry_stops WHERE account_id=?',[id]);
+    if(stop)throw Error('Invalid operation: new entries stopped by owner');
     const [[r]]=await c.execute('SELECT * FROM paper_risk_limits WHERE account_id=?',[id]);
     if(r){
      const [start,end]=indiaDayBounds(now);
