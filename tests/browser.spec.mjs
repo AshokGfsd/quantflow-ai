@@ -279,6 +279,15 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByRole('table',{name:'Installation'}).getByRole('row',{name:'Live trading Locked'})).toBeVisible();
  await page.getByLabel('Appearance').last().selectOption('graphite');
  await expect(page.locator('html')).toHaveAttribute('data-theme','graphite');
+ // Security events and audit log from this run's real actions (sign-in, paper account, strategies, compliance...).
+ await page.getByRole('region',{name:'Security events'}).getByRole('button',{name:'Refresh'}).click();
+ await expect(page.getByRole('table',{name:'Security events'}).getByRole('row',{name:/Signed in/}).first()).toBeVisible();
+ const auditTable=page.getByRole('table',{name:'Audit log'});
+ await expect(auditTable.getByRole('row',{name:/POST \/api\/strategies\/:id\/rollback id=\S+ expectedVersion=2, toVersion=1/})).toBeVisible();
+ await expect(auditTable).not.toContainText('/api/login');
+ await page.getByLabel('Filter by action, target or field').fill('duplicate');
+ await expect(auditTable.getByRole('row')).toHaveCount(2);
+ await page.getByLabel('Filter by action, target or field').fill('');
  await page.getByRole('button',{name:'Open Risk & Research'}).click();
  await expect(page.locator('main h1')).toHaveText('Risk & Research');
  for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
