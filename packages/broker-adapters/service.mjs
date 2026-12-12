@@ -79,7 +79,7 @@ export class BrokerService {
    if(!r?.encrypted_token||Number(r.token_expiry_ms)<=this.clock())throw Error('Invalid operation: broker authorization required');
    const config=unseal(r.encrypted_config,this.key,provider+':config:'+r.config_id),token=unseal(r.encrypted_token,this.key,provider+':token:'+r.config_id);
    const adapter=this.adapterFactory(provider);
-   try{return operation==='historical'?await adapter.historical(config,token,input):operation==='news'?await adapter.news(config,token,input):operation==='searchInstruments'?await adapter.searchInstruments(config,token,input):operation==='depth'?await adapter.depth(config,token,input):operation==='optionChain'?await adapter.optionChain(config,token,input):operation==='paperContext'?await adapter.paperContext(config,token,input):await adapter.read(config,token,operation);}
+   try{return operation==='historical'?await adapter.historical(config,token,input):operation==='news'?await adapter.news(config,token,input):operation==='searchInstruments'?await adapter.searchInstruments(config,token,input):operation==='depth'?await adapter.depth(config,token,input):operation==='optionChain'?await adapter.optionChain(config,token,input):operation==='paperContext'?await adapter.paperContext(config,token,input):operation==='holidays'?await adapter.holidays(config,token,input):await adapter.read(config,token,operation);}
    catch(e){if(e.brokerStatus===401)await this.pool.execute('UPDATE broker_connections SET encrypted_token=NULL,token_expiry_ms=NULL WHERE provider=? AND config_id=? AND encrypted_token=?',[provider,r.config_id,r.encrypted_token]);throw e;}
   }finally{this.inflight.delete(provider);}
  }
