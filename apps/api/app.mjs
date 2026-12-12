@@ -12,6 +12,8 @@ import {BacktestStore} from '../../packages/strategy-engine/store.mjs';
 import {decodeTotpSecret,matchedStep} from '../../packages/security/totp.mjs';
 import {PaperRunner} from '../../packages/automation/paper-runner.mjs';
 import {AutomationControl} from '../../packages/automation/index.mjs';
+import {AutomationCenter} from '../../packages/automation/control-center.mjs';
+import {DailySchedule,scheduleHandlers} from '../../packages/automation/schedule.mjs';
 import {SandboxService} from '../../packages/broker-adapters/sandbox.mjs';
 import {NewsStore} from '../../packages/news/index.mjs';
 import express from 'express';
@@ -93,6 +95,20 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const tokens=brokerPool&&brokerKey&&broker?new UpstoxTokenAutomation({pool:brokerPool,key:brokerKey,origin,clock,event:automation?automation.event.bind(automation):null,isAuthorized:async()=>(await broker.status()).some(b=>b.provider==='upstox'&&b.authorized)}):null;
  if(broker&&tokens)broker.onAuthorized=(provider,profile)=>provider==='upstox'?tokens.recordUser(profile?.userId):null;
  if(automationEnabled)tokens?.start();
+ // Start All and the daily schedule (master plan §28–29). Both act on paper automation only.
+ const center=brokerPool?new AutomationCenter({readiness,store,strategies:strategyStore,broker,market,ai:aiConnection,runner,pendingMatcher,scanner,sentimentRunner,candidateRunner,reports:automation,compliance,coreModel,event:automation.event.bind(automation),clock}):null;
+ async function linkedJobs(){
+  const safe=async fn=>{try{return await fn();}catch{return null;}};
+  const [t,p,a]=await Promise.all([safe(()=>tokens?.status()),safe(()=>automation?.preferences()),safe(()=>archiveScheduler?.status())]);
+  return [
+   {key:'BROKER_LOGIN_REQUEST',label:'Request broker authorization if required',time:t?.configured?t.requestTime:null,enabled:Boolean(t?.enabled),where:'Connections: Upstox token request',detail:t?.configured?(t.lastResult??'No request yet.'):'Not set up.'},
+   {key:'SESSION',label:'Regular session workflow',time:'09:15–15:30',enabled:Boolean(center?.active),where:'Automation: Start All',detail:'Paper execution, pending matching and the scanner act only inside the regular session.'},
+   {key:'DAILY_REPORT',label:'Daily activity report',time:p?.reportTime??null,enabled:Boolean(p?.enabled),where:'Automation: Daily activity report',detail:'Summary of the day\'s paper activity; not a profit and loss report.'},
+   {key:'ARCHIVE_SYNC',label:'Historical archive sync',time:a?.time??null,enabled:Boolean(a?.enabled),where:'Automation: Archive schedule',detail:a?.enabled?'Copies the day\'s candles to the private archive.':'Off.'},
+  ];
+ }
+ const schedule=center?new DailySchedule({pool:brokerPool,clock,linked:linkedJobs,handlers:scheduleHandlers({center,broker,store,runner,market,pendingMatcher,candidateRunner,ai:aiConnection,event:automation.event.bind(automation),clock})}):null;
+ if(automationEnabled)void schedule?.start().catch(()=>{});
  app.post('/api/brokers/upstox/token-webhook/:secret',express.json({limit:'8kb',strict:true}),async(req,res)=>{
   res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
   if(!tokens)return res.status(404).json({status:'error'});
@@ -161,7 +177,16 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.post('/api/automation/acknowledge',async(req,res)=>res.json(await automation.acknowledge(fields(req.body,['id']).id)));
   app.get('/api/automation/reports',async(req,res)=>res.json(await automation.reports()));
   app.post('/api/automation/report',async(req,res)=>{fields(req.body,[]);res.json(await automation.report());});
-  app.post('/api/automation/stop',async(req,res)=>{fields(req.body,[]);candidateRunner?.disable();archiveScheduler?.disable();sentimentRunner?.disable();await pendingMatcher?.disarm();await runner?.disarm();await automation.configure({enabled:false,reportTime:(await automation.preferences()).reportTime});market?.stop();await store.setHalted('owner',true);await automation.event('EMERGENCY_STOP','Paper execution paused and quote monitoring stopped.').catch(()=>{});res.json(await automation.status());});
+  // Start All (§28): checks first, then only the paper operations whose checks pass. Never live.
+  app.get('/api/automation/center',async(req,res)=>res.json(await center.status()));
+  app.post('/api/automation/center/check',async(req,res)=>{fields(req.body,[]);await center.checks();res.json(await center.status());});
+  app.post('/api/automation/center/start',async(req,res)=>res.json(await center.startAll(fields(req.body,['operations','confirmation']))));
+  app.post('/api/automation/center/stop',async(req,res)=>{fields(req.body,[]);res.json(await center.stopAll());});
+  // Daily schedule (§29): configurable times on NSE trading days, with run history.
+  app.get('/api/automation/jobs',async(req,res)=>res.json(await schedule.status()));
+  app.post('/api/automation/jobs',async(req,res)=>res.json(await schedule.configure(fields(req.body,['jobs']).jobs)));
+  app.post('/api/automation/jobs/run',async(req,res)=>res.json(await schedule.runNow(fields(req.body,['key']).key)));
+  app.post('/api/automation/stop',async(req,res)=>{fields(req.body,[]);center?.reset();candidateRunner?.disable();archiveScheduler?.disable();sentimentRunner?.disable();await pendingMatcher?.disarm();await runner?.disarm();await automation.configure({enabled:false,reportTime:(await automation.preferences()).reportTime});market?.stop();await store.setHalted('owner',true);await automation.event('EMERGENCY_STOP','Paper execution paused and quote monitoring stopped.').catch(()=>{});res.json(await automation.status());});
  }
  app.get('/api/sandbox/status',async(req,res)=>res.json(sandbox?await sandbox.status():{configured:false,available:false,liveExecution:false}));
  if(sandbox){
