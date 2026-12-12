@@ -43,6 +43,7 @@ failed(){
   trap - ERR
   compose stop "$service" >/dev/null 2>&1 || true
   printf 'state=FAILED_STOPPED\n' >> "$journal"
+  qf_notify_update_failure "$role" "$target" "runtime/$role/config.env"
   echo "Update failed. Service stopped; database and volumes retained. Review $journal and use the encrypted backup for a fresh recovery if migration changed." >&2
   exit 1
 }
