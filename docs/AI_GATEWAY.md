@@ -79,3 +79,31 @@ Detection is heuristic. It flags common patterns and is not proof that text is s
 - **Core:** `POST /api/ai/chat-stream` (same fields as `/api/ai/chat`, plus `contextScope` and `confirmation` for a snapshot). Core validates every event, drops unknown types and models, and passes the events to the browser, prefixed with a `context` event when a snapshot was sent. Errors before streaming starts are ordinary JSON errors. Closing the page stops the request to the AI server.
 - **Screen:** the AI Workspace shows the answer as it is written, with a **Stop** button. A stopped or interrupted answer is kept, with a note that it may be incomplete.
 - **Proxies:** both sides send `X-Accel-Buffering: no`. If answers still arrive all at once, a proxy in front of Core or the AI server is buffering responses.
+
+## Job queues
+
+The AI server has three lanes, each running one job at a time: **model answers** (Ollama), the **research worker** and the **sentiment worker**. A job that finds its lane busy waits in line instead of failing at once:
+
+| Lane | Order | Longest wait |
+| --- | --- | --- |
+| Model answers | chat, then strategy and load/unload/remove, then benchmark | 10 s for chat (counted inside the answer's time limit), 8 s for strategy and model actions, 5 s for a benchmark |
+| Research worker | status reads, then imports and training | 2 s (Core waits 15 s in total) |
+| Sentiment worker | status, then classification | 8 s |
+
+At most 4 jobs wait per lane. A fuller queue, or a wait that runs out, returns 429 "AI worker busy", as before. Model inventory reads don't wait behind a running answer, so the Model manager stays usable during a long reply.
+
+**Memory checks**, done before a job starts:
+
+- **Models:** a model that isn't loaded needs its size plus 10%, plus a reserve, in free host memory. Idle loaded models count as free, because Ollama keeps one model loaded and unloads the idle one. A model bigger than the model service's memory limit is refused outright. When the primary model doesn't fit, the fallback model is tried.
+- **Training and sentiment:** training and candidate runs need 1 GiB free, and sentiment classification needs 1.5 GiB.
+
+If host memory can't be read, the job runs as before. Defaults can be changed in the AI server's environment:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `QF_MEMORY_RESERVE_MB` | 512 | Kept free for the system when loading a model |
+| `QF_OLLAMA_MEMORY_MB` | 5120 | The ollama service's `mem_limit` in `docker-compose.ai.yml`; change both together |
+| `QF_TRAIN_MIN_FREE_MB` | 1024 | Free memory needed to start training |
+| `QF_SENTIMENT_MIN_FREE_MB` | 1536 | Free memory needed to classify news |
+
+`/v1/model-status` returns `jobs`: what each lane is running and what is waiting, completed and turned-away counts since restart, host memory, load average and CPU count. The Model manager shows this as **AI server work**.

@@ -28,6 +28,7 @@ export default function ModelInventory({api, disabled, onChanged = () => {}}) {
     <h2 id="model-inventory-heading">Model manager</h2>
     <p>Only models on the AI server's allowlist can be downloaded. Check the model's size against the AI server's free disk and memory first; a download runs in the background and keeps going if you leave this page.</p>
     {error && <p className="alert" role="alert">{error}</p>}
+    {inv?.jobs && <JobSummary jobs={inv.jobs}/>}
     {d && d.state !== 'IDLE' && <p role="status">Download {d.model}: <strong>{d.state === 'RUNNING' ? (d.status ?? 'starting') : d.state.toLowerCase()}</strong>{d.total ? ` · ${gib(d.completed ?? 0)} of ${gib(d.total)} (${Math.floor(100 * (d.completed ?? 0) / d.total)}%)` : ''}{d.error ? ` · ${d.error}` : ''}</p>}
     {inv && <div className="table-scroll"><table>
       <thead><tr><th>Model</th><th>State</th><th>Size</th><th>Actions</th></tr></thead>
@@ -69,4 +70,16 @@ export default function ModelInventory({api, disabled, onChanged = () => {}}) {
     <button className="secondary" disabled={busy} onClick={() => run(refresh)}>Refresh</button>
     {result && <pre>{JSON.stringify(result, null, 2)}</pre>}
   </section>;
+}
+
+const LANES = {model: 'Model answers', research: 'Research worker', sentiment: 'Sentiment worker'};
+
+// What the AI server is doing now and how much memory it has, from the gateway's job queues.
+function JobSummary({jobs}) {
+  const m = jobs.memory ?? {};
+  return <div role="status" aria-label="AI server work">
+    <p>AI server memory: {typeof m.availableBytes === 'number' ? `${gib(m.availableBytes)} free` : 'unknown'}{typeof m.totalBytes === 'number' ? ` of ${gib(m.totalBytes)}` : ''}{Array.isArray(jobs.load) ? ` · load ${jobs.load[0]} on ${jobs.cpus ?? '?'} CPUs` : ''}</p>
+    <ul>{Object.entries(jobs.lanes ?? {}).map(([lane, l]) => <li key={lane}>{LANES[lane] ?? lane}: {l.running ? `running ${l.running.kind}` : 'idle'}{l.queued?.length ? `, ${l.queued.length} waiting (${l.queued.map(q => q.kind).join(', ')})` : ''}{l.refused ? ` · ${l.refused} turned away since restart` : ''}</li>)}</ul>
+    <p>Work waits up to a few seconds for its turn, chat first. A model that needs more memory than is free is refused instead of slowing the server.</p>
+  </div>;
 }
