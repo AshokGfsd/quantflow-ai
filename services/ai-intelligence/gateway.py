@@ -41,7 +41,7 @@ def _mib(name, default):
 MEMORY_RESERVE = _mib("QF_MEMORY_RESERVE_MB", 512)
 TRAIN_MIN_FREE = _mib("QF_TRAIN_MIN_FREE_MB", 1024)
 SENTIMENT_MIN_FREE = _mib("QF_SENTIMENT_MIN_FREE_MB", 1536)
-# Matches mem_limit of the ollama service in docker-compose.ai.yml.
+# The ollama service's mem_limit in docker-compose.ai.yml uses the same setting.
 OLLAMA_MEMORY_LIMIT = _mib("QF_OLLAMA_MEMORY_MB", 5120)
 
 def ollama_chat_payload(payload):
