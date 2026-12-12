@@ -3,9 +3,13 @@ const invalid=()=>{throw Error('Invalid operation: paper ledger reconciliation r
 export function reconcilePaper({initialCash,expectedCash,positions,fills,now}){
  if(!Array.isArray(fills)||fills.length>20000)throw Error('Invalid operation: ledger exceeds reconciliation limit');
  const [start,end]=indiaDayBounds(now),books=new Map();
- let cash=BigInt(initialCash),realized=0n,dailyRealized=0n,totalFees=0n,previousLegacy=null;
+ let cash=BigInt(initialCash),realized=0n,dailyRealized=0n,totalFees=0n,previousLegacy=null,startOfDay=null,startOfDayReliable=true;
+ // Ledger state at the start of today (IST): cash and quantities before the first fill dated today.
+ const snapshot=()=>({cashPaise:String(cash),positions:[...books].filter(([,b])=>b.quantity>0n).map(([instrument,b])=>({instrument,quantity:String(b.quantity)}))});
  for(const f of fills){
   const qty=BigInt(f.quantity),price=BigInt(f.price),time=Number(f.executed_at_ms);
+  if(startOfDay===null&&time>=start)startOfDay=snapshot();
+  else if(startOfDay!==null&&time<start)startOfDayReliable=false;
   const fee=BigInt(f.fee_paise??0);if(fee<0n||fee>qty*price)invalid();totalFees+=fee;
   if(qty<=0n||price<=0n||!Number.isSafeInteger(time)||time<0||time>now+5000)invalid();
   // Older records lack durable sequencing. Do not guess the order of equal timestamps.
@@ -29,12 +33,13 @@ export function reconcilePaper({initialCash,expectedCash,positions,fills,now}){
   books.set(f.instrument,book);
  }
  if(cash!==BigInt(expectedCash))invalid();
+ if(startOfDay===null)startOfDay=snapshot();
  const open=[...books].filter(([,b])=>b.quantity>0n);
  const expected=new Map(positions.map(p=>[p.instrument,BigInt(p.quantity)]));
  if(expected.size!==open.length||open.some(([k,b])=>expected.get(k)!==b.quantity))invalid();
  const grossCost=open.reduce((s,[,b])=>s+b.cost,0n);
  if(cash+grossCost!==BigInt(initialCash)+realized)invalid();
- return {mode:'PAPER',cashPaise:String(cash),openCostPaise:String(grossCost),realizedPnlPaise:String(realized),dailyRealizedPnlPaise:String(dailyRealized),positions:open.map(([instrument,b])=>({instrument,quantity:String(b.quantity),costPaise:String(b.cost)})),fillCount:fills.length,markToMarketAvailable:false,feesIncluded:true,totalFeesPaise:String(totalFees),method:'FIFO'};
+ return {mode:'PAPER',cashPaise:String(cash),openCostPaise:String(grossCost),realizedPnlPaise:String(realized),dailyRealizedPnlPaise:String(dailyRealized),positions:open.map(([instrument,b])=>({instrument,quantity:String(b.quantity),costPaise:String(b.cost)})),fillCount:fills.length,markToMarketAvailable:false,feesIncluded:true,totalFeesPaise:String(totalFees),method:'FIFO',startOfDay:{...startOfDay,reliable:startOfDayReliable}};
 }
 export async function reconcileAccount(c,id,account,now){
  const [positions]=await c.execute('SELECT instrument,quantity FROM paper_positions WHERE account_id=?',[id]);

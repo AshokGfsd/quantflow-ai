@@ -58,3 +58,17 @@ test('portfolio concentration and mark-dependent entry guards persist and fail c
  await store.execute(id,order('exit',2n,'SELL'),quote);assert.equal((await s.snapshot(id)).cash,'10000');
  await s.setRisk(id,{...limits,maxOpenUnrealizedLoss:null,maxInstrumentCost:null});assert.equal((await s.getRisk(id)).maxOpenUnrealizedLoss,null);
 });
+test('daily marked loss limit counts overnight positions from the previous close and fails closed without it',async()=>{
+ let t=Date.parse('2026-12-08T10:00:00+05:30'),feed=null;const s=new MysqlPaperStore(pool,{clock:()=>t,marketSnapshot:()=>feed}),id=await account(),q=price=>({instrument:'TEST',price,timestampMs:t});
+ const limits={maxDailyOrders:20,maxOpenPositions:10,maxGrossCost:'100000',maxDailyBuyValue:'100000'};
+ await s.setRisk(id,limits);await s.execute(id,order('overnight',10n),q(100n));
+ t=Date.parse('2026-12-09T10:00:00+05:30');
+ await s.setRisk(id,{...limits,maxDailyMarkedLoss:'50'});assert.equal((await s.getRisk(id)).maxDailyMarkedLoss,'50');
+ const quote=(ltp,close)=>({state:'CONNECTED',quotes:[{instrument:'TEST',pricePaise:ltp,previousClosePaise:close,lastTradeAt:t,receivedAt:t,stale:false}]});
+ feed=quote('97','100');await s.execute(id,order('within-limit'),q(97n));
+ feed=quote('94','100');await assert.rejects(s.execute(id,order('over-limit'),q(94n)),/daily marked loss limit reached/);
+ feed=quote('94',null);await assert.rejects(s.execute(id,order('no-close'),q(94n)),/needs fresh prices and previous closes for TEST/);
+ await s.execute(id,order('exit',11n,'SELL'),q(94n));
+ await s.setRisk(id,{...limits,maxDailyMarkedLoss:null});assert.equal((await s.getRisk(id)).maxDailyMarkedLoss,null);
+ await s.execute(id,order('after-removal'),q(94n));
+});

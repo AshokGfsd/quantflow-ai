@@ -5,3 +5,14 @@ The optional paper entry limits are persisted and checked under the same account
 The historical scanner evaluates a published paper strategy on a bounded list of user-supplied historical series and stores non-executable decision reports. The final candle is historical, not a verified live quote. No market feed subscription or autonomous order scheduler is connected. A strategy BUY/EXIT result is a research signal, not a recommendation or guaranteed outcome.
 
 New fills have a durable execution sequence. Legacy fills without sequence are replayed by timestamp, and ambiguous same-time legacy records fail closed for reconciliation and risk-limited new entries. The reconciliation limit is 20,000 fills per account; larger ledgers require a future checkpoint/archive design. Reported realized P&L includes recorded configured simulation fees; price slippage is embedded in automated simulated fill prices. Actual taxes and exchange-specific charges are not calculated. No real trading account is involved.
+
+## Daily marked loss limit
+
+`maxDailyMarkedLoss` (paise, optional) blocks new simulated buys once today's marked P&L reaches minus the limit. Sells are never blocked.
+
+- **Today's marked P&L** = current paper equity minus start-of-day equity, in Asia/Kolkata days.
+- **Start-of-day equity** = cash before the first fill dated today, plus positions held at that moment valued at the exchange's previous close from the authorized Upstox feed.
+- **Current equity** = cash plus open positions at fresh last-traded prices. Recorded simulated fees are included; exit costs are not.
+- **Fails closed:** if any position held today lacks a fresh price or a previous close, buys are refused with the instruments named. Subscribe them in Market Watch.
+- The realized-only limit (`maxDailyRealizedLoss`) still applies on its own.
+- `GET /api/paper/valuation` returns the figure as `day`, and Portfolio shows it as **Today's marked P&L**.
