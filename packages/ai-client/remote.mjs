@@ -50,6 +50,15 @@ export function safetyFlags(r){
  const detected=Number.isSafeInteger(r.untrustedInstructionsDetected)&&r.untrustedInstructionsDetected>=0&&r.untrustedInstructionsDetected<=1000?r.untrustedInstructionsDetected:0;
  return {outputWarnings,untrustedInstructionsDetected:detected};
 }
+// Validates one streamed event from the gateway; anything else ends the stream.
+export function streamEvent(e,expectedModels){
+ if(!e||typeof e!=='object'||Array.isArray(e))throw Error('Invalid AI stream event');
+ if(e.type==='meta'){if(!expectedModels.includes(e.model)||typeof e.fallbackUsed!=='boolean')throw Error('Invalid AI stream event');return {type:'meta',model:e.model,requestedModel:expectedModels[0],fallbackUsed:e.fallbackUsed,scope:'research-only',verifiedMarketData:false};}
+ if(e.type==='delta'){if(typeof e.text!=='string'||e.text.length>65536)throw Error('Invalid AI stream event');return {type:'delta',text:e.text};}
+ if(e.type==='done')return {type:'done',...safetyFlags(e),...(e.contextUsed===true?{contextUsed:true}:{})};
+ if(e.type==='error')return {type:'error',error:typeof e.error==='string'?e.error.slice(0,200):'AI answer failed'};
+ throw Error('Invalid AI stream event');
+}
 export class AiRemote {
  constructor({origin,fetcher=fetch}){this.origin=validateOrigin(origin);this.fetcher=fetcher;}
  async request(path,method,body,key){
@@ -93,6 +102,29 @@ export class AiRemote {
   if(r.scope!=='research-only'||r.verifiedMarketData!==false||r.contextUsed!==true||typeof r.text!=='string'||r.text.length>100000)throw Error('Invalid AI context response');
   return {text:r.text,...validateChatModel(r,model,fallbackModel),...safetyFlags(r),scope:r.scope,verifiedMarketData:false,contextUsed:true};
  }
+ // Streams a chat answer as validated events. context, when given, is a read-only snapshot.
+ async *chatStream(key,{model,prompt,fallbackModel=null,history=[],context=null,signal}){
+  if(typeof model!=='string'||!model.length||model.length>128||typeof prompt!=='string'||!prompt.trim()||prompt.length>(context?2000:8000))throw Error('Invalid AI chat');
+  if(context&&(context.executionAllowed!==false||Buffer.byteLength(JSON.stringify(context))>10000))throw Error('Invalid context chat');
+  checkKey(key);const turns=validateHistory(history),path=context?'/v1/context-chat':'/v1/chat';
+  const bytes=Buffer.from(JSON.stringify({model,prompt,...(context?{context}:{}),...fallbackFields(model,fallbackModel),...(turns.length?{history:turns}:{}),stream:true}));
+  const headers={'Content-Type':'application/json',...signAIRequest({key:Buffer.from(key),method:'POST',path,body:bytes})};
+  let response;
+  try{response=await this.fetcher(this.origin+path,{method:'POST',headers,body:bytes,redirect:'error',signal:AbortSignal.any([AbortSignal.timeout(75000),...(signal?[signal]:[])])});}
+  catch{throw Error('AI gateway unavailable or rejected request');}
+  if(!response.ok||!(response.headers.get('content-type')||'').startsWith('application/x-ndjson')){await response.body?.cancel();throw Error(response.status===429?'AI worker busy':'AI gateway unavailable or rejected request');}
+  const models=[model,...(fallbackModel?[fallbackModel]:[])],decoder=new TextDecoder();let buffer='',total=0,ended=false;
+  try{
+   for await(const chunk of response.body){
+    total+=chunk.length;if(total>400000)throw Error('Oversized AI response');
+    buffer+=decoder.decode(chunk,{stream:true});
+    if(buffer.length>70000&&!buffer.includes('\n'))throw Error('Oversized AI stream line');
+    let n;while((n=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,n);buffer=buffer.slice(n+1);if(!line.trim())continue;const e=streamEvent(JSON.parse(line),models);yield e;if(e.type==='done'||e.type==='error'){ended=true;return;}}
+   }
+  }catch(e){if(signal?.aborted)return;yield {type:'error',error:/^(Oversized|Invalid AI stream)/.test(e.message)?e.message:'AI answer interrupted'};return;}
+  finally{if(!ended)await response.body?.cancel().catch(()=>{});}
+  yield {type:'error',error:'AI answer ended without completion'};
+ }
  async chat(key,model,prompt,fallbackModel,history){if(typeof model!=='string'||!model.length||model.length>128||typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)throw Error('Invalid AI chat');const turns=validateHistory(history);const r=await this.request('/v1/chat','POST',{model,prompt,...fallbackFields(model,fallbackModel),...(turns.length?{history:turns}:{})},key);if(r.scope!=='research-only'||r.verifiedMarketData!==false||typeof r.text!=='string'||r.text.length>100000 )throw Error('Invalid AI response');return {text:r.text,...validateChatModel(r,model,fallbackModel),...safetyFlags(r),verifiedMarketData:false,scope:r.scope};}
 }
 export class AiConnection {
@@ -130,5 +162,6 @@ export class AiConnection {
  async control(model,action){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.control(key,model,action);}
  async strategy(model,prompt){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.strategy(key,model,prompt);}
  async contextChat(model,prompt,context,fallbackModel,history){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.contextChat(key,model,prompt,context,fallbackModel,history);}
+ async *chatStream(options){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');yield* this.remote.chatStream(key,options);}
  async chat(model,prompt,fallbackModel,history){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.chat(key,model,prompt,fallbackModel,history);}
 }

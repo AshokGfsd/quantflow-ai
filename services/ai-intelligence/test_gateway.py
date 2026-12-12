@@ -297,3 +297,45 @@ class ModelDownloadTest(unittest.TestCase):
         self.assertEqual(self.control("local:4b","remove").json(),{"model":"local:4b","action":"remove","acknowledged":True})
         self.assertEqual(self.control("other:1b","remove").status_code,404)
         self.assertEqual(self.control("not-allowed","remove").status_code,422)
+
+
+class StreamingTest(unittest.TestCase):
+    def setUp(self):
+        self.calls=[];self.mode={}
+        def handler(request):
+            body=json.loads(request.content);self.calls.append(body)
+            m=self.mode.get(body["model"],"ok")
+            if m=="down":return httpx.Response(500)
+            chunks=[{"message":{"role":"assistant","content":"RSI "},"done":False},{"message":{"role":"assistant","content":"measures momentum."},"done":False}]
+            if m=="cut":chunks=chunks[:1]
+            else:chunks.append({"message":{"role":"assistant","content":""},"done":True})
+            return httpx.Response(200,content=("\n".join(json.dumps(c) for c in chunks)+"\n").encode())
+        self.client=TestClient(create_app(KEY,{'local:4b','other:1b'},httpx.MockTransport(handler),lambda:NOW))
+        self.client.__enter__();self.addCleanup(self.client.__exit__,None,None,None)
+    def stream(self,path,obj):
+        body=json.dumps(obj).encode()
+        r=self.client.post(path,content=body,headers=headers('POST',path,body))
+        return r,[json.loads(l) for l in r.text.splitlines() if l]
+    def test_streams_meta_deltas_and_done(self):
+        r,events=self.stream('/v1/chat',{'model':'local:4b','prompt':'q','stream':True})
+        self.assertEqual(r.headers['content-type'],'application/x-ndjson')
+        self.assertEqual([e['type'] for e in events],['meta','delta','delta','done'])
+        self.assertEqual(''.join(e['text'] for e in events if e['type']=='delta'),'RSI measures momentum.')
+        self.assertEqual(events[0]['model'],'local:4b');self.assertFalse(events[0]['fallbackUsed'])
+        self.assertTrue(self.calls[-1]['stream'])
+    def test_falls_back_before_first_token_only(self):
+        self.mode={'local:4b':'down'}
+        _,events=self.stream('/v1/chat',{'model':'local:4b','fallbackModel':'other:1b','prompt':'q','stream':True})
+        self.assertEqual(events[0],{**events[0],'model':'other:1b','fallbackUsed':True})
+        self.assertEqual(events[-1]['type'],'done')
+        self.mode={'local:4b':'cut'}
+        _,events=self.stream('/v1/chat',{'model':'local:4b','fallbackModel':'other:1b','prompt':'q','stream':True})
+        self.assertEqual(events[-1],{'type':'error','error':'Answer interrupted; it may be incomplete'})
+        self.assertNotIn('other:1b',[c['model'] for c in self.calls[-1:]])
+        self.mode={'local:4b':'down'}
+        _,events=self.stream('/v1/chat',{'model':'local:4b','prompt':'q','stream':True})
+        self.assertEqual(events,[{'type':'error','error':'Local model unavailable or timed out'}])
+    def test_context_stream_carries_safety_flags(self):
+        snapshot={"scope":"market","source":"OBSERVED_UPSTOX_LTPC_NOT_EXECUTABLE_QUOTES","capturedAt":NOW*1000,"mode":"PAPER_RESEARCH","executionAllowed":False,"data":{"state":"CONNECTED"}}
+        _,events=self.stream('/v1/context-chat',{'model':'local:4b','prompt':'q','context':snapshot,'stream':True})
+        self.assertEqual(events[-1],{'type':'done','outputWarnings':[],'contextUsed':True,'untrustedInstructionsDetected':0})

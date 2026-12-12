@@ -109,8 +109,11 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  const settingsSaved=[];await page.route('**/api/ai/model-settings',route=>{settingsSaved.push(route.request().postDataJSON());return route.fulfill({json:route.request().postDataJSON()});});
  await page.route('**/api/ai/model-control',route=>{modelControls.push(route.request().postDataJSON());downloadState='RUNNING';return route.fulfill({json:{model:'qwen3.5:2b',action:'pull',started:true}});});
  await page.route('**/api/ai/status',route=>route.fulfill({json:{origin:'https://ai.example.test',paired:true,reachable:true,models:['qwen3.5:4b'],latencyMs:42}}));
- await page.route('**/api/ai/chat',async route=>{chatRequests.push(route.request().postDataJSON());if(failNext){failNext=false;await route.fulfill({status:503,json:{error:'Fixture unavailable'}});}else await route.fulfill({json:{model:'qwen3.5:4b',text:'Fixture research answer',verifiedMarketData:false,scope:'research-only'}});});
- await page.route('**/api/ai/context-chat',async route=>{chatRequests.push(route.request().postDataJSON());await route.fulfill({json:{model:'qwen3.5:4b',text:'Fixture context answer',outputWarnings:['CLAIMS_TRADE_ACTION'],untrustedInstructionsDetected:1,context:{source:'RECONCILED_PAPER_LEDGER_AND_OBSERVED_MARKS'},scope:'research-only'}});});
+ const ndjson=events=>events.map(e=>JSON.stringify(e)).join('\n')+'\n';
+ await page.route('**/api/ai/chat-stream',async route=>{const body=route.request().postDataJSON();chatRequests.push(body);
+  if(failNext){failNext=false;return route.fulfill({status:503,json:{error:'Fixture unavailable'}});}
+  const context=body.contextScope!==undefined;
+  return route.fulfill({status:200,contentType:'application/x-ndjson',body:ndjson([...(context?[{type:'context',context:{source:'RECONCILED_PAPER_LEDGER_AND_OBSERVED_MARKS'}}]:[]),{type:'meta',model:'qwen3.5:4b',requestedModel:'qwen3.5:4b',fallbackUsed:false},{type:'delta',text:context?'Fixture context ':'Fixture research '},{type:'delta',text:'answer'},{type:'done',outputWarnings:context?['CLAIMS_TRADE_ACTION']:[],untrustedInstructionsDetected:context?1:0}])});});
  await page.getByRole('button',{name:'Open navigation'}).click();
  await page.getByRole('button',{name:'AI Workspace',exact:true}).click();
  await expect(page.getByText('Connected · 42 ms')).toBeVisible();

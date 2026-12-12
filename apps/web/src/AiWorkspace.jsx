@@ -1,3 +1,4 @@
+import {streamChat} from './chat-stream.mjs';
 import {recentHistory} from './chat-history.mjs';
 import ModelTools from './ModelTools.jsx';
 import {NavIcon} from './TerminalShell.jsx';
@@ -20,6 +21,7 @@ export default function AiWorkspace({api}){
  useEffect(()=>{void refresh();},[]);
  useEffect(()=>{if(view==='chat'&&transcript.current)transcript.current.scrollTop=transcript.current.scrollHeight;},[messages,pending,view,chatError]);
  function clearChat(){setMessages([]);setPrompt('');setChatError('');setConsent(false);setContextScope('none');composer.current?.focus();}
+ const stopper=useRef(null);
  async function send(e){
   e.preventDefault();
   if(lock.current||toolsBusy||!canChat||!prompt.trim()||prompt.length>maxLength||(contextScope!=='none'&&!consent))return;
@@ -27,9 +29,11 @@ export default function AiWorkspace({api}){
   lock.current=true;setBusy(true);setChatError('');setPending({id,question});
   // With memory on, the last exchanges go to the paired AI server only, newest kept first within the gateway's limits.
   try{const history=remember?recentHistory(messages):[];const payload={model,prompt:question,fallbackModel:fallbackModel||null,...(history.length?{history}:{})};
-   const answer=scope==='none'?await api('ai/chat',payload):await api('ai/context-chat',{...payload,contextScope:scope,confirmation:'SEND_PRIVATE_RESEARCH_CONTEXT'});
+   const controller=new AbortController();stopper.current=controller;
+   const answer=await streamChat(scope==='none'?payload:{...payload,contextScope:scope,confirmation:'SEND_PRIVATE_RESEARCH_CONTEXT'},{signal:controller.signal,onUpdate:a=>setPending(p=>p&&p.id===id?{...p,answer:a}:p)});
+   if(!answer.text&&answer.error)throw Error(answer.error);
    setMessages(old=>[...old.slice(-19),{id,question,answer}]);setPrompt('');setConsent(false);
-  }catch(e){setChatError(e.message);setConsent(false);}finally{setPending(null);lock.current=false;setBusy(false);}
+  }catch(e){setChatError(e.message);setConsent(false);}finally{stopper.current=null;setPending(null);lock.current=false;setBusy(false);}
  }
  return <div className="ai-studio">
   <div className="ai-studio-toolbar"><div className="ai-studio-identity"><div className="ai-avatar"><NavIcon name="spark"/></div><div><strong>QuantFlow Research</strong><small>Private AI · Research only</small></div></div><div className="ai-toolbar-actions"><span className={'ai-connection-pill '+(status?.reachable?'connected':'')}><span aria-hidden="true"/>{!status?'Checking':status.reachable?'Connected':status.paired?'Unreachable':'Not paired'}{status?.reachable&&Number.isFinite(status.latencyMs)?' · '+status.latencyMs+' ms':''}</span><button type="button" className="secondary ai-new-chat" disabled={blocked} onClick={()=>{clearChat();setView('chat');}}>+ New chat</button></div></div>
@@ -40,8 +44,8 @@ export default function AiWorkspace({api}){
     {!messages.length&&!pending&&<div className="ai-welcome"><div className="ai-welcome-icon"><NavIcon name="spark"/></div><h3>What are we researching today?</h3><p>Explore trading concepts, historical simulations and research strategies with your private model.</p>
      {!status?<p role="status">{statusError?'Connection check failed. Open connection settings to retry.':'Checking your AI connection…'}</p>:!canChat?<div className="ai-unavailable"><strong>{status.reachable?'No approved models installed':'AI connection required'}</strong><p>{status.reachable?'Install an allowlisted model on your AI host.':'Pair or check the private AI server to begin.'}</p><button className="secondary" type="button" onClick={()=>setView('connection')}>Open connection settings</button></div>:<div className="ai-suggestions">{suggestions.map(([icon,title,q])=><button type="button" className="ai-suggestion" key={title} disabled={blocked} onClick={()=>{setPrompt(q);composer.current?.focus();}}><NavIcon name={icon}/><strong>{title}</strong><span>{q}</span></button>)}</div>}
     </div>}
-    {messages.map(({id,question,answer})=><div className="ai-turn" key={id}><div className="ai-user"><small>You</small><p>{question}</p></div><div className="ai-reply"><div className="ai-reply-avatar"><NavIcon name="spark"/></div><div className="ai-reply-body"><div className="ai-reply-meta"><strong>{answer.model}</strong><small>{answer.fallbackUsed?'Fallback from '+answer.requestedModel+' · ':''}{answer.context?'Read-only snapshot':'General research'} · Unverified</small></div><div className="answer-text">{answer.text}</div>{answer.outputWarnings?.includes('CLAIMS_TRADE_ACTION')&&<p role="note" className="alert">This answer says a trade was placed or executed. The AI cannot place orders; check Paper orders for what actually happened.</p>}{answer.untrustedInstructionsDetected>0&&<p role="note" className="alert">The snapshot contained {answer.untrustedInstructionsDetected} piece(s) of text that look like instructions. They were passed to the model as data only.</p>}{answer.context&&<details><summary>Source snapshot ({answer.context.source})</summary><pre>{JSON.stringify(answer.context,null,2)}</pre></details>}</div></div></div>)}
-    {pending&&<div className="ai-turn"><div className="ai-user"><small>You</small><p>{pending.question}</p></div><div className="ai-reply"><div className="ai-reply-avatar"><NavIcon name="spark"/></div><div className="ai-reply-body"><p className="ai-thinking" role="status"><span aria-hidden="true"/> Waiting for your AI model…</p></div></div></div>}
+    {messages.map(({id,question,answer})=><div className="ai-turn" key={id}><div className="ai-user"><small>You</small><p>{question}</p></div><div className="ai-reply"><div className="ai-reply-avatar"><NavIcon name="spark"/></div><div className="ai-reply-body"><div className="ai-reply-meta"><strong>{answer.model}</strong><small>{answer.fallbackUsed?'Fallback from '+answer.requestedModel+' · ':''}{answer.context?'Read-only snapshot':'General research'} · Unverified</small></div><div className="answer-text">{answer.text}</div>{answer.error&&<p role="note" className="alert">{answer.error}</p>}{answer.outputWarnings?.includes('CLAIMS_TRADE_ACTION')&&<p role="note" className="alert">This answer says a trade was placed or executed. The AI cannot place orders; check Paper orders for what actually happened.</p>}{answer.untrustedInstructionsDetected>0&&<p role="note" className="alert">The snapshot contained {answer.untrustedInstructionsDetected} piece(s) of text that look like instructions. They were passed to the model as data only.</p>}{answer.context&&<details><summary>Source snapshot ({answer.context.source})</summary><pre>{JSON.stringify(answer.context,null,2)}</pre></details>}</div></div></div>)}
+    {pending&&<div className="ai-turn"><div className="ai-user"><small>You</small><p>{pending.question}</p></div><div className="ai-reply"><div className="ai-reply-avatar"><NavIcon name="spark"/></div><div className="ai-reply-body">{pending.answer?.text?<><div className="ai-reply-meta"><strong>{pending.answer.model}</strong><small>Writing…</small></div><div className="answer-text" aria-live="polite">{pending.answer.text}</div></>:<p className="ai-thinking" role="status"><span aria-hidden="true"/> Waiting for your AI model…</p>}<button type="button" className="secondary" onClick={()=>stopper.current?.abort()}>Stop</button></div></div></div>}
    </div>
    <form className="ai-composer-v2" onSubmit={send}>
     {statusError&&<p className="alert" role="alert">{statusError}</p>}
