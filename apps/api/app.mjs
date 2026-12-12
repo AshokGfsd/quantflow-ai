@@ -21,6 +21,7 @@ import {nseCalendar,calendarSnapshot,istDate} from '../../packages/market-data/c
 import {recordRiskLimit} from '../../packages/automation/events.mjs';
 import {HealthWatcher} from '../../packages/automation/watchers.mjs';
 import {EmergencyControl} from '../../packages/automation/emergency.mjs';
+import {CoreModelStore} from '../../packages/ml/core-model.mjs';
 import {MemorySessions} from './sessions.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -59,6 +60,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const automation=brokerPool?new AutomationControl({pool:brokerPool,store,strategies:strategyStore,broker,ai:aiConnection,market,notifier,clock}):null;
  const runner=brokerPool&&broker&&market&&strategyStore?new PaperRunner({pool:brokerPool,store,strategies:strategyStore,broker,market,event:automation?.event.bind(automation),clock}):null;
  const pendingMatcher=market?new PendingMatcher({store,market,event:automation?.event.bind(automation),clock}):null;
+ const coreModel=brokerPool?new CoreModelStore({pool:brokerPool,ai:aiConnection,broker,clock}):null;
  const emergency=new EmergencyControl({store,runner,pendingMatcher,market,event:automation?automation.event.bind(automation):null,clock});
  const watcher=automation?new HealthWatcher({broker,ai:aiConnection,market,store,event:automation.event.bind(automation),clock}):null;
  if(automationEnabled){automation?.start();runner?.start();pendingMatcher?.start();watcher?.start();}
@@ -180,6 +182,10 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.get('/api/ai/status',async(req,res)=>res.json(aiConnection?await aiConnection.status():{configured:false,paired:false,reachable:false,models:[]}));
  app.post('/api/ai/pair',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {code}=fields(req.body,['code']);candidateRunner?.disable();sentimentRunner?.disable();archiveScheduler?.disable();res.json(await aiConnection.pair(code));});
  app.post('/api/ai/disconnect',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});candidateRunner?.disable();sentimentRunner?.disable();archiveScheduler?.disable();res.json(await aiConnection.disconnect());});
+ app.get('/api/ml/core-model',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.status());});
+ app.post('/api/ml/core-model/sync',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.sync(fields(req.body,['confirmation']).confirmation));});
+ app.post('/api/ml/core-model/remove',async(req,res)=>{fields(req.body,[]);if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.remove());});
+ app.post('/api/ml/core-predict',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.predict(fields(req.body,['provider','instrument','interval','from','to'])));});
  app.get('/api/ai/ml/candidate-status',async(req,res)=>res.json(candidateRunner?.status()??{available:false,enabled:false,policy:null,busy:false,last:null,executionAllowed:false}));
  app.post('/api/ai/ml/candidate-arm',async(req,res)=>{if(!candidateRunner)return res.status(503).json({error:'Candidate runner unavailable'});res.json(candidateRunner.arm(fields(req.body,['provider','instrument','interval','windowRows','minNewRows','costBps','confirmation'])));});
  app.post('/api/ai/ml/candidate-stop',async(req,res)=>{fields(req.body,[]);res.json(candidateRunner?.disable()??{enabled:false,executionAllowed:false});});

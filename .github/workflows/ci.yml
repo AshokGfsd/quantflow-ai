@@ -65,6 +65,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run test:mysql
       - run: npm run test:calendar
+      - run: npm run test:core-model
       - run: npm run build
       - run: npm run test:api
       - run: npm run test:sandbox

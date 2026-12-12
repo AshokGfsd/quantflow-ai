@@ -28,6 +28,8 @@ class ResearchWorker:
             return 200,self.training.revoke(body)
         if (method,path)==("POST","/ml/monitor"):
             return 200,self.training.monitor(body)
+        if (method,path)==("GET","/ml/export"):
+            return 200,self.training.export()
         if (method,path)==("POST","/ml/predict"):
             return 200,self.training.inference(body)
         if (method,path) not in {("GET","/archive/status"),("POST","/archive/import")}:
