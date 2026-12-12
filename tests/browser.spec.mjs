@@ -170,6 +170,17 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'+ New chat',exact:true}).click();
  await expect(page.getByText('Fixture context answer')).toHaveCount(0);
  await expect(page.getByRole('heading',{name:'What are we researching today?'})).toBeVisible();
+ // A finished training run shows LightGBM against the XGBoost comparison model.
+ const m=(logLoss,brier,accuracy)=>({logLoss,brier,accuracy,signals:10,meanNetReturnOnSelected:null});
+ await page.route('**/api/ai/ml/status',route=>route.fulfill({json:{available:true,busy:false,active:null,reviewError:null,monitoring:null,executionAllowed:false,jobs:[{id:'job-1',state:'SUCCEEDED',rows:900,startedAt:'2026-12-12T08:00:00Z',series:{provider:'upstox',instrument:'NSE_EQ|INE002A01018',interval:'1minute'},report:{bestIteration:12,lightgbm:m(.6912,.2489,.52),xgboost:{bestIteration:9,metrics:m(.6934,.2501,.51),scope:'COMPARISON_ONLY'},modelComparison:{holdout:{lowerLogLoss:'lightgbm',lowerBrier:'lightgbm'},walkForwardLogLossWins:{lightgbm:2,xgboost:1,tie:0},folds:3,promotedLibrary:'lightgbm'}}}]}}));
+ await page.route('**/api/ai/archive-status',route=>route.fulfill({json:{series:[]}}));
+ await page.setViewportSize({width:1440,height:900});
+ await page.getByRole('button',{name:'ML Research',exact:true}).click();
+ await page.locator('summary',{hasText:'SUCCEEDED · NSE_EQ|INE002A01018'}).click();
+ const comparison=page.getByRole('table',{name:'LightGBM and XGBoost comparison'});
+ await expect(comparison.getByRole('row',{name:'LightGBM 0.6912 0.2489 0.5200 12'})).toBeVisible();
+ await expect(comparison.getByRole('row',{name:'XGBoost 0.6934 0.2501 0.5100 9'})).toBeVisible();
+ await expect(comparison).toContainText('Holdout: lower log loss LightGBM. Walk-forward folds won on log loss: LightGBM 2, XGBoost 1, tie 0 of 3.');
  await page.getByRole('button',{name:'Sign out'}).click();
  await expect(page.getByRole('heading',{name:'Research workspace'})).toBeVisible();
  expect(errors).toEqual([]);
