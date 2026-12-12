@@ -7,6 +7,8 @@ import {MysqlPaperStore} from './index.mjs';
 import {ComplianceStore,DEFAULT_COMPLIANCE} from '../compliance/index.mjs';
 import {UpstoxTokenAutomation} from '../broker-adapters/token-request.mjs';
 import {seal,unseal,BrokerService} from '../broker-adapters/service.mjs';
+import {StrategyStore} from '../strategy-store/index.mjs';
+import {exportStrategy} from '../strategy-store/files.mjs';
 const pool=createPaperPool();
 const limits={maxOrderValue:100000n,maxPositionQuantity:100n,maxQuoteAgeMs:100};
 const now=10000, store=new MysqlPaperStore(pool,{clock:()=>now});
@@ -196,5 +198,18 @@ test('Upstox analytics token: market data without a daily login, never for accou
  reject=true;now+=1500;await assert.rejects(b.access('upstox','historical',{}),/authorization unavailable/);
  s=(await b.status()).find(x=>x.provider==='upstox');assert.deepEqual([s.dataAuthorized,s.analytics.valid,s.analytics.lastError],[false,false,'Upstox rejected the analytics token; generate a new one']);
  s=(await b.removeAnalyticsToken()).find(x=>x.provider==='upstox');assert.equal(s.analytics.configured,false);
+});
+test('strategy duplicate, export and import, and rollback keep history and audit',async()=>{
+ const st=new StrategyStore(pool);
+ const cfg=q=>({entry:{left:{kind:'close'},op:'gt',right:{kind:'constant',value:100}},exit:{left:{kind:'close'},op:'lt',right:{kind:'constant',value:90}},quantity:q,maxOrderValue:100000,feeBps:0,slippageBps:0});
+ const s=await st.create('Tools CI',cfg(1));await st.revise(s.id,1,cfg(2));await st.revise(s.id,2,cfg(3));
+ const back=await st.rollback(s.id,3,1);assert.deepEqual([back.version,back.config.quantity,back.state],[4,1,'DRAFT']);
+ assert.deepEqual((await st.versions(s.id)).map(v=>v.version),[4,3,2,1]);
+ await assert.rejects(st.rollback(s.id,3,1),/version/i,'a stale expected version is refused');
+ await assert.rejects(st.rollback(s.id,4,4),/earlier revision/);
+ const copy=await st.duplicate(s.id,2,'Tools CI copy');assert.deepEqual([copy.version,copy.config.quantity,copy.name],[1,2,'Tools CI copy']);
+ const imported=await st.importFile(JSON.parse(JSON.stringify(exportStrategy(await st.get(s.id,3)))));assert.deepEqual([imported.name,imported.config.quantity,imported.version],['Tools CI',3,1]);
+ const [actions]=await pool.execute('SELECT strategy_id,action FROM strategy_audit WHERE strategy_id IN (?,?,?) ORDER BY id',[s.id,copy.id,imported.id]);
+ assert.deepEqual(actions.map(a=>a.action),['CREATED','REVISED','REVISED','ROLLED_BACK','DUPLICATED','IMPORTED']);
 });
 

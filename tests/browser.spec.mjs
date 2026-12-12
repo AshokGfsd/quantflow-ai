@@ -53,6 +53,26 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByRole('heading',{name:'Browser regression strategy · v1'})).toBeVisible();
  await page.getByRole('button',{name:'Publish for paper'}).click();
  await expect(page.getByText('Current revision: 1 · PUBLISHED_PAPER')).toBeVisible();
+ // Revision tools against the real deployment: new draft, compare, roll back, export, duplicate.
+ const revisionJson=page.getByLabel('Validated JSON revision');
+ await revisionJson.fill(JSON.stringify({...JSON.parse(await revisionJson.inputValue()),quantity:7},null,2));
+ await page.getByRole('button',{name:'Save as new draft'}).click();
+ await expect(page.getByRole('heading',{name:'Browser regression strategy · v2'})).toBeVisible();
+ await page.getByLabel('Compare v2 with').selectOption('1');
+ await expect(page.getByRole('table',{name:'Changes from v2 to v1'}).getByRole('row',{name:'quantity 7 1'})).toBeVisible();
+ await page.getByLabel('Choose revision').selectOption('1');
+ await page.getByRole('button',{name:'Roll back to v1 as a new draft'}).click();
+ await expect(page.getByText('Current revision: 3 · DRAFT')).toBeVisible();
+ const strategyDownload=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Export v3 as JSON'}).click();
+ const strategyFile=JSON.parse(readFileSync(await (await strategyDownload).path(),'utf8'));
+ expect([strategyFile.format,strategyFile.version,strategyFile.config.quantity]).toEqual(['quantflow-strategy',3,1]);
+ await page.getByLabel('Duplicate v3 as').fill('Browser regression copy');
+ await page.getByRole('button',{name:'Duplicate',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Browser regression copy · v1'})).toBeVisible();
+ await page.getByRole('button',{name:'Open'}).nth(1).click();
+ await page.getByLabel('Choose revision').selectOption('1');
+ await expect(page.getByText('Current revision: 3 · PUBLISHED_PAPER')).toBeVisible();
  await page.getByRole('button',{name:'Backtest saved revision'}).click();
  await expect(page.getByLabel('Strategy JSON')).not.toHaveValue('');
  await page.getByLabel('Initial capital (paise)').fill('100000');
