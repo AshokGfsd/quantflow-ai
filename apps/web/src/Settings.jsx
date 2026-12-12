@@ -1,3 +1,4 @@
+import TelegramSetup from './TelegramSetup.jsx';
 import React, {useEffect, useState} from 'react';
 import {ThemePicker} from './TerminalShell.jsx';
 import PaperCostModel from './PaperCostModel.jsx';
@@ -18,11 +19,11 @@ export function riskValue(v, kind) {
 
 // One place for preferences and a summary of how the account is configured, with links to where each is changed.
 export default function Settings({api, theme, onTheme, account, onNavigate}) {
-  const [health, setHealth] = useState(null), [risk, setRisk] = useState(undefined), [telegram, setTelegram] = useState(null), [cluster, setCluster] = useState(null);
+  const [health, setHealth] = useState(null), [risk, setRisk] = useState(undefined), [cluster, setCluster] = useState(null);
   useEffect(() => {
     let alive = true;
     const set = (fn, path) => api(path).then(v => alive && fn(v)).catch(() => alive && fn(false));
-    set(setHealth, 'health'); set(setTelegram, 'automation/telegram'); set(setCluster, 'cluster');
+    set(setHealth, 'health'); set(setCluster, 'cluster');
     if (account) set(v => setRisk(v ? v.limits : false), 'paper/risk');
     return () => { alive = false; };
   }, [account]);
@@ -47,8 +48,7 @@ export default function Settings({api, theme, onTheme, account, onNavigate}) {
     </section>}
     {account && <PaperCostModel api={api}/>}
     <section aria-labelledby="settings-notifications"><h2 id="settings-notifications">Notifications</h2>
-      {telegram === null ? <p>Loading…</p> : telegram?.configured ? <p>Telegram is configured. Delivered: {telegram.counts?.SENT ?? 0}, failed: {telegram.counts?.FAILED ?? 0}. Failed messages are not retried automatically.</p>
-        : <p>Telegram is not configured. Set <code>QF_TELEGRAM_TOKEN</code> and <code>QF_TELEGRAM_CHAT_ID</code> in the Core's <code>runtime/core/config.env</code>, then restart Core. Events still appear under Automation.</p>}
+      <TelegramSetup api={api}/>
       {go('Automation')}
     </section>
     <section aria-labelledby="settings-security"><h2 id="settings-security">Sign-in and security</h2>

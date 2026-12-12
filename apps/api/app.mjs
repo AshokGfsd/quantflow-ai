@@ -165,6 +165,13 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.get('/api/audit-log',async(req,res)=>{if(!audit)return res.status(503).json({error:'Database unavailable'});res.json(await audit.entries(200));});
  if(automation){
   app.get('/api/automation/telegram',async(req,res)=>res.json(notifier?await notifier.status():{configured:false}));
+  // Telegram setup (§30): bot token, chat verification, test message, disconnect. The token is never sent back.
+  const telegram=fn=>async(req,res)=>{if(!notifier?.setToken)return res.status(503).json({error:'Telegram setup unavailable'});res.json(await fn(req.body));};
+  app.post('/api/automation/telegram/token',telegram(b=>notifier.setToken(fields(b,['token']).token)));
+  app.post('/api/automation/telegram/link',telegram(b=>{fields(b,[]);return notifier.startLink();}));
+  app.post('/api/automation/telegram/verify',telegram(b=>notifier.checkLink(fields(b,['code']).code)));
+  app.post('/api/automation/telegram/test',telegram(b=>{fields(b,[]);return notifier.test();}));
+  app.post('/api/automation/telegram/disconnect',telegram(b=>{fields(b,[]);return notifier.disconnect();}));
   app.get('/api/automation/status',async(req,res)=>{const s=await automation.status(),p=runner?await runner.status():{available:false,enabled:false,liveExecution:false};res.json({...s,mode:s.mode==='EMERGENCY_STOP'?s.mode:p.enabled?'PAPER_TRADING':s.mode,automaticOrderExecution:p.enabled||Boolean(pendingMatcher?.status().enabled),automaticPending:pendingMatcher?.status()??null,automaticPaper:p});});
   app.get('/api/automation/archive-sync',async(req,res)=>res.json(archiveScheduler?await archiveScheduler.status():{available:false,enabled:false,requiresRearm:false,time:'18:00',series:[],runs:[],executionAllowed:false}));
   app.post('/api/automation/archive-sync',async(req,res)=>{if(!archiveScheduler)return res.status(503).json({error:'Archive scheduler unavailable'});res.json(await archiveScheduler.configure(fields(req.body,['enabled','time','series','confirmation'])));});
