@@ -1,7 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {indicatorSeries} from '../../../packages/strategy-engine/indicators.mjs';
 import {regimeSeries} from '../../../packages/strategy-engine/regime.mjs';
-import {INTERVALS, changeSummary, clampWindow, defaultRange, istToday, layout, pan, timeLabel, timeTicks, zoom} from './chart-model.mjs';
+import {INTERVALS, INTRADAY, changeSummary, clampWindow, defaultRange, istToday, layout, pan, timeLabel, timeTicks, zoom} from './chart-model.mjs';
 
 const INSTRUMENT = /^NSE_EQ\|[A-Z0-9]{12}$/;
 const OVERLAYS = [
@@ -46,7 +46,7 @@ export default function TradingTerminal({api, onBacktest, initialInstrument = ''
   }, [data?.instrument]);
 
   const candles = data?.candles ?? [];
-  const series = useMemo(() => OVERLAYS.filter(o => overlays.includes(o.id) && !(o.intraday && data?.interval === '1d')).flatMap(o => o.ops.map((op, k) => ({id: o.id + k, overlay: o.id, label: o.label, values: indicatorSeries(op, candles)}))), [candles, overlays, data?.interval]);
+  const series = useMemo(() => OVERLAYS.filter(o => overlays.includes(o.id) && !(o.intraday && !INTRADAY.has(data?.interval))).flatMap(o => o.ops.map((op, k) => ({id: o.id + k, overlay: o.id, label: o.label, values: indicatorSeries(op, candles)}))), [candles, overlays, data?.interval]);
   const regime = useMemo(() => candles.length ? regimeSeries(candles).findLast(r => r) ?? null : null, [candles]);
   const livePaise = live ? Number(live.pricePaise) : null;
   const w = win && candles.length ? clampWindow(candles.length, win) : null;
@@ -67,6 +67,7 @@ export default function TradingTerminal({api, onBacktest, initialInstrument = ''
     try {
       const r = await api('brokers/upstox/history', {instrument, from: form.from, to: form.to, interval: form.interval});
       if (!r.candles.length) throw Error('No candles for this range. Markets may have been closed.');
+      if (r.clampedFrom) setError(`History at this interval starts on ${r.from}; showing from then.`);
       setData(r); setWin(clampWindow(r.candles.length)); setCursor(null); setLive(null);
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
@@ -89,7 +90,7 @@ export default function TradingTerminal({api, onBacktest, initialInstrument = ''
   return <>
     <section className="terminal-controls">
       <h2>Chart</h2>
-      <p>Authorized Upstox history, read-only, up to 30 days per load (1-minute, 5-minute or daily candles). Times are IST. Nothing on this page places an order.</p>
+      <p>Authorized Upstox history, read-only: 1-minute to weekly candles. Long ranges are fetched in several requests (minute data from January 2022, daily and weekly from 2000). Times are IST. Nothing on this page places an order.</p>
       {error && <p className="alert" role="alert">{error}</p>}
       <form className="terminal-form" onSubmit={load}>
         <label>Instrument key<input name="instrument" list="terminal-instruments" placeholder="NSE_EQ|INE002A01018" value={form.instrument} onChange={e => update('instrument', e.target.value)} required/></label>
@@ -108,7 +109,7 @@ export default function TradingTerminal({api, onBacktest, initialInstrument = ''
         <div><small>Regime (latest candle)</small><strong>{regime ? regime.trend.replace('_', ' ').toLowerCase() + (regime.volatility ? ', ' + regime.volatility.toLowerCase() + ' volatility' : '') : 'Too few candles'}</strong></div>
         <div><small>Candles shown</small><strong>{w.count} of {candles.length}</strong></div>
       </div>
-      <fieldset className="overlay-picker"><legend>Overlays</legend>{OVERLAYS.map(o => <label key={o.id} className={'overlay-' + o.id}><input type="checkbox" checked={overlays.includes(o.id)} disabled={o.intraday && data.interval === '1d'} onChange={e => setOverlays(v => e.target.checked ? [...v, o.id] : v.filter(x => x !== o.id))}/>{o.label}</label>)}</fieldset>
+      <fieldset className="overlay-picker"><legend>Overlays</legend>{OVERLAYS.map(o => <label key={o.id} className={'overlay-' + o.id}><input type="checkbox" checked={overlays.includes(o.id)} disabled={o.intraday && !INTRADAY.has(data.interval)} onChange={e => setOverlays(v => e.target.checked ? [...v, o.id] : v.filter(x => x !== o.id))}/>{o.label}</label>)}</fieldset>
       <p className="chart-readout" aria-live="polite" data-testid="chart-readout">{timeLabel(candle.timestamp, data.interval)} · O {rupees(candle.open)} H {rupees(candle.high)} L {rupees(candle.low)} C {rupees(candle.close)} · Vol {candle.volume.toLocaleString('en-IN')}{change && ` · ${signed(change.change, change.percent)}`}</p>
       <div className="chart-frame" tabIndex={0} onKeyDown={key} aria-label="Chart controls: arrow keys move between candles, Shift with arrows pans, plus and minus zoom" aria-describedby="terminal-chart-heading">
         <svg ref={svg} viewBox={`0 0 ${L.width} ${L.height}`} role="img" aria-label={`Candlestick chart, ${data.instrument}, ${w.count} candles`} onPointerMove={pointer} onPointerLeave={() => setCursor(null)}>

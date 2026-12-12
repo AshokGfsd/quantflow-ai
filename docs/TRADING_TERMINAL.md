@@ -4,7 +4,7 @@
 
 ## Loading a chart
 
-- **Data:** the chart uses the same Upstox history request as Connections: 1-minute, 5-minute or daily candles, up to 30 days per load. The default range is 2 days for 1-minute candles, 7 days for 5-minute and 30 days for daily.
+- **Data:** the chart uses the same Upstox history request as Connections: 1, 3, 5, 15 or 30 minutes, 1 hour, 1 day or 1 week. Long ranges are fetched in several requests (see [MARKET_DATA_HISTORY.md](MARKET_DATA_HISTORY.md)). Default ranges run from 2 days for 1-minute candles to 5 years for weekly.
 - **Instrument suggestions:** taken from your watchlists and the instruments in the Market Watch feed.
 - **Times:** all times are IST.
 
