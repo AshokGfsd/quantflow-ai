@@ -89,7 +89,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByLabel('OHLCV candle array')).toHaveValue('');
  // Visit every workspace in the authenticated disposable deployment.
  await page.setViewportSize({width:1440,height:900});
- const routes=['Portfolio','Paper orders','Trade Journal','Trading Terminal','Scanner','Market Watch','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','ML Research','Automation','Connections','Sandbox','System'];
+ const routes=['Portfolio','Paper orders','Trade Journal','Trading Terminal','Scanner','Market Watch','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','AI Opportunities','ML Research','Automation','Connections','Sandbox','System'];
  for(const width of [1440,1024,390]){
   await page.setViewportSize({width,height:900});
   for(const route of routes){
@@ -226,6 +226,23 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.locator('main h1')).toHaveText('Trading Terminal');
  await expect(page.getByLabel('Instrument key')).toHaveValue('NSE_EQ|INE002A01018');
  await expect.poll(()=>historyRequests.length).toBe(before+1);
+ // AI Opportunities: scanner results with an AI explanation that sees only the ranking snapshot.
+ await page.getByRole('button',{name:'AI Opportunities',exact:true}).click();
+ const card=page.getByRole('article',{name:'NSE_EQ|INE002A01018'});
+ await expect(card).toContainText('Regimetrend up, normal volatility');
+ await expect(card).toContainText('Momentum: 18.3 of 25');
+ await expect(card.getByRole('button',{name:'Explain with AI'})).toBeDisabled();
+ await page.getByLabel('Send the scanner ranking snapshot to my paired AI server for explanations.').check();
+ const asked=chatRequests.length;
+ await card.getByRole('button',{name:'Explain with AI'}).click();
+ await expect(card.getByText('Fixture context answer')).toBeVisible();
+ expect(chatRequests[asked]).toMatchObject({model:'qwen3.5:4b',contextScope:'opportunities',confirmation:'SEND_PRIVATE_RESEARCH_CONTEXT'});
+ expect(chatRequests[asked].prompt).toContain('is ranked 1 with a score of 82.5');
+ await expect(card.getByRole('note').filter({hasText:'cannot place orders'})).toBeVisible();
+ await page.getByRole('button',{name:'Compare the top three'}).click();
+ await expect.poll(()=>chatRequests.length).toBe(asked+2);
+ for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
+ await page.setViewportSize({width:1440,height:900});
  // A finished training run shows LightGBM against the XGBoost comparison model.
  const m=(logLoss,brier,accuracy)=>({logLoss,brier,accuracy,signals:10,meanNetReturnOnSelected:null});
  await page.route('**/api/ai/ml/status',route=>route.fulfill({json:{available:true,busy:false,active:null,reviewError:null,monitoring:null,executionAllowed:false,jobs:[{id:'job-1',state:'SUCCEEDED',rows:900,startedAt:'2026-12-12T08:00:00Z',series:{provider:'upstox',instrument:'NSE_EQ|INE002A01018',interval:'1minute'},report:{bestIteration:12,lightgbm:m(.6912,.2489,.52),xgboost:{bestIteration:9,metrics:m(.6934,.2501,.51),scope:'COMPARISON_ONLY'},modelComparison:{holdout:{lowerLogLoss:'lightgbm',lowerBrier:'lightgbm'},walkForwardLogLossWins:{lightgbm:2,xgboost:1,tie:0},folds:3,promotedLibrary:'lightgbm'}}}]}}));

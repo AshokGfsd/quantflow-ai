@@ -108,8 +108,8 @@ class ModelSettings(BaseModel):
 
 class ResearchContext(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    scope: Literal["portfolio","market","decisions","backtests"]
-    source: Literal["RECONCILED_PAPER_LEDGER_AND_OBSERVED_MARKS","OBSERVED_UPSTOX_LTPC_NOT_EXECUTABLE_QUOTES","PAPER_AUTOMATION_DECISION_JOURNAL","USER_SUPPLIED_HISTORICAL_SIMULATION"]
+    scope: Literal["portfolio","market","decisions","backtests","opportunities"]
+    source: Literal["RECONCILED_PAPER_LEDGER_AND_OBSERVED_MARKS","OBSERVED_UPSTOX_LTPC_NOT_EXECUTABLE_QUOTES","PAPER_AUTOMATION_DECISION_JOURNAL","USER_SUPPLIED_HISTORICAL_SIMULATION","SCANNER_RANKING_CLOSED_5M_CANDLES"]
     capturedAt: int = Field(ge=0)
     mode: Literal["PAPER_RESEARCH"]
     executionAllowed: Literal[False]

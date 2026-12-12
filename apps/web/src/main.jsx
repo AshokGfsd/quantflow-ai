@@ -17,6 +17,7 @@ import RiskResearch from './RiskResearch.jsx';
 import MarketWatch from './MarketWatch.jsx';
 import TradingTerminal from './TradingTerminal.jsx';
 import Scanner from './Scanner.jsx';
+import AiOpportunities from './AiOpportunities.jsx';
 import SandboxNews from './SandboxNews.jsx';
 let sessionEpoch=0;
 async function requestApi(path,body){
@@ -67,6 +68,7 @@ function Workspace({theme,onTheme,onLogout}){
  {tab==='Connections'&&<Connections api={api} onHistory={candles=>{setCandleDraft(JSON.stringify(candles));setTab('Backtesting');}}/>}
  {tab==='Risk & Research'&&<RiskResearch api={api} account={account}/>}
  {tab==='Market Watch'&&<MarketWatch api={api}/>}
+ {tab==='AI Opportunities'&&<AiOpportunities api={api} onNavigate={navigate} onChart={instrument=>{setChartInstrument(instrument);setTab('Trading Terminal');}}/>}
  {tab==='Scanner'&&<Scanner api={api} onChart={instrument=>{setChartInstrument(instrument);setTab('Trading Terminal');}}/>}
  {tab==='Trading Terminal'&&<TradingTerminal key={chartInstrument} api={api} initialInstrument={chartInstrument} onBacktest={candles=>{setCandleDraft(JSON.stringify(candles));setTab('Backtesting');}}/>}
  {(tab==='News'||tab==='Sandbox')&&<SandboxNews api={api} section={tab}/>}
