@@ -29,6 +29,7 @@ import {ComplianceStore} from '../../packages/compliance/index.mjs';
 import {taxReport,taxCsv,financialYear} from '../../packages/paper-store/tax-export.mjs';
 import {currentMode} from '../../packages/automation/modes.mjs';
 import {UpstoxTokenAutomation} from '../../packages/broker-adapters/token-request.mjs';
+import {fetchHistory} from '../../packages/market-data/history.mjs';
 import {MemorySessions} from './sessions.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -220,7 +221,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
     res.json(await transferArchive(batch,part=>aiConnection.archiveImport(part)));
    }finally{archiveBusy=false;}
   });
-  app.post('/api/brokers/:provider/history',async(req,res)=>res.json(await broker.access(req.params.provider,'historical',fields(req.body,['instrument','from','to','interval']))));
+  // Long ranges are split into the spans one broker request allows and fetched one after another.
+  app.post('/api/brokers/:provider/history',async(req,res)=>res.json(await fetchHistory(broker,req.params.provider,fields(req.body,['instrument','from','to','interval']),{today:new Date(clock()+19800000).toISOString().slice(0,10)})));
  }
  app.get('/api/ai/status',async(req,res)=>res.json(aiConnection?await aiConnection.status():{configured:false,paired:false,reachable:false,models:[]}));
  app.post('/api/ai/pair',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {code}=fields(req.body,['code']);candidateRunner?.disable();sentimentRunner?.disable();archiveScheduler?.disable();res.json(await aiConnection.pair(code));});
