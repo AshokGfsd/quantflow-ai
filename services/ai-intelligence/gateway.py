@@ -16,15 +16,29 @@ from typing import Literal
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from untrusted import fenced, instruction_signals, output_warnings, clean
+from jobqueue import BATCH, INTERACTIVE, NORMAL, JobQueue, memory_snapshot
 
 MAX_BODY = 32768
 WINDOW = 30
 MAX_NONCES = 4096
 OLLAMA_URL = "http://127.0.0.1:11434"
 LOGGER = logging.getLogger("uvicorn.error")
+MIB = 1024 * 1024
+def _mib(name, default):
+    try:
+        return max(0, int(os.environ.get(name, default))) * MIB
+    except ValueError:
+        return default * MIB
+# Memory kept free for the operating system and the other services on the AI server.
+MEMORY_RESERVE = _mib("QF_MEMORY_RESERVE_MB", 512)
+TRAIN_MIN_FREE = _mib("QF_TRAIN_MIN_FREE_MB", 1024)
+SENTIMENT_MIN_FREE = _mib("QF_SENTIMENT_MIN_FREE_MB", 1536)
+# Matches mem_limit of the ollama service in docker-compose.ai.yml.
+OLLAMA_MEMORY_LIMIT = _mib("QF_OLLAMA_MEMORY_MB", 5120)
 
 def ollama_chat_payload(payload):
     # The deployed Qwen3.5 family supports non-thinking mode. Do not send
@@ -110,13 +124,12 @@ class ContextChat(BaseModel):
     history: list[Turn] = Field(default_factory=list, max_length=12)
     stream: bool = False
 
-def create_app(secret: bytes | None, models: set[str], transport=None, clock=time.time, pairing_state=None):
+def create_app(secret: bytes | None, models: set[str], transport=None, clock=time.time, pairing_state=None, memory=memory_snapshot):
     if (pairing_state is None and (secret is None or len(secret) < 32)) or not models or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}", m) for m in models):
         raise ValueError("Configure a strong key and explicit model allowlist")
     nonces = OrderedDict()
-    gate = asyncio.Semaphore(1)
-    research_gate = asyncio.Semaphore(1)
-    sentiment_gate = asyncio.Semaphore(1)
+    # One job at a time per lane; others wait in priority order for a bounded time.
+    jobs = JobQueue(["model", "research", "sentiment"], clock=clock, memory=memory)
     @asynccontextmanager
     async def lifespan(app):
         async with httpx.AsyncClient(base_url=OLLAMA_URL, transport=transport, timeout=60, trust_env=False, follow_redirects=False) as client:
@@ -130,7 +143,12 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
 
     async def benchmark(model):
         """Four short probes on this server's hardware, within 60 s so Core's 70 s wait is not exceeded."""
-        started=time.monotonic();deadline=started+60
+        async with jobs.slot("model","benchmark",BATCH,5.0) as ticket:
+            await ensure_model_memory(model)
+            return await run_benchmark(model, ticket.waited)
+
+    async def run_benchmark(model, waited):
+        started=time.monotonic();deadline=started+60-waited
         def ms(ns):return round(ns/1e6) if type(ns) is int and ns>=0 else None
         async def probe(messages, predict, fmt=None):
             if time.monotonic()>deadline-5:
@@ -138,7 +156,7 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
             body={"model":model,"stream":False,"messages":messages,"options":{"num_ctx":2048,"num_predict":predict,"temperature":0},"keep_alive":"2m"}
             if fmt:body["format"]=fmt
             try:
-                out=await asyncio.wait_for(upstream("POST","/api/chat",body),timeout=max(1,deadline-time.monotonic()))
+                out=await asyncio.wait_for(upstream("POST","/api/chat",body,held=True),timeout=max(1,deadline-time.monotonic()))
             except TimeoutError:
                 return None
             message=out.get("message")
@@ -265,37 +283,68 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
         nonces[nonce] = int(stamp) + WINDOW
         return body
 
-    async def upstream(method, path, payload=None):
-        if gate.locked():
-            raise HTTPException(429, "AI worker busy")
-        async with gate:
-            try:
-                if path=="/api/chat":
-                    payload=ollama_chat_payload(payload)
-                async with app.state.client.stream(method, path, json=payload) as response:
-                    response.raise_for_status()
-                    data = bytearray()
-                    async for chunk in response.aiter_bytes():
-                        data.extend(chunk)
-                        if len(data) > 2*1024*1024:
-                            raise ValueError("Oversized response")
-                result = json.loads(data)
-                if not isinstance(result, dict):
-                    raise ValueError("Invalid response")
-                return result
-            except (httpx.HTTPError, ValueError) as exc:
-                status=exc.response.status_code if isinstance(exc,httpx.HTTPStatusError) else None
-                LOGGER.warning("Ollama operation failed: path=%s category=%s status=%s",path,type(exc).__name__,status)
-                raise HTTPException(503, "Local model service unavailable") from None
+    async def upstream(method, path, payload=None, *, kind="model", priority=NORMAL, max_wait=8.0, held=False):
+        # Inventory reads are cheap and never wait behind a running answer.
+        if method == "GET" or held:
+            return await ollama(method, path, payload)
+        async with jobs.slot("model", kind, priority, max_wait):
+            if path in ("/api/chat", "/api/generate") and isinstance(payload, dict) and payload.get("keep_alive") != 0:
+                await ensure_model_memory(payload.get("model"))
+            return await ollama(method, path, payload)
+
+    async def model_need(name):
+        """Bytes of free memory needed to run a model: none if loaded; idle loaded models count as reclaimable."""
+        try:
+            running = await ollama("GET", "/api/ps")
+            tags = await ollama("GET", "/api/tags")
+        except HTTPException:
+            return 0  # The run itself will report the model service as unavailable.
+        loaded = [m for m in running.get("models", []) if isinstance(m, dict)]
+        if any(m.get("name") == name for m in loaded):
+            return 0
+        size = next((m.get("size") for m in tags.get("models", []) if isinstance(m, dict) and m.get("name") == name), None)
+        if type(size) is not int or size <= 0:
+            return 0
+        if OLLAMA_MEMORY_LIMIT and size * 1.1 > OLLAMA_MEMORY_LIMIT:
+            raise HTTPException(503, f"{name} needs about {size * 1.1 / 1024**3:.1f} GiB, more than the model service's {OLLAMA_MEMORY_LIMIT / 1024**3:.1f} GiB memory limit")
+        reclaimable = sum(m["size"] for m in loaded if type(m.get("size")) is int and m["size"] > 0)
+        return max(0, int(size * 1.1) + MEMORY_RESERVE - reclaimable)
+
+    async def ensure_model_memory(name):
+        if isinstance(name, str):
+            jobs.require_memory(await model_need(name), name)
+
+    async def ollama(method, path, payload=None):
+        try:
+            if path=="/api/chat":
+                payload=ollama_chat_payload(payload)
+            async with app.state.client.stream(method, path, json=payload) as response:
+                response.raise_for_status()
+                data = bytearray()
+                async for chunk in response.aiter_bytes():
+                    data.extend(chunk)
+                    if len(data) > 2*1024*1024:
+                        raise ValueError("Oversized response")
+            result = json.loads(data)
+            if not isinstance(result, dict):
+                raise ValueError("Invalid response")
+            return result
+        except (httpx.HTTPError, ValueError) as exc:
+            status=exc.response.status_code if isinstance(exc,httpx.HTTPStatusError) else None
+            LOGGER.warning("Ollama operation failed: path=%s category=%s status=%s",path,type(exc).__name__,status)
+            raise HTTPException(503, "Local model service unavailable") from None
 
     async def research_request(request,method,path,*,sentiment=False):
         body=await authenticated(request)
         if method=="GET" and body:
             raise HTTPException(400,"Unexpected body")
-        local_gate=sentiment_gate if sentiment else research_gate
-        if local_gate.locked():
-            raise HTTPException(429,"Research worker busy")
-        async with local_gate:
+        lane="sentiment" if sentiment else "research"
+        # Core waits 15 s for research calls (the worker gets 12), 70 s for sentiment (the worker gets 60).
+        async with jobs.slot(lane,path,INTERACTIVE if method=="GET" else NORMAL,8.0 if sentiment else 2.0):
+            if path in ("/ml/train","/ml/candidate"):
+                jobs.require_memory(TRAIN_MIN_FREE,"model training")
+            elif path=="/sentiment/classify":
+                jobs.require_memory(SENTIMENT_MIN_FREE,"sentiment classification")
             try:
                 async with httpx.AsyncClient(base_url="http://127.0.0.1:8767" if sentiment else "http://127.0.0.1:8766",timeout=60 if sentiment else 12,trust_env=False,follow_redirects=False) as client:
                     async with client.stream(method,path,content=body or None,headers={"Content-Type":"application/json"}) as response:
@@ -401,7 +450,7 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
             if not isinstance(result.get("models"), list):
                 raise HTTPException(503, "Invalid model inventory")
             return [{"name": m["name"], "size": m.get("size"), "size_vram": m.get("size_vram")} for m in result["models"] if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"] in models]
-        return {"installed": inventory(tags), "running": inventory(running), "allowlist": sorted(models), "download": dict(pull_state), "settings": {m: v for m, v in all_settings().items() if m in models}, "benchmarks": {m: v for m, v in (pairing_state.benchmarks() if pairing_state else memory_benchmarks).items() if m in models}}
+        return {"installed": inventory(tags), "running": inventory(running), "allowlist": sorted(models), "download": dict(pull_state), "settings": {m: v for m, v in all_settings().items() if m in models}, "benchmarks": {m: v for m, v in (pairing_state.benchmarks() if pairing_state else memory_benchmarks).items() if m in models}, "jobs": jobs.snapshot()}
 
     @app.post("/v1/model-settings")
     async def model_settings(request: Request):
@@ -438,9 +487,7 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
         if action == "remove":
             if pull_state["state"] == "RUNNING" and pull_state["model"] == model:
                 raise HTTPException(409, "Model download in progress")
-            if gate.locked():
-                raise HTTPException(429, "AI worker busy")
-            async with gate:
+            async with jobs.slot("model", "remove", NORMAL):
                 try:
                     response = await app.state.client.request("DELETE", "/api/delete", json={"model": model})
                 except httpx.HTTPError:
@@ -457,7 +504,7 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
             else:
                 memory_benchmarks[model] = result
             return {"model": model, "action": action, **result}
-        result = await upstream("POST", "/api/generate", {"model": model, "prompt": "", "stream": False, "keep_alive": "2m" if action == "load" else 0, "options": {"num_ctx": 2048}})
+        result = await upstream("POST", "/api/generate", {"model": model, "prompt": "", "stream": False, "keep_alive": "2m" if action == "load" else 0, "options": {"num_ctx": 2048}}, kind=action)
         if result.get("done") is not True:
             raise HTTPException(503, "Model operation not confirmed")
         return {"model": model, "action": action, "acknowledged": True}
@@ -471,7 +518,7 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
         if data.model not in models:
             raise HTTPException(403, "Model not allowed")
         instruction = """Generate a research-only long-only strategy candidate as JSON. Return exactly {name, config, explanation, missing}. Name and explanation are strings; missing is an array of strings. Config is null if request is ambiguous or uses unsupported features. Otherwise config has exactly entry, exit, quantity, maxOrderValue, feeBps, slippageBps. Prices and maxOrderValue in integer paise. Conditions are {left,op,right} or {all:[conditions]} or {any:[conditions]}. Operands: {kind:"close"|"open"|"high"|"low"|"volume"|"vwap"}, {kind:"constant",value:number}, {kind:"sma"|"ema"|"rsi"|"atr"|"volumeSma"|"highestHigh"|"lowestLow"|"momentum",period:integer}, {kind:"bollingerUpper"|"bollingerLower"|"supertrend",period:integer,multiplier:number}, {kind:"macd"|"macdSignal"|"macdHistogram",fast:integer,slow:integer,signal:integer}. Operators: gt,lt,gte,lte,crossAbove,crossBelow. Never invent missing quantity, maxOrderValue, fees or slippage. Report missing details and use null config. Never promise returns or claim actual market data. No execution or arbitrary code."""
-        out = await upstream("POST", "/api/chat", {"model": data.model, "stream": False, "format": "json", "messages": [{"role": "system", "content": instruction}, {"role": "user", "content": data.prompt}], "options": tuned(data.model, {"num_ctx": 4096, "num_predict": 1024, "temperature": 0}), "keep_alive": "30s"})
+        out = await upstream("POST", "/api/chat", {"model": data.model, "stream": False, "format": "json", "messages": [{"role": "system", "content": instruction}, {"role": "user", "content": data.prompt}], "options": tuned(data.model, {"num_ctx": 4096, "num_predict": 1024, "temperature": 0}), "keep_alive": "30s"}, kind="strategy")
         try:
             if out.get("done") is not True:
                 raise ValueError()
@@ -483,16 +530,30 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
         return {"model": data.model, "candidate": candidate, "scope": "research-only"}
 
 
-    def research_stream(model, fallback, payload, extra):
+    async def research_stream(model, fallback, payload, extra):
         """NDJSON events: meta, delta..., then done or error. Falls back only before the first token."""
-        if gate.locked():
-            raise HTTPException(429, "AI worker busy")
+        # Take the lane before answering, so a full queue or missing memory is a plain JSON error.
+        ticket = await jobs.acquire("model", "chat", INTERACTIVE, 10.0)
+        try:
+            await ensure_model_memory(model)
+        except HTTPException as e:
+            if fallback is None or e.status_code != 503:
+                ticket.release()
+                raise
+        except BaseException:
+            ticket.release()
+            raise
         limit=settings_for(model).get("timeoutSeconds") or (58 if fallback is None else 25)
         plan=[(model,limit if fallback is None else min(limit,30))]+([(fallback,min(settings_for(fallback).get("timeoutSeconds") or 30,30))] if fallback else [])
         line=lambda event: (json.dumps(event,ensure_ascii=False)+"\n").encode()
         async def events():
-            async with gate:
+            try:
                 for name,budget in plan:
+                    try:
+                        await ensure_model_memory(name)
+                    except HTTPException as e:
+                        LOGGER.warning("Streamed research chat skipped a model: %s",e.detail)
+                        continue
                     parts=[];size=0;done=False
                     try:
                         async with asyncio.timeout(budget):
@@ -529,7 +590,9 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
                         yield line({"type":"error","error":"Answer interrupted; it may be incomplete"})
                         return
                 yield line({"type":"error","error":"Local model unavailable or timed out"})
-        return StreamingResponse(events(),media_type="application/x-ndjson",headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
+            finally:
+                ticket.release()
+        return StreamingResponse(events(),media_type="application/x-ndjson",headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"},background=BackgroundTask(ticket.release))
 
     async def research_chat(model, fallback, payload, stream=False, extra=None):
         if model not in models or fallback is not None and fallback not in models:
@@ -537,10 +600,10 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
         if fallback == model:
             raise HTTPException(422,"Fallback must differ from primary model")
         if stream:
-            return research_stream(model, fallback, payload, extra)
+            return await research_stream(model, fallback, payload, extra)
         async def attempt(name, budget):
             try:
-                result = await asyncio.wait_for(upstream("POST","/api/chat",{**payload,"model":name,"options":tuned(name,payload.get("options",{}))}),timeout=budget)
+                result = await asyncio.wait_for(upstream("POST","/api/chat",{**payload,"model":name,"options":tuned(name,payload.get("options",{}))},kind="chat",priority=INTERACTIVE,max_wait=10.0),timeout=budget)
             except TimeoutError:
                 LOGGER.warning("Research chat exceeded inference deadline")
                 raise HTTPException(503,"Local model timed out") from None

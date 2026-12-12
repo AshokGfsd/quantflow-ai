@@ -105,7 +105,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  const chatRequests=[];
  let failNext=false;
  let downloadState='IDLE';const modelControls=[];
- await page.route('**/api/ai/model-status',route=>route.fulfill({json:{installed:[{name:'qwen3.5:4b',size:3400000000}],running:[],allowlist:['qwen3.5:2b','qwen3.5:4b'],download:{model:downloadState==='IDLE'?null:'qwen3.5:2b',state:downloadState,status:downloadState==='RUNNING'?'downloading':null,completed:500000000,total:2000000000,error:null},benchmarks:{'qwen3.5:4b':{tokensPerSecond:9.4,loadMs:4100,promptMs:800,wallMs:31000,memoryBytes:3600000000,jsonValid:true,tamilScriptRatio:0.92,arithmeticCorrect:false,measuredAt:1765000000}}}}));
+ await page.route('**/api/ai/model-status',route=>route.fulfill({json:{installed:[{name:'qwen3.5:4b',size:3400000000}],running:[],allowlist:['qwen3.5:2b','qwen3.5:4b'],download:{model:downloadState==='IDLE'?null:'qwen3.5:2b',state:downloadState,status:downloadState==='RUNNING'?'downloading':null,completed:500000000,total:2000000000,error:null},benchmarks:{'qwen3.5:4b':{tokensPerSecond:9.4,loadMs:4100,promptMs:800,wallMs:31000,memoryBytes:3600000000,jsonValid:true,tamilScriptRatio:0.92,arithmeticCorrect:false,measuredAt:1765000000}},jobs:{lanes:{model:{running:{kind:'chat',priority:'interactive',startedAt:1765000000},queued:[{kind:'benchmark',priority:'batch'}],completed:3,refused:1},research:{running:null,queued:[],completed:0,refused:0}},memory:{availableBytes:3221225472,totalBytes:8589934592},load:[1.5,1.2,1],cpus:4,maxQueued:4}}}));
  const settingsSaved=[];await page.route('**/api/ai/model-settings',route=>{settingsSaved.push(route.request().postDataJSON());return route.fulfill({json:route.request().postDataJSON()});});
  await page.route('**/api/ai/model-control',route=>{modelControls.push(route.request().postDataJSON());downloadState='RUNNING';return route.fulfill({json:{model:'qwen3.5:2b',action:'pull',started:true}});});
  await page.route('**/api/ai/status',route=>route.fulfill({json:{origin:'https://ai.example.test',paired:true,reachable:true,models:['qwen3.5:4b'],latencyMs:42}}));
@@ -150,6 +150,10 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('row',{name:/qwen3.5:2b Not downloaded/}).getByRole('button',{name:'Download'}).click();
  expect(modelControls[0]).toEqual({model:'qwen3.5:2b',action:'pull'});
  const manager=page.getByRole('region',{name:'Model manager'});
+ const work=manager.getByRole('status',{name:'AI server work'});
+ await expect(work).toContainText('3.00 GiB free of 8.00 GiB · load 1.5 on 4 CPUs');
+ await expect(work).toContainText('Model answers: running chat, 1 waiting (benchmark) · 1 turned away since restart');
+ await expect(work).toContainText('Research worker: idle');
  const bench=manager.getByRole('table',{name:'Benchmark results'});
  await expect(bench.getByRole('row',{name:/qwen3\.5:4b 9\.4 4\.1 s .* Pass 92% Fail/})).toBeVisible();
  await manager.locator('summary',{hasText:'Model settings'}).click();
