@@ -198,6 +198,16 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'Check AI server now'}).click();
  await expect(page.getByText('Healthy',{exact:true})).toBeVisible();
  expect(heartbeats).toEqual([{}]);
+ const controls=[];await page.route('**/api/cluster/control',route=>{const b=route.request().postDataJSON();controls.push(b);return route.fulfill({json:{action:b.action,restarting:true,expectedBackWithinSeconds:30,executionAllowed:false}});});
+ await page.getByRole('button',{name:'Restart AI gateway'}).click();
+ await page.getByLabel('Type RESTART_AI_GATEWAY to confirm').fill('restart');
+ await expect(page.getByRole('button',{name:'Restart AI gateway'}).last()).toBeDisabled();
+ await page.getByLabel('Type RESTART_AI_GATEWAY to confirm').fill('RESTART_AI_GATEWAY');
+ await page.getByRole('button',{name:'Restart AI gateway'}).last().click();
+ await expect(page.getByText('Restart requested. The heartbeat will miss for up to 30 seconds, then recover.')).toBeVisible();
+ expect(controls).toEqual([{action:'restart-gateway',confirmation:'RESTART_AI_GATEWAY'}]);
+ await page.locator('summary',{hasText:'Update the AI server'}).click();
+ await expect(page.locator('pre').filter({hasText:'update.sh ai '+commit})).toBeVisible();
  for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
  await page.setViewportSize({width:1440,height:900});
  // Decision records show model probability, risk result and processing time.

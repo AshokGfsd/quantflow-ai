@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 import os
 import tempfile
 import unittest
@@ -206,6 +207,51 @@ class NodeStatusTest(unittest.TestCase):
             self.assertGreater(disk_snapshot(d)["totalBytes"], 0)
             self.assertIsNone(disk_snapshot(os.path.join(d, "missing"))["totalBytes"])
 
+
+class NodeControlTest(unittest.TestCase):
+    def setUp(self):
+        self.calls, self.exits = [], []
+        def handler(request):
+            self.calls.append((request.url.path, json.loads(request.content) if request.content else None))
+            if request.url.path == "/api/ps":
+                return httpx.Response(200, json={"models": [{"name": "local:4b"}, {"name": "not-allowed:1b"}]})
+            return httpx.Response(200, json={"done": True})
+        self.client = TestClient(create_app(KEY, {"local:4b"}, httpx.MockTransport(handler), lambda: NOW, exit_process=self.exits.append))
+        self.client.__enter__()
+        self.addCleanup(self.client.__exit__, None, None, None)
+
+    def post(self, data):
+        raw = json.dumps(data).encode()
+        return self.client.post("/v1/node-control", content=raw, headers=headers("POST", "/v1/node-control", raw))
+
+    def test_unload_frees_only_allowlisted_loaded_models(self):
+        r = self.post({"action": "unload-models", "confirmation": "FREE_AI_MODEL_MEMORY"})
+        self.assertEqual(r.json()["unloaded"], ["local:4b"])
+        self.assertEqual([c for c in self.calls if c[0] == "/api/generate"], [("/api/generate", {"model": "local:4b", "prompt": "", "stream": False, "keep_alive": 0})])
+
+    def test_restart_exits_after_answering_and_needs_its_phrase(self):
+        self.assertEqual(self.post({"action": "restart-gateway", "confirmation": "FREE_AI_MODEL_MEMORY"}).status_code, 422)
+        self.assertEqual(self.post({"action": "shutdown-host", "confirmation": "x"}).status_code, 422)
+        self.assertEqual(self.post({"action": "restart-gateway", "confirmation": "RESTART_AI_GATEWAY", "extra": 1}).status_code, 422)
+        r = self.post({"action": "restart-gateway", "confirmation": "RESTART_AI_GATEWAY"})
+        self.assertEqual(r.json()["restarting"], True)
+        time.sleep(0.7)
+        self.assertEqual(self.exits, [0])
+
+    def test_refused_while_busy(self):
+        jobs = self.client.app.state.jobs
+        ticket = self.client.portal.call(jobs.acquire, "model", "chat")
+        r = self.post({"action": "restart-gateway", "confirmation": "RESTART_AI_GATEWAY"})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("model", r.json()["detail"])
+        self.portal_release(ticket)
+        self.assertEqual(self.post({"action": "unload-models", "confirmation": "FREE_AI_MODEL_MEMORY"}).status_code, 200)
+        self.assertEqual(self.exits, [])
+
+    def portal_release(self, ticket):
+        async def release():
+            ticket.release()
+        self.client.portal.call(release)
 
 if __name__ == "__main__":
     unittest.main()

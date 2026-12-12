@@ -128,18 +128,21 @@ class ContextChat(BaseModel):
     history: list[Turn] = Field(default_factory=list, max_length=12)
     stream: bool = False
 
-def create_app(secret: bytes | None, models: set[str], transport=None, clock=time.time, pairing_state=None, memory=memory_snapshot):
+def create_app(secret: bytes | None, models: set[str], transport=None, clock=time.time, pairing_state=None, memory=memory_snapshot, exit_process=None):
     if (pairing_state is None and (secret is None or len(secret) < 32)) or not models or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}", m) for m in models):
         raise ValueError("Configure a strong key and explicit model allowlist")
     nonces = OrderedDict()
     # One job at a time per lane; others wait in priority order for a bounded time.
     jobs = JobQueue(["model", "research", "sentiment"], clock=clock, memory=memory)
+    def restart():
+        (exit_process or os._exit)(0)
     @asynccontextmanager
     async def lifespan(app):
         async with httpx.AsyncClient(base_url=OLLAMA_URL, transport=transport, timeout=60, trust_env=False, follow_redirects=False) as client:
             app.state.client = client
             yield
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.jobs = jobs
 
     body_gate=asyncio.Semaphore(8)
     memory_settings={}
@@ -463,6 +466,32 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
                 "cpu": {"percent": await cpu_percent(), **{k: v for k, v in jobs.snapshot().items() if k in ("load", "cpus")}},
                 "memory": memory(), "disk": disk_snapshot(os.path.dirname(os.environ.get("QF_AI_STATE_FILE", "/state/x")) or "/"),
                 "jobs": jobs.snapshot()["lanes"], "reportedAt": int(clock() * 1000), "executionAllowed": False}
+
+    # Owner-confirmed maintenance from Core. Restart exits the gateway process; Docker's restart policy starts it again.
+    @app.post("/v1/node-control")
+    async def node_control(request: Request):
+        try:
+            data = json.loads(await authenticated(request))
+            if not isinstance(data, dict) or set(data) != {"action", "confirmation"} or data["action"] not in ("unload-models", "restart-gateway"):
+                raise ValueError()
+        except (ValueError, TypeError):
+            raise HTTPException(422, "Invalid node control request") from None
+        expected = {"unload-models": "FREE_AI_MODEL_MEMORY", "restart-gateway": "RESTART_AI_GATEWAY"}[data["action"]]
+        if data["confirmation"] != expected:
+            raise HTTPException(422, "Confirmation phrase does not match")
+        busy = [lane for lane, l in jobs.snapshot()["lanes"].items() if l["running"] or l["queued"]]
+        if busy or pull_state["state"] == "RUNNING":
+            raise HTTPException(409, "AI server is busy (" + ", ".join(busy + (["model download"] if pull_state["state"] == "RUNNING" else [])) + "); try again when it is idle")
+        if data["action"] == "unload-models":
+            running = await ollama("GET", "/api/ps")
+            names = [m["name"] for m in running.get("models", []) if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"] in models]
+            async with jobs.slot("model", "unload", NORMAL):
+                for name in names:
+                    await ollama("POST", "/api/generate", {"model": name, "prompt": "", "stream": False, "keep_alive": 0})
+            return {"action": data["action"], "unloaded": names, "executionAllowed": False}
+        LOGGER.warning("Gateway restart requested by Trading Core")
+        asyncio.get_running_loop().call_later(0.5, restart)
+        return {"action": data["action"], "restarting": True, "expectedBackWithinSeconds": 30, "executionAllowed": False}
 
     @app.get("/v1/model-status")
     async def model_status(request: Request):
