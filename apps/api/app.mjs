@@ -16,6 +16,8 @@ import {SandboxService} from '../../packages/broker-adapters/sandbox.mjs';
 import {NewsStore} from '../../packages/news/index.mjs';
 import express from 'express';
 import {MarketFeed} from '../../packages/market-data/upstox-feed.mjs';
+import {CalendarStore} from '../../packages/market-data/calendar-store.mjs';
+import {nseCalendar,calendarSnapshot} from '../../packages/market-data/calendar.mjs';
 import {MemorySessions} from './sessions.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -48,6 +50,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const news=brokerPool&&broker?new NewsStore(brokerPool,broker):null;
  const sentimentRunner=news&&aiConnection?new SentimentRunner({news,ai:aiConnection,clock}):null;if(automationEnabled)sentimentRunner?.start();
  const market=broker?new MarketFeed({authorize:()=>broker.marketFeedAuthorization()}):null;
+ const calendar=brokerPool?new CalendarStore({pool:brokerPool,broker,clock}):null;
+ if(calendar){if(automationEnabled)calendar.start();else void calendar.load().catch(()=>{});}
  store.bindMarketSnapshot?.(()=>market?.snapshot()??null);
  const automation=brokerPool?new AutomationControl({pool:brokerPool,store,strategies:strategyStore,broker,ai:aiConnection,market,notifier,clock}):null;
  const runner=brokerPool&&broker&&market&&strategyStore?new PaperRunner({pool:brokerPool,store,strategies:strategyStore,broker,market,event:automation?.event.bind(automation),clock}):null;
@@ -144,6 +148,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/market/search',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','searchInstruments',fields(req.body,['query','page'])));});
  app.post('/api/market/depth',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','depth',fields(req.body,['instrument'])));});
  app.post('/api/market/option-chain',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','optionChain',fields(req.body,['underlying','expiry'])));});
+ app.get('/api/market/calendar',(req,res)=>res.json(calendar?calendar.status():{...calendarSnapshot(nseCalendar,clock()),lastSyncError:null}));
+ app.post('/api/market/calendar/sync',async(req,res)=>{fields(req.body,[]);if(!calendar||!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await calendar.sync());});
  app.get('/api/market/status',(req,res)=>res.json(market?market.snapshot():{state:'UNAVAILABLE',quotes:[],instruments:[],executionAllowed:false}));
  app.post('/api/market/start',(req,res)=>{if(!market)return res.status(503).json({error:'Broker connection unavailable'});res.json(market.start(fields(req.body,['instruments']).instruments));});
  app.post('/api/market/stop',async(req,res)=>{await pendingMatcher?.disarm();await runner?.disarm();res.json(market?market.stop():{state:'UNAVAILABLE',quotes:[],instruments:[]});});
@@ -271,6 +277,6 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   if(safeError(err))return res.status(400).json({error:err.message});
   res.status(503).json({error:'Operation unavailable; verify current state before retry'});
  });
- app.locals.shutdown=()=>{candidateRunner?.stop();archiveScheduler?.stop();sentimentRunner?.stop();pendingMatcher?.stop();runner?.stop();automation?.stop();market?.stop();};
+ app.locals.shutdown=()=>{calendar?.stop();candidateRunner?.stop();archiveScheduler?.stop();sentimentRunner?.stop();pendingMatcher?.stop();runner?.stop();automation?.stop();market?.stop();};
  return app;
 }

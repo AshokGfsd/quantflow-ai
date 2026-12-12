@@ -1,4 +1,5 @@
 import {depthInstrument,chainRequest,normalizeDepth,normalizeChain} from './market-snapshots.mjs';
+import {normalizeUpstoxHolidays} from '../market-data/calendar.mjs';
 import {createHash} from 'node:crypto';
 export const PROVIDERS=['upstox','zerodha'];
 const paths={
@@ -84,6 +85,12 @@ export class BrokerAdapter {
   const request=chainRequest(input);
   const r=await this.request('/v2/option/chain?'+new URLSearchParams({instrument_key:request.underlying,expiry_date:request.expiry}),{headers:this.headers(config,token)});
   return normalizeChain(r,request,this.clock());
+ }
+ // Current year's exchange holidays (Upstox GET /v2/market/holidays), reduced to NSE equity days.
+ async holidays(config,token,{year}={}){
+  if(this.provider!=='upstox')throw Error('Invalid holiday calendar provider');
+  const r=await this.request('/v2/market/holidays',{headers:this.headers(config,token)});
+  return normalizeUpstoxHolidays(r,year);
  }
  async paperContext(config,token,{instrument,date}){
   if(this.provider!=='upstox'||typeof instrument!=='string'||!/^NSE_EQ\|[A-Z0-9]{12}$/.test(instrument)||typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('Invalid intraday context');

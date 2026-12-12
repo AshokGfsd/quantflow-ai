@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {indiaDayBounds} from '../decision-engine/risk.mjs';
+import {nseCalendar,istDate} from '../market-data/calendar.mjs';
 const localDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'});
 const localClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 export function scheduleWindow(now,time){
@@ -7,7 +8,7 @@ export function scheduleWindow(now,time){
  return {day:localDate.format(new Date(now)),due:localClock.format(new Date(now))>=time};
 }
 export class AutomationControl {
- constructor({pool,store,strategies,broker,ai,market,notifier,clock=Date.now}){Object.assign(this,{pool,store,strategies,broker,ai,market,notifier,clock});this.busy=false;this.timer=null;}
+ constructor({pool,store,strategies,broker,ai,market,notifier,clock=Date.now,calendar=nseCalendar}){Object.assign(this,{pool,store,strategies,broker,ai,market,notifier,clock,calendar});this.busy=false;this.timer=null;}
  async preferences(){const [[r]]=await this.pool.execute('SELECT enabled,report_time FROM automation_preferences WHERE id=1');return {enabled:Boolean(r?.enabled),reportTime:r?.report_time||'16:00',timezone:'Asia/Kolkata'};}
  async configure(v){if(!v||typeof v.enabled!=='boolean'||typeof v.reportTime!=='string'||!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(v.reportTime))throw Error('Invalid report schedule');await this.pool.execute('INSERT INTO automation_preferences (id,enabled,report_time) VALUES (1,?,?) ON DUPLICATE KEY UPDATE enabled=?,report_time=?',[v.enabled,v.reportTime,v.enabled,v.reportTime]);return this.preferences();}
  async event(kind,message,id=randomUUID()){await this.pool.execute('INSERT IGNORE INTO automation_events (event_id,kind,message) VALUES (?,?,?)',[id,kind,message]);}
@@ -18,7 +19,7 @@ export class AutomationControl {
   const [account,risks,strategies,brokers,ai,schedule]=await Promise.all([
    safe(()=>this.store.snapshot('owner'),null),safe(()=>this.store.getRisk('owner'),null),safe(()=>this.strategies.list(),[]),safe(()=>this.broker?.status(),[]),safe(()=>this.ai?.status(),null),this.preferences()]);
   const feed=this.market?.snapshot(),published=strategies.filter(s=>!s.archived&&s.state==='PUBLISHED_PAPER').length;
-  return {mode:account?.halted?'EMERGENCY_STOP':schedule.enabled?'RESEARCH':'STOPPED',liveExecution:false,automaticOrderExecution:false,schedule,checks:[{name:'Database and paper account',ok:Boolean(account)},{name:'Paper entries enabled',ok:Boolean(account&&!account.halted)},{name:'Paper risk limits',ok:Boolean(risks)},{name:'Published paper strategies',ok:published>0},{name:'Broker token present and unexpired',ok:Boolean(brokers?.some(b=>b.authorized))},{name:'Fresh observed quotes',ok:Boolean(feed?.state==='CONNECTED'&&feed.quotes.length&&feed.quotes.every(q=>!q.stale))},{name:'AI gateway reachable',ok:Boolean(ai?.reachable)}],liveBlockers:['No live execution adapter enabled','Actual broker permissions and static outbound IP unverified','Exchange calendar, reconciliation and compliance gates not certified','Owner live authorization absent']};
+  return {mode:account?.halted?'EMERGENCY_STOP':schedule.enabled?'RESEARCH':'STOPPED',liveExecution:false,automaticOrderExecution:false,schedule,checks:[{name:'Database and paper account',ok:Boolean(account)},{name:'Paper entries enabled',ok:Boolean(account&&!account.halted)},{name:'Paper risk limits',ok:Boolean(risks)},{name:'Published paper strategies',ok:published>0},{name:'Broker token present and unexpired',ok:Boolean(brokers?.some(b=>b.authorized))},{name:'Fresh observed quotes',ok:Boolean(feed?.state==='CONNECTED'&&feed.quotes.length&&feed.quotes.every(q=>!q.stale))},{name:'AI gateway reachable',ok:Boolean(ai?.reachable)},{name:'Verified NSE trading day today',ok:this.calendar.isTradingDay(istDate(this.clock()))}],liveBlockers:['No live execution adapter enabled','Actual broker permissions and static outbound IP unverified','Reconciliation and compliance gates not certified','Owner live authorization absent']};
  }
  async report(now=this.clock(),scheduled=false){
   const {day}=scheduleWindow(now,'00:00'),[start,end]=indiaDayBounds(now),c=await this.pool.getConnection();

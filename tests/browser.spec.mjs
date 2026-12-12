@@ -96,6 +96,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
    await page.getByRole('button',{name:route,exact:true}).click();
    await expect(page.locator('main h1')).toHaveText(route);
    await expect(page.locator('[data-workspace]')).toHaveAttribute('data-workspace',route);
+   if(route==='Market Watch'){await expect(page.getByRole('heading',{name:'NSE trading calendar'})).toBeVisible();await expect(page.getByText('Calendar sources (2026')).toBeVisible();}
    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
    const clipped=await page.locator('[data-workspace]').evaluate(el=>[...el.querySelectorAll('input:not([type=checkbox]),select,textarea')].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().right>window.innerWidth+1).length);
    expect(clipped).toBe(0);
