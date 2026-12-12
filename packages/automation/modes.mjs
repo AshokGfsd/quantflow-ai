@@ -40,6 +40,6 @@ export async function currentMode({store, runner, broker, market, backtesting = 
   const paper = runner ? await runner.status().catch(() => null) : null;
   const brokers = broker ? await broker.status().catch(() => []) : [];
   const r = resolveMode({halted: Boolean(account?.halted), paperArmed: Boolean(paper?.enabled), backtesting: backtesting(), databaseOk,
-    brokerAuthorized: brokers.some(b => b.provider === 'upstox' && b.authorized), feedState: market?.snapshot?.().state ?? 'UNAVAILABLE', inSession: inRegularSession(now, calendar)});
+    brokerAuthorized: brokers.some(b => b.provider === 'upstox' && (b.dataAuthorized ?? b.authorized)), feedState: market?.snapshot?.().state ?? 'UNAVAILABLE', inSession: inRegularSession(now, calendar)});
   return {...r, label: MODES[r.mode], liveExecution: false, checkedAt: now};
 }

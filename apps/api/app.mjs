@@ -199,6 +199,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/market/start',(req,res)=>{if(!market)return res.status(503).json({error:'Broker connection unavailable'});res.json(market.start(fields(req.body,['instruments']).instruments));});
  app.post('/api/market/stop',async(req,res)=>{await pendingMatcher?.disarm();await runner?.disarm();res.json(market?market.stop():{state:'UNAVAILABLE',quotes:[],instruments:[]});});
  app.get('/api/brokers',async(req,res)=>res.json(broker?await broker.status():[]));
+ app.post('/api/brokers/upstox/analytics-token',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});const {token,expiresOn}=fields(req.body,['token','expiresOn']);res.json(await broker.setAnalyticsToken(token,expiresOn));});
+ app.post('/api/brokers/upstox/analytics-token/remove',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});fields(req.body,[]);res.json(await broker.removeAnalyticsToken());});
  app.get('/api/brokers/upstox/token-request',async(req,res)=>{if(!tokens)return res.status(503).json({error:'Broker connection unavailable'});res.json(await tokens.status());});
  app.post('/api/brokers/upstox/token-request/settings',async(req,res)=>{if(!tokens)return res.status(503).json({error:'Broker connection unavailable'});res.json(await tokens.configure(fields(req.body,Object.hasOwn(req.body??{},'rotate')?['enabled','requestTime','rotate']:['enabled','requestTime'])));});
  app.post('/api/brokers/upstox/token-request',async(req,res)=>{if(!tokens)return res.status(503).json({error:'Broker connection unavailable'});fields(req.body,[]);res.json(await tokens.request('manual'));});
