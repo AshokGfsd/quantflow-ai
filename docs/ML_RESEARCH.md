@@ -20,3 +20,17 @@ python services/ml-engine/registry.py --root runtime/ml revoke
 ```
 
 The pointer binds the report and model hashes, but this is local artifact integrity, not independent provenance certification. A promoted research model cannot place orders. Synthetic CI data does not establish trading performance.
+
+## XGBoost comparison
+
+Each training run also trains an XGBoost model (`xgboost-cpu` 3.4.1, CPU only) on exactly the same rows: the same training, validation and untouched test splits, and the same three walk-forward folds. Its settings mirror LightGBM's: depth 4 (about 15 leaves), learning rate 0.05, minimum leaf weight 20, up to 150 rounds with early stopping after 15 on the validation rows, 2 threads and a fixed seed, so results repeat.
+
+The report adds:
+
+- `xgboost`: XGBoost's test metrics and rounds used.
+- `walkForward.folds[].xgboost`: XGBoost's metrics for each fold.
+- `modelComparison`: which library had the lower log loss and Brier score on the holdout, the differences, and how many folds each won on log loss.
+
+The ML Research page shows this as a table for each finished run. Runs trained before this change show no table.
+
+**XGBoost is a comparison only.** Its model is never saved, approved or used for predictions. Approval still requires LightGBM to beat the constant and logistic baselines on every fold. If XGBoost keeps winning on your own archived data across many runs and instruments, that is a reason to consider making it a full model, but one holdout is not.
