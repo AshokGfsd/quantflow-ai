@@ -89,7 +89,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByLabel('OHLCV candle array')).toHaveValue('');
  // Visit every workspace in the authenticated disposable deployment.
  await page.setViewportSize({width:1440,height:900});
- const routes=['Portfolio','Paper orders','Trade Journal','Trading Terminal','Market Watch','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','ML Research','Automation','Connections','Sandbox','System'];
+ const routes=['Portfolio','Paper orders','Trade Journal','Trading Terminal','Scanner','Market Watch','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','ML Research','Automation','Connections','Sandbox','System'];
  for(const width of [1440,1024,390]){
   await page.setViewportSize({width,height:900});
   for(const route of routes){
@@ -200,6 +200,32 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await terminal.getByRole('button',{name:'Backtest these candles'}).click();
  await expect(page.locator('main h1')).toHaveText('Backtesting');
  await expect.poll(async()=>JSON.parse(await page.getByLabel('OHLCV candle array').inputValue()).length).toBe(200);
+ // Scanner: settings, a manual scan and the hand-off to the chart, with mocked results.
+ const scanConfigs=[];let scanState={config:{instruments:[],intervalMinutes:15,enabled:false},running:false,progress:null,lastStartedAt:null,lastFinishedAt:null,lastError:null,results:[],errors:[],executionAllowed:false,method:'Score fixture method.'};
+ const comp=(name,points,max,value)=>({name,points,max,value});
+ await page.route('**/api/scanner',route=>route.fulfill({json:scanState}));
+ await page.route('**/api/scanner/config',route=>{const body=route.request().postDataJSON();scanConfigs.push(body);scanState={...scanState,config:body};return route.fulfill({json:scanState});});
+ await page.route('**/api/scanner/run',route=>{scanState={...scanState,lastStartedAt:1765526400000,lastFinishedAt:1765526460000,errors:[{instrument:'NSE_EQ|INE000000001',error:'No candles'}],results:[
+  {rank:1,instrument:'NSE_EQ|INE002A01018',score:82.5,close:252000,changeFromPriorClose:.0123,regime:{trend:'TREND_UP',volatility:'NORMAL',adx:31.2},rsi:61.4,relativeVolume:1.8,signals:[{id:'s1',name:'EMA crossover',version:2}],livePricePaise:'252100',candleTimestamp:1765526100000,candles:400,components:[comp('Trend',21.7,30,'TREND_UP, ADX 31.2'),comp('Momentum',18.3,25,'1.40% over 20 candles'),comp('RSI',15,15,'61.4'),comp('Relative volume',12.5,15,'1.80×'),comp('Strategy signals',15,15,'1 of 3')]},
+  {rank:2,instrument:'NSE_EQ|INE467B01029',score:20,close:410000,changeFromPriorClose:-.004,regime:{trend:'RANGE',volatility:null,adx:14},rsi:44,relativeVolume:.7,signals:[],livePricePaise:null,candleTimestamp:1765526100000,candles:400,components:[]}]};return route.fulfill({status:202,json:{...scanState,running:true}});});
+ await page.getByRole('button',{name:'Scanner',exact:true}).click();
+ await page.getByLabel('Instrument keys (one per line)').fill('nse_eq|ine002a01018\nNSE_EQ|INE467B01029, NSE_EQ|INE002A01018');
+ await page.getByLabel('Scan automatically during market hours').check();
+ await page.getByRole('button',{name:'Save scanner settings'}).click();
+ await expect.poll(()=>scanConfigs[0]).toEqual({instruments:['NSE_EQ|INE002A01018','NSE_EQ|INE467B01029'],intervalMinutes:15,enabled:true});
+ await page.getByRole('button',{name:'Scan now'}).click();
+ const ranking=page.getByRole('table',{name:'Scanner ranking'});
+ await expect(ranking.getByRole('row',{name:/^1 NSE_EQ\|INE002A01018 .*82\.5 ₹2,520\.00 \+1\.23% trend up, normal vol 61\.4 1\.80× EMA crossover ₹2,521\.00/})).toBeVisible();
+ await expect(page.getByText('Skipped: NSE_EQ|INE000000001 (No candles)')).toBeVisible();
+ await ranking.getByRole('row').nth(1).getByRole('button',{name:'Why'}).click();
+ await expect(page.getByRole('table',{name:'Score breakdown for NSE_EQ|INE002A01018'})).toContainText('Momentum1.40% over 20 candles18.3 of 25');
+ for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
+ await page.setViewportSize({width:1440,height:900});
+ const before=historyRequests.length;
+ await ranking.getByRole('row').nth(1).getByRole('button',{name:'Chart'}).click();
+ await expect(page.locator('main h1')).toHaveText('Trading Terminal');
+ await expect(page.getByLabel('Instrument key')).toHaveValue('NSE_EQ|INE002A01018');
+ await expect.poll(()=>historyRequests.length).toBe(before+1);
  // A finished training run shows LightGBM against the XGBoost comparison model.
  const m=(logLoss,brier,accuracy)=>({logLoss,brier,accuracy,signals:10,meanNetReturnOnSelected:null});
  await page.route('**/api/ai/ml/status',route=>route.fulfill({json:{available:true,busy:false,active:null,reviewError:null,monitoring:null,executionAllowed:false,jobs:[{id:'job-1',state:'SUCCEEDED',rows:900,startedAt:'2026-12-12T08:00:00Z',series:{provider:'upstox',instrument:'NSE_EQ|INE002A01018',interval:'1minute'},report:{bestIteration:12,lightgbm:m(.6912,.2489,.52),xgboost:{bestIteration:9,metrics:m(.6934,.2501,.51),scope:'COMPARISON_ONLY'},modelComparison:{holdout:{lowerLogLoss:'lightgbm',lowerBrier:'lightgbm'},walkForwardLogLossWins:{lightgbm:2,xgboost:1,tie:0},folds:3,promotedLibrary:'lightgbm'}}}]}}));

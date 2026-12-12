@@ -16,6 +16,7 @@ import {SandboxService} from '../../packages/broker-adapters/sandbox.mjs';
 import {NewsStore} from '../../packages/news/index.mjs';
 import express from 'express';
 import {MarketFeed} from '../../packages/market-data/upstox-feed.mjs';
+import {Scanner} from '../../packages/scanner/index.mjs';
 import {MemorySessions} from './sessions.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -53,6 +54,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const runner=brokerPool&&broker&&market&&strategyStore?new PaperRunner({pool:brokerPool,store,strategies:strategyStore,broker,market,event:automation?.event.bind(automation),clock}):null;
  const pendingMatcher=market?new PendingMatcher({store,market,event:automation?.event.bind(automation),clock}):null;
  if(automationEnabled){automation?.start();runner?.start();pendingMatcher?.start();}
+ const scanner=broker&&strategyStore?new Scanner({broker,strategies:strategyStore,market,clock}):null;if(automationEnabled)scanner?.start();
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
  let loginBusy=false,backtestBusy=false,archiveBusy=false;
  const withArchiveLock=async fn=>{if(archiveBusy)throw Error('Invalid operation: archive transfer busy');archiveBusy=true;try{return await fn();}finally{archiveBusy=false;}};
@@ -144,6 +146,10 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/market/search',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','searchInstruments',fields(req.body,['query','page'])));});
  app.post('/api/market/depth',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','depth',fields(req.body,['instrument'])));});
  app.post('/api/market/option-chain',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','optionChain',fields(req.body,['underlying','expiry'])));});
+ app.get('/api/scanner',(req,res)=>{if(!scanner)return res.status(503).json({error:'Scanner needs a broker connection'});res.json(scanner.snapshot());});
+ app.post('/api/scanner/config',(req,res)=>{if(!scanner)return res.status(503).json({error:'Scanner needs a broker connection'});res.json(scanner.configure(fields(req.body,['instruments','intervalMinutes','enabled'])));});
+ // A manual scan starts in the background and can take a minute or more; poll GET /api/scanner for progress.
+ app.post('/api/scanner/run',(req,res)=>{if(!scanner)return res.status(503).json({error:'Scanner needs a broker connection'});fields(req.body,[]);if(scanner.running)return res.status(409).json({error:'A scan is already running'});if(!scanner.config.instruments.length)return res.status(400).json({error:'Add instruments to the scanner first'});void scanner.run().catch(()=>{});res.status(202).json({...scanner.snapshot(),running:true});});
  app.get('/api/market/status',(req,res)=>res.json(market?market.snapshot():{state:'UNAVAILABLE',quotes:[],instruments:[],executionAllowed:false}));
  app.post('/api/market/start',(req,res)=>{if(!market)return res.status(503).json({error:'Broker connection unavailable'});res.json(market.start(fields(req.body,['instruments']).instruments));});
  app.post('/api/market/stop',async(req,res)=>{await pendingMatcher?.disarm();await runner?.disarm();res.json(market?market.stop():{state:'UNAVAILABLE',quotes:[],instruments:[]});});
