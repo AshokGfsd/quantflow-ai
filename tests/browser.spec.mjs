@@ -70,7 +70,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByLabel('Duplicate v3 as').fill('Browser regression copy');
  await page.getByRole('button',{name:'Duplicate',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Browser regression copy · v1'})).toBeVisible();
- await page.getByRole('button',{name:'Open'}).nth(1).click();
+ await page.getByRole('row',{name:/^Browser regression strategy 3 /}).getByRole('button',{name:'Open'}).click();
  await page.getByLabel('Choose revision').selectOption('1');
  await expect(page.getByText('Current revision: 3 · PUBLISHED_PAPER')).toBeVisible();
  await page.getByRole('button',{name:'Backtest saved revision'}).click();
