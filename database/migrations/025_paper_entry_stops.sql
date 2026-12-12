@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS paper_entry_stops (
+ account_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+ stopped_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+ FOREIGN KEY(account_id) REFERENCES paper_accounts(id)
+) ENGINE=InnoDB;

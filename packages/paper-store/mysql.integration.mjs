@@ -93,3 +93,11 @@ test('entry controls: risk per trade, order rate, price band and losing-streak c
  t=Date.parse('2026-12-10T10:00:00+05:30');await s.execute(id,order('next-day'),q(100n));
  await s.setRisk(id,{...limits,maxConsecutiveLosses:null});const r=await s.getRisk(id);assert.deepEqual([r.maxRiskPerTrade,r.maxOrdersPerMinute,r.maxPriceDeviationBps,r.maxConsecutiveLosses],[null,null,null,null]);
 });
+test('owner entry stop blocks buys only and survives a new store instance',async()=>{
+ const id=await account();await store.execute(id,order('before-stop',2n),quote);
+ await store.setEntriesStopped(id,true);assert.equal((await new MysqlPaperStore(pool,{clock:()=>now}).snapshot(id)).entriesStopped,true);
+ await assert.rejects(store.execute(id,order('during-stop'),quote),/new entries stopped by owner/);
+ await store.execute(id,order('exit-during-stop',1n,'SELL'),quote);
+ await store.setEntriesStopped(id,false);assert.equal((await store.snapshot(id)).entriesStopped,false);
+ await store.execute(id,order('after-resume'),quote);
+});

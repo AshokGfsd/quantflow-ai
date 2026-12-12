@@ -20,6 +20,7 @@ import {CalendarStore} from '../../packages/market-data/calendar-store.mjs';
 import {nseCalendar,calendarSnapshot,istDate} from '../../packages/market-data/calendar.mjs';
 import {recordRiskLimit} from '../../packages/automation/events.mjs';
 import {HealthWatcher} from '../../packages/automation/watchers.mjs';
+import {EmergencyControl} from '../../packages/automation/emergency.mjs';
 import {MemorySessions} from './sessions.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -58,6 +59,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const automation=brokerPool?new AutomationControl({pool:brokerPool,store,strategies:strategyStore,broker,ai:aiConnection,market,notifier,clock}):null;
  const runner=brokerPool&&broker&&market&&strategyStore?new PaperRunner({pool:brokerPool,store,strategies:strategyStore,broker,market,event:automation?.event.bind(automation),clock}):null;
  const pendingMatcher=market?new PendingMatcher({store,market,event:automation?.event.bind(automation),clock}):null;
+ const emergency=new EmergencyControl({store,runner,pendingMatcher,market,event:automation?automation.event.bind(automation):null,clock});
  const watcher=automation?new HealthWatcher({broker,ai:aiConnection,market,store,event:automation.event.bind(automation),clock}):null;
  if(automationEnabled){automation?.start();runner?.start();pendingMatcher?.start();watcher?.start();}
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
@@ -239,6 +241,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.post('/api/strategies/:id/publish',async(req,res)=>{const v=fields(req.body,['expectedVersion']);res.json(await strategyStore.publish(req.params.id,v.expectedVersion));});
   app.post('/api/strategies/:id/archive',async(req,res)=>{const v=fields(req.body,['expectedVersion','archived']);res.json(await strategyStore.setArchived(req.params.id,v.expectedVersion,v.archived));});
  }
+ app.post('/api/paper/emergency',async(req,res)=>res.json(await emergency.run(req.body)));
  app.post('/api/paper/halt',async(req,res)=>{
   const {halted}=fields(req.body,['halted']);if(halted===true){await pendingMatcher?.disarm();await runner?.disarm();}await store.setHalted('owner',halted);await automation?.event(halted?'EMERGENCY_STOP':'PAPER_RESUME',halted?'Paper execution paused.':'Paper execution resumed.').catch(()=>{});res.json(await store.snapshot('owner'));
  });

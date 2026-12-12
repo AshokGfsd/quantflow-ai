@@ -13,7 +13,12 @@ export const EVENT_CATALOG = Object.freeze({
   ORDER_REJECTED: 'QuantFlow: an automated paper order was rejected or blocked. Review the decisions.',
   RECONCILIATION_FAILURE: 'QuantFlow: paper ledger reconciliation failed. New entries stay blocked until it is resolved.',
   TRAINING_FINISHED: 'QuantFlow: a model training job finished. Review it in ML Research.',
-  STORAGE_LOW: 'QuantFlow: free disk space is low on the Trading Core.'
+  STORAGE_LOW: 'QuantFlow: free disk space is low on the Trading Core.',
+  ENTRIES_STOPPED: 'QuantFlow: new paper entries stopped by the owner. Exits stay available.',
+  ENTRIES_RESUMED: 'QuantFlow: new paper entries resumed.',
+  STRATEGIES_PAUSED: 'QuantFlow: automated paper strategies and pending matching paused.',
+  PENDING_CANCELLED: 'QuantFlow: pending paper orders cancelled by the owner.',
+  POSITIONS_CLOSED: 'QuantFlow: paper position exit requested by the owner. Check the result for anything not closed.'
 });
 
 export const TELEGRAM_KINDS = Object.freeze(Object.keys(EVENT_CATALOG));
