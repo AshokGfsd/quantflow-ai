@@ -300,6 +300,21 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(orders.getByRole('row',{name:/Broker order RELIANCE/})).toHaveCount(0);
  await page.getByLabel('Filter by instrument, ID, status or detail').fill('T77');
  await expect(orders.getByRole('row')).toHaveCount(2);
+ // Automatic Upstox login card (the broker list above is mocked as configured).
+ let tokenState={configured:false,enabled:false,requestTime:'08:30',notifierUrl:null,userId:null,pending:false,lastResult:null};const tokenSettings=[];
+ await page.route('**/api/brokers/upstox/token-request',route=>route.request().method()==='GET'?route.fulfill({json:tokenState}):route.fulfill({json:{...tokenState,pending:true,lastRequestAt:1765682000000,notifierMatches:true}}));
+ await page.route('**/api/brokers/upstox/token-request/settings',route=>{const b=route.request().postDataJSON();tokenSettings.push(b);tokenState={...tokenState,configured:true,enabled:b.enabled,requestTime:b.requestTime,notifierUrl:'http://127.0.0.1:4000/api/brokers/upstox/token-webhook/'+'f'.repeat(64)};return route.fulfill({json:tokenState});});
+ await page.getByRole('button',{name:'Connections',exact:true}).click();
+ const tokenCard=page.getByRole('region',{name:'Automatic Upstox login'});
+ await tokenCard.getByLabel('Request the Upstox login automatically on trading days').check();
+ await tokenCard.getByRole('button',{name:'Create notifier webhook URL'}).click();
+ await expect(tokenCard.getByLabel(/Notifier webhook URL/)).toHaveValue(/token-webhook\/f{64}$/);
+ expect(tokenSettings[0]).toEqual({enabled:true,requestTime:'08:30'});
+ await tokenCard.getByRole('button',{name:'Request login now'}).click();
+ await expect(tokenCard.getByRole('status')).toHaveText('Requested. Approve it in the Upstox app or WhatsApp.');
+ await expect(tokenCard).toContainText('Waiting for your approval');
+ const webhook=await page.request.post(base+'/api/brokers/upstox/token-webhook/'+'0'.repeat(64),{data:{message_type:'access_token'}});
+ expect([400,404]).toContain(webhook.status());
  for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
  await page.setViewportSize({width:1440,height:900});
  // Trading Terminal: authorized history and a live quote, both mocked here.

@@ -52,11 +52,12 @@ export class BrokerService {
   });
   const adapter=this.adapterFactory(provider);
   const token=await adapter.exchange(context.config,this.callback(provider),code);
-  await adapter.read(context.config,token,'profile');
+  const profile=await adapter.read(context.config,token,'profile');
   if(!await this.sessionStore.valid(context.session))throw Error('Invalid session');
   const expiry=expiryCutoff(provider,this.clock()),encrypted=seal(token,this.key,provider+':token:'+context.id);
   const [result]=await this.pool.execute('UPDATE broker_connections SET encrypted_token=?,token_expiry_ms=?,flow_hash=NULL WHERE provider=? AND config_id=? AND flow_hash=?',[encrypted,String(expiry),provider,context.id,stateHash]);
   if(result.affectedRows!==1)throw Error('Invalid operation: authorization superseded');
+  try{await this.onAuthorized?.(provider,profile);}catch{/* recording the user is best effort */}
  }
  async marketFeedAuthorization(){
   const [[r]]=await this.pool.execute("SELECT * FROM broker_connections WHERE provider='upstox'");

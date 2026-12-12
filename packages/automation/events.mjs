@@ -20,7 +20,9 @@ export const EVENT_CATALOG = Object.freeze({
   PENDING_CANCELLED: 'QuantFlow: pending paper orders cancelled by the owner.',
   POSITIONS_CLOSED: 'QuantFlow: paper position exit requested by the owner. Check the result for anything not closed.',
   AI_SERVER_MAINTENANCE: 'QuantFlow: AI server maintenance requested from the Cluster page.',
-  COMPLIANCE_CHANGED: 'QuantFlow: compliance settings changed and need your review.'
+  COMPLIANCE_CHANGED: 'QuantFlow: compliance settings changed and need your review.',
+  BROKER_TOKEN_REQUESTED: 'QuantFlow: Upstox login requested. Approve it in the Upstox app or WhatsApp.',
+  BROKER_AUTHORIZED: 'QuantFlow: Upstox authorized for today.'
 });
 
 export const TELEGRAM_KINDS = Object.freeze(Object.keys(EVENT_CATALOG));
