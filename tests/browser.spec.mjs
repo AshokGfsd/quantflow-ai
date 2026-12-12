@@ -104,6 +104,9 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  // Connected-state fixtures test the UI and request contracts, not real inference.
  const chatRequests=[];
  let failNext=false;
+ let downloadState='IDLE';const modelControls=[];
+ await page.route('**/api/ai/model-status',route=>route.fulfill({json:{installed:[{name:'qwen3.5:4b',size:3400000000}],running:[],allowlist:['qwen3.5:2b','qwen3.5:4b'],download:{model:downloadState==='IDLE'?null:'qwen3.5:2b',state:downloadState,status:downloadState==='RUNNING'?'downloading':null,completed:500000000,total:2000000000,error:null}}}));
+ await page.route('**/api/ai/model-control',route=>{modelControls.push(route.request().postDataJSON());downloadState='RUNNING';return route.fulfill({json:{model:'qwen3.5:2b',action:'pull',started:true}});});
  await page.route('**/api/ai/status',route=>route.fulfill({json:{origin:'https://ai.example.test',paired:true,reachable:true,models:['qwen3.5:4b'],latencyMs:42}}));
  await page.route('**/api/ai/chat',async route=>{chatRequests.push(route.request().postDataJSON());if(failNext){failNext=false;await route.fulfill({status:503,json:{error:'Fixture unavailable'}});}else await route.fulfill({json:{model:'qwen3.5:4b',text:'Fixture research answer',verifiedMarketData:false,scope:'research-only'}});});
  await page.route('**/api/ai/context-chat',async route=>{chatRequests.push(route.request().postDataJSON());await route.fulfill({json:{model:'qwen3.5:4b',text:'Fixture context answer',context:{source:'RECONCILED_PAPER_LEDGER_AND_OBSERVED_MARKS'},scope:'research-only'}});});
@@ -136,7 +139,11 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'Connection',exact:true}).click();
  await expect(page.getByLabel('One-time pairing code')).toBeVisible();
  await page.getByRole('button',{name:'Model & strategy tools',exact:true}).click();
- await expect(page.getByRole('heading',{name:'Model lifecycle'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Model manager'})).toBeVisible();
+ await expect(page.getByRole('row',{name:/qwen3.5:4b Downloaded/})).toBeVisible();
+ await page.getByRole('row',{name:/qwen3.5:2b Not downloaded/}).getByRole('button',{name:'Download'}).click();
+ expect(modelControls[0]).toEqual({model:'qwen3.5:2b',action:'pull'});
+ await expect(page.getByText(/Download qwen3.5:2b: downloading · 0.47 GiB of 1.86 GiB \(25%\)/)).toBeVisible();
  await page.getByRole('button',{name:'Research chat',exact:true}).click();
  await expect(page.getByText('Fixture context answer')).toBeVisible();
  for(const width of [1440,1024,390]){

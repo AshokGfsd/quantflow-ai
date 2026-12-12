@@ -219,3 +219,50 @@ class QwenNonThinkingTest(unittest.TestCase):
         from gateway import ollama_chat_payload
         self.assertEqual(ollama_chat_payload({"model":"local:4b","stream":False}),{"model":"local:4b","stream":False})
         self.assertEqual(ollama_chat_payload({"model":"qwen3.5:4b","stream":False})["think"],False)
+
+
+class ModelDownloadTest(unittest.TestCase):
+    def setUp(self):
+        self.calls=[];self.refuse=False
+        def handler(request):
+            self.calls.append((request.method,request.url.path,request.content))
+            if request.url.path=='/api/pull':
+                if self.refuse:
+                    return httpx.Response(200,content=b'{"status":"pulling manifest"}\n{"error":"file does not exist"}\n')
+                lines=[{"status":"pulling manifest"},{"status":"downloading","digest":"sha256:x","total":100,"completed":40},{"status":"downloading","total":100,"completed":100},{"status":"success"}]
+                return httpx.Response(200,content=("\n".join(json.dumps(l) for l in lines)+"\n").encode())
+            if request.url.path=='/api/delete':
+                return httpx.Response(200 if json.loads(request.content)["model"]=="local:4b" else 404)
+            if request.url.path in ('/api/tags','/api/ps'):return httpx.Response(200,json={'models':[]})
+            return httpx.Response(404)
+        self.client=TestClient(create_app(KEY,{'local:4b','other:1b'},httpx.MockTransport(handler),lambda:NOW))
+        self.client.__enter__();self.addCleanup(self.client.__exit__,None,None,None)
+    def control(self,model,action):
+        body=json.dumps({"model":model,"action":action}).encode()
+        return self.client.post('/v1/model-control',content=body,headers=headers('POST','/v1/model-control',body))
+    def status(self):
+        return self.client.get('/v1/model-status',headers=headers('GET','/v1/model-status')).json()["download"]
+    def wait(self):
+        import time
+        for _ in range(100):
+            s=self.status()
+            if s["state"]!="RUNNING":return s
+            time.sleep(.02)
+        self.fail("download did not finish")
+    def test_download_reports_progress_and_success(self):
+        r=self.control("local:4b","pull")
+        self.assertEqual(r.status_code,200);self.assertTrue(r.json()["started"])
+        s=self.wait()
+        self.assertEqual([s["state"],s["model"],s["completed"],s["total"],s["status"],s["error"]],["SUCCEEDED","local:4b",100,100,"success",None])
+        self.assertEqual(json.loads([c for c in self.calls if c[1]=='/api/pull'][0][2]),{"model":"local:4b","stream":True})
+    def test_download_error_and_allowlist(self):
+        self.refuse=True
+        self.control("local:4b","pull");s=self.wait()
+        self.assertEqual([s["state"],s["error"]],["FAILED","Model service refused the download"])
+        self.assertNotIn("file does not exist",json.dumps(s))
+        self.assertEqual(self.control("qwen3.5:72b","pull").status_code,422)
+        self.assertFalse(any(c[1]=='/api/pull' and b'72b' in c[2] for c in self.calls))
+    def test_remove_installed_and_missing(self):
+        self.assertEqual(self.control("local:4b","remove").json(),{"model":"local:4b","action":"remove","acknowledged":True})
+        self.assertEqual(self.control("other:1b","remove").status_code,404)
+        self.assertEqual(self.control("not-allowed","remove").status_code,422)
