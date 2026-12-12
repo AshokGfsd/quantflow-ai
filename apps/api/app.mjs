@@ -190,6 +190,24 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   const answer=await aiConnection.contextChat(v.model,v.prompt,context,v.fallbackModel,v.history);
   res.json({...answer,context});
  });
+ app.post('/api/ai/chat-stream',async(req,res)=>{
+  if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});
+  const v=fields(req.body,['model','prompt',...['fallbackModel','history','contextScope','confirmation'].filter(k=>Object.hasOwn(req.body??{},k))]);
+  let context=null;
+  if(v.contextScope!==undefined){
+   if(v.confirmation!=='SEND_PRIVATE_RESEARCH_CONTEXT'||typeof v.prompt!=='string'||!v.prompt.trim()||v.prompt.length>2000)throw Error('Invalid context chat approval or prompt');
+   context=await collectResearchContext(v.contextScope,{store,market,runner,backtests,clock});
+  }else if(v.confirmation!==undefined)throw Error('Invalid context chat approval or prompt');
+  const abort=new AbortController();res.on('close',()=>abort.abort());
+  const events=aiConnection.chatStream({model:v.model,prompt:v.prompt,fallbackModel:v.fallbackModel??null,history:v.history??[],context,signal:abort.signal});
+  const first=await events.next();
+  res.status(200).set({'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});res.flushHeaders();
+  const write=e=>res.write(JSON.stringify(e)+'\n');
+  if(context)write({type:'context',context});
+  if(!first.done)write(first.value);
+  for await(const e of events){if(abort.signal.aborted)break;write(e);}
+  res.end();
+ });
  app.post('/api/ai/chat',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt,fallbackModel,history}=fields(req.body,['model','prompt',...['fallbackModel','history'].filter(k=>Object.hasOwn(req.body??{},k))]);res.json(await aiConnection.chat(model,prompt,fallbackModel,history));});
  app.get('/api/session',(req,res)=>res.json({authenticated:true,mode:'PAPER'}));
  app.post('/api/logout',async(req,res)=>{await sessionStore.revoke(req.sessionToken);res.clearCookie(cookieName,{httpOnly:true,secure,sameSite:'strict',path:'/'}).json({authenticated:false});});

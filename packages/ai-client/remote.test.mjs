@@ -47,3 +47,21 @@ test('model settings are bounded before they leave Core',async()=>{
  assert.deepEqual(await remote.modelSettings(key,v),v);assert.deepEqual(sent,[origin+'/v1/model-settings',v]);
  for(const bad of [{...v,contextLength:512},{...v,timeoutSeconds:61},{...v,extra:1},{model:'x',contextLength:4096}])await assert.rejects(remote.modelSettings(key,bad),/Invalid model settings/);
 });
+test('streamed chat yields validated events across chunk boundaries',async()=>{
+ const ndjson=(parts,type='application/x-ndjson')=>async(url,opts)=>{const enc=new TextEncoder();return new Response(new ReadableStream({start(c){for(const p of parts)c.enqueue(enc.encode(p));c.close();}}),{headers:{'content-type':type}});};
+ const collect=async gen=>{const out=[];for await(const e of gen)out.push(e);return out;};
+ const meta=JSON.stringify({type:'meta',model:'local:4b',fallbackUsed:false})+'\n';
+ let sent;const remote=new AiRemote({origin,fetcher:async(url,opts)=>{sent=JSON.parse(opts.body);return ndjson([meta+'{"type":"delta","te','xt":"Hello"}\n{"type":"delta","text":" there"}\n','{"type":"done","outputWarnings":["CLAIMS_TRADE_ACTION","x"]}\n'])();}});
+ const events=await collect(remote.chatStream(key,{model:'local:4b',prompt:'hi',history:[{role:'user',content:'a'},{role:'assistant',content:'b'}]}));
+ assert.deepEqual(events.map(e=>e.type),['meta','delta','delta','done']);
+ assert.equal(events.filter(e=>e.type==='delta').map(e=>e.text).join(''),'Hello there');
+ assert.deepEqual(events[3].outputWarnings,['CLAIMS_TRADE_ACTION']);
+ assert.equal(sent.stream,true);assert.equal(sent.history.length,2);
+ const injected=await collect(new AiRemote({origin,fetcher:ndjson([meta,'{"type":"order","side":"BUY"}\n'])}).chatStream(key,{model:'local:4b',prompt:'hi'}));
+ assert.deepEqual(injected.at(-1),{type:'error',error:'Invalid AI stream event'});
+ const wrongModel=await collect(new AiRemote({origin,fetcher:ndjson(['{"type":"meta","model":"evil:70b","fallbackUsed":true}\n'])}).chatStream(key,{model:'local:4b',prompt:'hi'}));
+ assert.equal(wrongModel.at(-1).type,'error');
+ const cut=await collect(new AiRemote({origin,fetcher:ndjson([meta,'{"type":"delta","text":"Hal"}\n'])}).chatStream(key,{model:'local:4b',prompt:'hi'}));
+ assert.deepEqual(cut.at(-1),{type:'error',error:'AI answer ended without completion'});
+ await assert.rejects(collect(new AiRemote({origin,fetcher:ndjson([meta],'application/json')}).chatStream(key,{model:'local:4b',prompt:'hi'})),/AI gateway unavailable/);
+});

@@ -49,3 +49,20 @@ Detection is heuristic. It flags common patterns and is not proof that text is s
 - **Defaults:** chat uses 2,048 tokens of context (4,096 with history), context chat 4,096 (8,192 with history), strategy drafts 4,096. A set `contextLength` replaces these for that model in every endpoint, and `maxTokens` replaces the reply limit.
 - **Timeouts:** Core waits at most 70 seconds for an answer, so with a fallback model the primary gets at most 30 seconds and the fallback at most 30.
 - **Where to set them:** AI Workspace → Model manager → Model settings. Larger contexts use more memory, so check the AI server's free RAM first.
+
+## Streamed replies
+
+`/v1/chat` and `/v1/context-chat` accept `"stream": true`. They then answer with `application/x-ndjson`, one JSON event per line:
+
+| Event | Fields |
+| --- | --- |
+| `meta` | `model`, `requestedModel`, `fallbackUsed`, sent with the first token |
+| `delta` | `text`, the next piece of the answer |
+| `done` | `outputWarnings`, plus `contextUsed` and `untrustedInstructionsDetected` for context chat |
+| `error` | `error`, a generic reason. The stream ends here. |
+
+- **Fallback:** the fallback model is tried only if the primary fails before its first token. A stream cut off after the first token ends with `error` "Answer interrupted; it may be incomplete".
+- **Limits:** the same timeouts as non-streamed chat, answers up to 256 KiB, lines up to 64 KiB.
+- **Core:** `POST /api/ai/chat-stream` (same fields as `/api/ai/chat`, plus `contextScope` and `confirmation` for a snapshot). Core validates every event, drops unknown types and models, and passes the events to the browser, prefixed with a `context` event when a snapshot was sent. Errors before streaming starts are ordinary JSON errors. Closing the page stops the request to the AI server.
+- **Screen:** the AI Workspace shows the answer as it is written, with a **Stop** button. A stopped or interrupted answer is kept, with a note that it may be incomplete.
+- **Proxies:** both sides send `X-Accel-Buffering: no`. If answers still arrive all at once, a proxy in front of Core or the AI server is buffering responses.
