@@ -1,3 +1,4 @@
+import {recentHistory} from './chat-history.mjs';
 import ModelTools from './ModelTools.jsx';
 import {NavIcon} from './TerminalShell.jsx';
 import React,{useEffect,useRef,useState} from 'react';
@@ -9,6 +10,7 @@ const suggestions=[
 ];
 export default function AiWorkspace({api}){
  const [view,setView]=useState('chat'),[status,setStatus]=useState(null),[statusError,setStatusError]=useState(''),[code,setCode]=useState(''),[model,setModel]=useState(''),[fallbackModel,setFallbackModel]=useState('');
+ const [remember,setRemember]=useState(true);
  const [contextScope,setContextScope]=useState('none'),[consent,setConsent]=useState(false),[prompt,setPrompt]=useState(''),[messages,setMessages]=useState([]),[pending,setPending]=useState(null),[chatError,setChatError]=useState(''),[busy,setBusy]=useState(false),[toolsBusy,setToolsBusy]=useState(false);
  const transcript=useRef(null),composer=useRef(null),lock=useRef(false),sequence=useRef(0);
  const blocked=busy||toolsBusy,models=status?.models||[],canChat=Boolean(status?.reachable&&models.includes(model)),maxLength=contextScope==='none'?8000:2000;
@@ -23,8 +25,8 @@ export default function AiWorkspace({api}){
   if(lock.current||toolsBusy||!canChat||!prompt.trim()||prompt.length>maxLength||(contextScope!=='none'&&!consent))return;
   const question=prompt.trim(),scope=contextScope,id=++sequence.current;
   lock.current=true;setBusy(true);setChatError('');setPending({id,question});
-  // Prior transcript is never sent automatically; requests remain independent.
-  try{const payload={model,prompt:question,fallbackModel:fallbackModel||null};
+  // With memory on, the last exchanges go to the paired AI server only, newest kept first within the gateway's limits.
+  try{const history=remember?recentHistory(messages):[];const payload={model,prompt:question,fallbackModel:fallbackModel||null,...(history.length?{history}:{})};
    const answer=scope==='none'?await api('ai/chat',payload):await api('ai/context-chat',{...payload,contextScope:scope,confirmation:'SEND_PRIVATE_RESEARCH_CONTEXT'});
    setMessages(old=>[...old.slice(-19),{id,question,answer}]);setPrompt('');setConsent(false);
   }catch(e){setChatError(e.message);setConsent(false);}finally{setPending(null);lock.current=false;setBusy(false);}
@@ -46,6 +48,7 @@ export default function AiWorkspace({api}){
     {chatError&&<p className="alert" role="alert">{chatError}. Your question is retained; check connection and retry.</p>}
     <div className="ai-config-row"><label>Model<select disabled={blocked||!models.length} value={model} onChange={e=>{setModel(e.target.value);if(fallbackModel===e.target.value)setFallbackModel('');}}>{!models.length&&<option value="">No installed model</option>}{models.map(m=><option key={m}>{m}</option>)}</select></label><label>Read-only context<select disabled={blocked} value={contextScope} onChange={e=>{setContextScope(e.target.value);setConsent(false);}}><option value="none">None — general research</option><option value="portfolio">Reconciled paper portfolio</option><option value="market">Observed market quotes</option><option value="decisions">Paper decision journal</option><option value="backtests">Saved historical backtests</option></select></label></div>
     <details className="ai-advanced"><summary>Advanced model settings</summary><label>Fallback model (optional)<select disabled={blocked} value={fallbackModel} onChange={e=>setFallbackModel(e.target.value)}><option value="">No fallback</option>{models.filter(m=>m!==model).map(m=><option key={m}>{m}</option>)}</select></label><p>One fallback attempt on model-service failure or timeout, not on authentication errors or busy requests.</p></details>
+    <label className="ai-consent"><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/>Remember this conversation: send up to the last six exchanges to my paired AI server with each question.</label>
     {contextScope!=='none'&&<label className="ai-consent"><input type="checkbox" disabled={blocked} checked={consent} onChange={e=>setConsent(e.target.checked)}/>Send the selected private research snapshot to my paired AI server. No broker credentials or order tools are included.</label>}
     <div className="ai-input-box"><label className="ai-input-label" htmlFor="research-question">Research question</label><textarea id="research-question" ref={composer} rows="3" placeholder="Ask QuantFlow about a strategy, risk or research result…" required maxLength={maxLength} disabled={blocked||!canChat} value={prompt} onChange={e=>setPrompt(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}}/><div className="ai-input-footer"><small>{prompt.length}/{maxLength} · Enter to send · Shift+Enter for new line</small><button type="submit" disabled={blocked||!canChat||!prompt.trim()||prompt.length>maxLength||(contextScope!=='none'&&!consent)}>{pending?'Processing…':'Send'}<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></div></div>
     <p className="ai-disclaimer">AI output can be inaccurate. No real-money orders or automatic conversation memory.</p>
