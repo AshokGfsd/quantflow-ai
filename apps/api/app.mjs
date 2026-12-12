@@ -192,7 +192,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});
   const v=fields(req.body,['model','prompt','contextScope','confirmation',...['fallbackModel','history'].filter(k=>Object.hasOwn(req.body??{},k))]);
   if(v.confirmation!=='SEND_PRIVATE_RESEARCH_CONTEXT'||typeof v.prompt!=='string'||!v.prompt.trim()||v.prompt.length>2000)throw Error('Invalid context chat approval or prompt');
-  const context=await collectResearchContext(v.contextScope,{store,market,runner,backtests,clock});
+  const context=await collectResearchContext(v.contextScope,{store,market,runner,backtests,scanner,clock});
   const answer=await aiConnection.contextChat(v.model,v.prompt,context,v.fallbackModel,v.history);
   res.json({...answer,context});
  });
@@ -202,7 +202,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   let context=null;
   if(v.contextScope!==undefined){
    if(v.confirmation!=='SEND_PRIVATE_RESEARCH_CONTEXT'||typeof v.prompt!=='string'||!v.prompt.trim()||v.prompt.length>2000)throw Error('Invalid context chat approval or prompt');
-   context=await collectResearchContext(v.contextScope,{store,market,runner,backtests,clock});
+   context=await collectResearchContext(v.contextScope,{store,market,runner,backtests,scanner,clock});
   }else if(v.confirmation!==undefined)throw Error('Invalid context chat approval or prompt');
   const abort=new AbortController();res.on('close',()=>abort.abort());
   const events=aiConnection.chatStream({model:v.model,prompt:v.prompt,fallbackModel:v.fallbackModel??null,history:v.history??[],context,signal:abort.signal});
