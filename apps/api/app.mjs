@@ -17,7 +17,9 @@ import {NewsStore} from '../../packages/news/index.mjs';
 import express from 'express';
 import {MarketFeed} from '../../packages/market-data/upstox-feed.mjs';
 import {CalendarStore} from '../../packages/market-data/calendar-store.mjs';
-import {nseCalendar,calendarSnapshot} from '../../packages/market-data/calendar.mjs';
+import {nseCalendar,calendarSnapshot,istDate} from '../../packages/market-data/calendar.mjs';
+import {recordRiskLimit} from '../../packages/automation/events.mjs';
+import {HealthWatcher} from '../../packages/automation/watchers.mjs';
 import {MemorySessions} from './sessions.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -56,7 +58,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const automation=brokerPool?new AutomationControl({pool:brokerPool,store,strategies:strategyStore,broker,ai:aiConnection,market,notifier,clock}):null;
  const runner=brokerPool&&broker&&market&&strategyStore?new PaperRunner({pool:brokerPool,store,strategies:strategyStore,broker,market,event:automation?.event.bind(automation),clock}):null;
  const pendingMatcher=market?new PendingMatcher({store,market,event:automation?.event.bind(automation),clock}):null;
- if(automationEnabled){automation?.start();runner?.start();pendingMatcher?.start();}
+ const watcher=automation?new HealthWatcher({broker,ai:aiConnection,market,store,event:automation.event.bind(automation),clock}):null;
+ if(automationEnabled){automation?.start();runner?.start();pendingMatcher?.start();watcher?.start();}
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
  let loginBusy=false,backtestBusy=false,archiveBusy=false;
  const withArchiveLock=async fn=>{if(archiveBusy)throw Error('Invalid operation: archive transfer busy');archiveBusy=true;try{return await fn();}finally{archiveBusy=false;}};
@@ -243,7 +246,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   const v=fields(req.body,Object.hasOwn(req.body??{},'feeBps')?['id','instrument','side','quantity','manualPrice','mode','feeBps']:['id','instrument','side','quantity','manualPrice','mode']);
   if(v.mode!=='PAPER')throw Error('Live execution unavailable');
   if(!/^[A-Za-z0-9_.:|-]{1,128}$/.test(v.instrument)||!['BUY','SELL'].includes(v.side))throw Error('Invalid order');
-  const result=await store.execute('owner',{id:v.id,instrument:v.instrument,side:v.side,quantity:integer(v.quantity),feeBps:v.feeBps??0,mode:'PAPER'},{instrument:v.instrument,price:integer(v.manualPrice),timestampMs:clock()});
+  let result;try{result=await store.execute('owner',{id:v.id,instrument:v.instrument,side:v.side,quantity:integer(v.quantity),feeBps:v.feeBps??0,mode:'PAPER'},{instrument:v.instrument,price:integer(v.manualPrice),timestampMs:clock()});}
+  catch(e){if(automation)await recordRiskLimit(automation.event.bind(automation),e,istDate(clock()));throw e;}
   if(!result.replayed)await automation?.event('PAPER_FILL','Simulated order filled. See paper history.','paper:'+result.orderId).catch(()=>{});
   res.json({...result,dataSource:'MANUAL_SIMULATION'});
  });
@@ -277,6 +281,6 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   if(safeError(err))return res.status(400).json({error:err.message});
   res.status(503).json({error:'Operation unavailable; verify current state before retry'});
  });
- app.locals.shutdown=()=>{calendar?.stop();candidateRunner?.stop();archiveScheduler?.stop();sentimentRunner?.stop();pendingMatcher?.stop();runner?.stop();automation?.stop();market?.stop();};
+ app.locals.shutdown=()=>{watcher?.stop();calendar?.stop();candidateRunner?.stop();archiveScheduler?.stop();sentimentRunner?.stop();pendingMatcher?.stop();runner?.stop();automation?.stop();market?.stop();};
  return app;
 }

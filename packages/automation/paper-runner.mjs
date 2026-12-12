@@ -4,6 +4,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {compileStrategy,validateCandles,validateStrategy} from '../strategy-engine/index.mjs';
 import {indiaDayBounds} from '../decision-engine/risk.mjs';
 import {nseCalendar,istDate} from '../market-data/calendar.mjs';
+import {recordRiskLimit} from './events.mjs';
 const MIN=60000;
 const validInstrument=k=>typeof k==='string'&&/^NSE_EQ\|[A-Z0-9]{12}$/.test(k);
 export function validateBasket(instruments){
@@ -159,7 +160,7 @@ export class PaperRunner {
    const q=freshQuote(this.market.snapshot(),config.instrument,decisionTime),d=decidePaper({strategy:strategy.config,candles,held,quote:q,now:decisionTime,protection});
    if(this.clock()>=d.expiresAt||config.generation!==this.activeGeneration)return;
    const report={...d,order:undefined,protection,mode:'PAPER',dataSource:'AUTHORIZED_COMPLETED_CANDLES_AND_OBSERVED_LTPC',strategyId:strategy.id,version:strategy.version,modelId:null,processingMs:this.clock()-start,feesIncluded:true,executionAllowed:false};
-   if(!d.order){await this.record(id,config,d.decision,'RECORDED',report);this.lastError=null;return;}
+   if(!d.order){await this.record(id,config,d.decision,'RECORDED',report);if(d.decision==='REJECT')await this.event?.('ORDER_REJECTED','Automated paper order rejected: '+d.reason+'.','rejected:'+id).catch(()=>{});this.lastError=null;return;}
    const quote={instrument:config.instrument,price:d.order.price,timestampMs:q.lastTradeAt};
    try{
     const fill=await this.store.execute('owner',{id,instrument:config.instrument,side:d.order.side,quantity:d.order.quantity,feeBps:d.order.feeBps,mode:'PAPER'},quote,{generation:config.generation,strategyId:config.strategy_id,version:Number(config.version),expectedHeld:held,report,check:()=>{
@@ -168,7 +169,7 @@ export class PaperRunner {
     }});
     if(!fill.replayed)await this.event?.('PAPER_FILL','Automated simulated fill recorded.','paper:'+id);
     this.lastError=null;
-   }catch(e){await this.record(id,config,d.decision,'BLOCKED_OR_UNCONFIRMED',{...report,reason:'Execution blocked or commit not confirmed; inspect paper ledger'});this.lastError='Paper execution blocked or unconfirmed';}
+   }catch(e){await this.record(id,config,d.decision,'BLOCKED_OR_UNCONFIRMED',{...report,reason:'Execution blocked or commit not confirmed; inspect paper ledger'});this.lastError='Paper execution blocked or unconfirmed';if(!await recordRiskLimit(this.event,e,istDate(decisionTime)))await this.event?.('ORDER_REJECTED','Automated paper order blocked or unconfirmed; inspect the decision and paper ledger.','rejected:'+id).catch(()=>{});}
   }catch{this.lastError='Waiting for valid authorized data, regular session, and complete candles';}
   finally{this.busy=false;}
  }
