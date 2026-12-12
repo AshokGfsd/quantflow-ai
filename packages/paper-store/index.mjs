@@ -1,3 +1,4 @@
+import {decisionColumns} from '../decision-engine/record.mjs';
 import {markDay} from './valuation.mjs';
 import {optionalRiskAmount,checkPortfolioEntry,validateEntryControls,controlsView,controlsRow,checkEntryControls,checkPriceBand,ENTRY_CONTROL_KEYS} from './portfolio-risk.mjs';
 import {validatePending,pendingId,pendingView,pendingFillId,evaluatePending,observedQuote,terminal} from './pending.mjs';
@@ -200,7 +201,7 @@ export class MysqlPaperStore {
     if(order.side==='BUY')await c.execute('UPDATE paper_auto_protection SET entry_price=?,entry_executed_ms=?,peak_close=? WHERE config_id=1 AND instrument=?',[String(q.price),String(now),String(q.price),order.instrument]);
     else await c.execute('UPDATE paper_auto_protection SET entry_price=NULL,entry_executed_ms=NULL,peak_close=NULL,last_exit_candle_ms=? WHERE config_id=1 AND instrument=?',[String(auto.report.candleTimestamp),order.instrument]);
    }
-   if(auto)await c.execute("INSERT INTO paper_auto_decisions(id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report) VALUES (?,?,?,?,?,?,'FILLED',?)",[order.id,auto.strategyId,auto.version,order.instrument,String(auto.report.candleTimestamp),auto.report.decision,JSON.stringify({...auto.report,simulatedFillRecorded:true})]);
+   if(auto)await c.execute("INSERT INTO paper_auto_decisions(id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report,model_id,probability,risk_result,processing_ms) VALUES (?,?,?,?,?,?,'FILLED',?,?,?,?,?)",[order.id,auto.strategyId,auto.version,order.instrument,String(auto.report.candleTimestamp),auto.report.decision,JSON.stringify({...auto.report,simulatedFillRecorded:true}),...decisionColumns(auto.report)]);
    if(pending)await c.execute('INSERT INTO paper_pending_fills(account_id,order_id,pending_id) VALUES (?,?,?)',[id,order.id,pending.id]);
    return receipt({...row,fee_bps:order.feeBps,fee_paise:String(fee),charges:breakdown?chargesView(breakdown):null,auto_decision_id:auto?order.id:null,pending_id:pending?.id});
  }

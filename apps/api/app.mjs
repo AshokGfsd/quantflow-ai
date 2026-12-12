@@ -58,9 +58,9 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  if(calendar){if(automationEnabled)calendar.start();else void calendar.load().catch(()=>{});}
  store.bindMarketSnapshot?.(()=>market?.snapshot()??null);
  const automation=brokerPool?new AutomationControl({pool:brokerPool,store,strategies:strategyStore,broker,ai:aiConnection,market,notifier,clock}):null;
- const runner=brokerPool&&broker&&market&&strategyStore?new PaperRunner({pool:brokerPool,store,strategies:strategyStore,broker,market,event:automation?.event.bind(automation),clock}):null;
- const pendingMatcher=market?new PendingMatcher({store,market,event:automation?.event.bind(automation),clock}):null;
  const coreModel=brokerPool?new CoreModelStore({pool:brokerPool,ai:aiConnection,broker,clock}):null;
+ const runner=brokerPool&&broker&&market&&strategyStore?new PaperRunner({pool:brokerPool,store,strategies:strategyStore,broker,market,event:automation?.event.bind(automation),model:coreModel,clock}):null;
+ const pendingMatcher=market?new PendingMatcher({store,market,event:automation?.event.bind(automation),clock}):null;
  const emergency=new EmergencyControl({store,runner,pendingMatcher,market,event:automation?automation.event.bind(automation):null,clock});
  const watcher=automation?new HealthWatcher({broker,ai:aiConnection,market,store,event:automation.event.bind(automation),clock}):null;
  if(automationEnabled){automation?.start();runner?.start();pendingMatcher?.start();watcher?.start();}
