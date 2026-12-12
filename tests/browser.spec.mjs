@@ -91,7 +91,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByLabel('OHLCV candle array')).toHaveValue('');
  // Visit every workspace in the authenticated disposable deployment.
  await page.setViewportSize({width:1440,height:900});
- const routes=['Portfolio','Paper orders','Trade Journal','Trading Terminal','Scanner','Market Watch','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','AI Opportunities','ML Research','Automation','Connections','Cluster','Sandbox','System'];
+ const routes=['Portfolio','Paper orders','Trade Journal','Trading Terminal','Scanner','Market Watch','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','AI Opportunities','ML Research','Automation','Connections','Cluster','Settings','Sandbox','System'];
  for(const width of [1440,1024,390]){
   await page.setViewportSize({width,height:900});
   for(const route of routes){
@@ -208,6 +208,20 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  expect(controls).toEqual([{action:'restart-gateway',confirmation:'RESTART_AI_GATEWAY'}]);
  await page.locator('summary',{hasText:'Update the AI server'}).click();
  await expect(page.locator('pre').filter({hasText:'update.sh ai '+commit})).toBeVisible();
+ for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
+ await page.setViewportSize({width:1440,height:900});
+ // Settings: one place for preferences and a summary of account configuration.
+ await page.route('**/api/paper/risk',route=>route.request().method()==='GET'?route.fulfill({json:{limits:{maxDailyOrders:20,maxOpenPositions:5,maxGrossCost:'5000000',maxDailyBuyValue:'5000000',maxDailyRealizedLoss:'100000',maxDailyMarkedLoss:null,maxInstrumentCost:null,maxOpenUnrealizedLoss:null,maxRiskPerTrade:'25000',maxOrdersPerMinute:2,maxPriceDeviationBps:150,maxConsecutiveLosses:3}}}):route.continue());
+ await page.getByRole('button',{name:'Settings',exact:true}).click();
+ const riskTable=page.getByRole('table',{name:'Risk limits'});
+ await expect(riskTable.getByRole('row',{name:'Gross open cost ₹50,000.00'})).toBeVisible();
+ await expect(riskTable.getByRole('row',{name:'Price deviation from last trade 150 bps (1.50%)'})).toBeVisible();
+ await expect(riskTable.getByRole('row',{name:'Marked loss per day Not set'})).toBeVisible();
+ await expect(page.getByRole('table',{name:'Installation'}).getByRole('row',{name:'Live trading Locked'})).toBeVisible();
+ await page.getByLabel('Appearance').last().selectOption('graphite');
+ await expect(page.locator('html')).toHaveAttribute('data-theme','graphite');
+ await page.getByRole('button',{name:'Open Risk & Research'}).click();
+ await expect(page.locator('main h1')).toHaveText('Risk & Research');
  for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
  await page.setViewportSize({width:1440,height:900});
  // Decision records show model probability, risk result and processing time.
