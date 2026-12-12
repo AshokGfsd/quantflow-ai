@@ -179,6 +179,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  }
  app.get('/api/ai/archive-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.archiveStatus());});
  app.get('/api/ai/model-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.modelStatus());});
+ app.post('/api/ai/model-settings',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.modelSettings(fields(req.body,['model','contextLength','maxTokens','timeoutSeconds'])));});
  app.post('/api/ai/model-control',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,action}=fields(req.body,['model','action']);res.json(await aiConnection.control(model,action));});
  app.post('/api/ai/strategy',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt}=fields(req.body,['model','prompt']);res.json(await aiConnection.strategy(model,prompt));});
  app.post('/api/ai/context-chat',async(req,res)=>{

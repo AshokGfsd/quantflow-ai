@@ -43,6 +43,17 @@ export default function ModelInventory({api, disabled, onChanged = () => {}}) {
           </>}</div></td>
       </tr>; })}</tbody>
     </table></div>}
+    {inv && inv.installed.length > 0 && <details>
+      <summary>Model settings</summary>
+      <p>Blank uses the default: 2,048 tokens of context for chat (4,096 with history or a snapshot), 512-token replies, and up to 58 seconds, or 25 plus 30 with a fallback model. Larger contexts use more memory on the AI server.</p>
+      {inv.installed.map(({name}) => { const v = inv.settings?.[name] ?? {}; const num = x => x === '' ? null : Number(x); return <form key={name + JSON.stringify(v)} className="terminal-form" onSubmit={e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.currentTarget)); void run(async () => { setResult(await api('ai/model-settings', {model: name, contextLength: num(d.contextLength), maxTokens: num(d.maxTokens), timeoutSeconds: num(d.timeoutSeconds)})); await refresh(); }); }}>
+        <h3>{name}</h3>
+        <label>Context length (tokens, 1,024–32,768)<input name="contextLength" type="number" min="1024" max="32768" step="1" defaultValue={v.contextLength ?? ''}/></label>
+        <label>Maximum reply (tokens, 64–2,048)<input name="maxTokens" type="number" min="64" max="2048" step="1" defaultValue={v.maxTokens ?? ''}/></label>
+        <label>Timeout (seconds, 10–60)<input name="timeoutSeconds" type="number" min="10" max="60" step="1" defaultValue={v.timeoutSeconds ?? ''}/></label>
+        <button className="secondary" disabled={busy || disabled}>Save {name} settings</button>
+      </form>; })}
+    </details>}
     <button className="secondary" disabled={busy} onClick={() => run(refresh)}>Refresh</button>
     {result && <pre>{JSON.stringify(result, null, 2)}</pre>}
   </section>;

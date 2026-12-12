@@ -41,3 +41,9 @@ test('safety flags from the gateway are whitelisted',async()=>{
  assert.deepEqual(safetyFlags({untrustedInstructionsDetected:-1}),{outputWarnings:[],untrustedInstructionsDetected:0});
  assert.deepEqual(safetyFlags({}),{outputWarnings:[],untrustedInstructionsDetected:0});
 });
+test('model settings are bounded before they leave Core',async()=>{
+ let sent=null;const remote=new AiRemote({origin,fetcher:async(url,opts)=>{sent=[url,JSON.parse(opts.body)];return Response.json(JSON.parse(opts.body));}});
+ const v={model:'qwen3.5:4b',contextLength:8192,maxTokens:null,timeoutSeconds:40};
+ assert.deepEqual(await remote.modelSettings(key,v),v);assert.deepEqual(sent,[origin+'/v1/model-settings',v]);
+ for(const bad of [{...v,contextLength:512},{...v,timeoutSeconds:61},{...v,extra:1},{model:'x',contextLength:4096}])await assert.rejects(remote.modelSettings(key,bad),/Invalid model settings/);
+});

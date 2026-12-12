@@ -81,6 +81,14 @@ class ChatWithFallback(Chat):
     fallbackModel: str | None = Field(default=None,min_length=1,max_length=128)
     history: list[Turn] = Field(default_factory=list, max_length=12)
 
+class ModelSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    model: str = Field(min_length=1, max_length=128)
+    contextLength: int | None = Field(default=None, ge=1024, le=32768)
+    maxTokens: int | None = Field(default=None, ge=64, le=2048)
+    timeoutSeconds: int | None = Field(default=None, ge=10, le=60)
+
+
 class ResearchContext(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     scope: Literal["portfolio","market","decisions","backtests"]
@@ -113,6 +121,15 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
     body_gate=asyncio.Semaphore(8)
+    memory_settings={}
+    def all_settings():
+        return pairing_state.model_settings() if pairing_state else dict(memory_settings)
+    def settings_for(name):
+        return all_settings().get(name) or {}
+    def tuned(name, options):
+        """Owner settings for this model override the endpoint's default context and reply length."""
+        s=settings_for(name)
+        return {**options, **({"num_ctx":s["contextLength"]} if s.get("contextLength") else {}), **({"num_predict":s["maxTokens"]} if s.get("maxTokens") else {})}
     # One model download at a time, in the background; progress is read from /v1/model-status.
     pull_state={"model":None,"state":"IDLE","status":None,"completed":None,"total":None,"startedAt":None,"finishedAt":None,"error":None}
 
@@ -329,7 +346,24 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
             if not isinstance(result.get("models"), list):
                 raise HTTPException(503, "Invalid model inventory")
             return [{"name": m["name"], "size": m.get("size"), "size_vram": m.get("size_vram")} for m in result["models"] if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"] in models]
-        return {"installed": inventory(tags), "running": inventory(running), "allowlist": sorted(models), "download": dict(pull_state)}
+        return {"installed": inventory(tags), "running": inventory(running), "allowlist": sorted(models), "download": dict(pull_state), "settings": {m: v for m, v in all_settings().items() if m in models}}
+
+    @app.post("/v1/model-settings")
+    async def model_settings(request: Request):
+        try:
+            data = ModelSettings.model_validate_json(await authenticated(request))
+        except ValidationError:
+            raise HTTPException(422, "Invalid model settings") from None
+        if data.model not in models:
+            raise HTTPException(403, "Model not allowed")
+        values = {"contextLength": data.contextLength, "maxTokens": data.maxTokens, "timeoutSeconds": data.timeoutSeconds}
+        if pairing_state:
+            pairing_state.set_model_settings(data.model, values)
+        elif all(v is None for v in values.values()):
+            memory_settings.pop(data.model, None)
+        else:
+            memory_settings[data.model] = values
+        return {"model": data.model, **values}
 
     @app.post("/v1/model-control")
     async def model_control(request: Request):
@@ -383,7 +417,7 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
         if data.model not in models:
             raise HTTPException(403, "Model not allowed")
         instruction = """Generate a research-only long-only strategy candidate as JSON. Return exactly {name, config, explanation, missing}. Name and explanation are strings; missing is an array of strings. Config is null if request is ambiguous or uses unsupported features. Otherwise config has exactly entry, exit, quantity, maxOrderValue, feeBps, slippageBps. Prices and maxOrderValue in integer paise. Conditions are {left,op,right} or {all:[conditions]} or {any:[conditions]}. Operands: {kind:"close"|"open"|"high"|"low"|"volume"|"vwap"}, {kind:"constant",value:number}, {kind:"sma"|"ema"|"rsi"|"atr"|"volumeSma"|"highestHigh"|"lowestLow"|"momentum",period:integer}, {kind:"bollingerUpper"|"bollingerLower"|"supertrend",period:integer,multiplier:number}, {kind:"macd"|"macdSignal"|"macdHistogram",fast:integer,slow:integer,signal:integer}. Operators: gt,lt,gte,lte,crossAbove,crossBelow. Never invent missing quantity, maxOrderValue, fees or slippage. Report missing details and use null config. Never promise returns or claim actual market data. No execution or arbitrary code."""
-        out = await upstream("POST", "/api/chat", {"model": data.model, "stream": False, "format": "json", "messages": [{"role": "system", "content": instruction}, {"role": "user", "content": data.prompt}], "options": {"num_ctx": 4096, "num_predict": 1024, "temperature": 0}, "keep_alive": "30s"})
+        out = await upstream("POST", "/api/chat", {"model": data.model, "stream": False, "format": "json", "messages": [{"role": "system", "content": instruction}, {"role": "user", "content": data.prompt}], "options": tuned(data.model, {"num_ctx": 4096, "num_predict": 1024, "temperature": 0}), "keep_alive": "30s"})
         try:
             if out.get("done") is not True:
                 raise ValueError()
@@ -402,7 +436,7 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
             raise HTTPException(422,"Fallback must differ from primary model")
         async def attempt(name, budget):
             try:
-                result = await asyncio.wait_for(upstream("POST","/api/chat",{**payload,"model":name}),timeout=budget)
+                result = await asyncio.wait_for(upstream("POST","/api/chat",{**payload,"model":name,"options":tuned(name,payload.get("options",{}))}),timeout=budget)
             except TimeoutError:
                 LOGGER.warning("Research chat exceeded inference deadline")
                 raise HTTPException(503,"Local model timed out") from None
@@ -411,12 +445,14 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
                 LOGGER.warning("Research chat returned no usable final answer")
                 raise HTTPException(503,"Incomplete model response")
             return {"model":name,"text":message["content"],"scope":"research-only","verifiedMarketData":False,"requestedModel":model,"fallbackUsed":name!=model,"outputWarnings":output_warnings(message["content"])}
+        # Core waits 70 s in total, so primary and fallback together stay within 60 s.
+        limit=settings_for(model).get("timeoutSeconds") or (58 if fallback is None else 25)
         try:
-            return await attempt(model,25 if fallback else 58)
+            return await attempt(model,limit if fallback is None else min(limit,30))
         except HTTPException as e:
             if e.status_code!=503 or fallback is None:
                 raise
-        return await attempt(fallback,30)
+        return await attempt(fallback,min(settings_for(fallback).get("timeoutSeconds") or 30,30))
 
     @app.post("/v1/context-chat")
     async def context_chat(request: Request):
