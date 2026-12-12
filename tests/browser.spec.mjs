@@ -226,7 +226,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByText('Locked (paper only)')).toBeVisible();
  const liveAdapter=page.locator('.readiness-list li').filter({hasText:'Live order placement built and tested'});
  await expect(liveAdapter).toContainText('Missing');
- await expect(page.locator('.readiness-list li').filter({hasText:'Static IP registered with the broker'})).toContainText('Not available yet');
+ await expect(page.locator('.readiness-list li').filter({hasText:'Static IP matches the registered one'})).toContainText('No static IP registered');
  await expect(page.locator('.readiness-list li').filter({hasText:'Upstox authorized'})).toContainText('Missing');
  // Compliance settings against the real CI database: save, gate, review; the public IP check is mocked.
  await page.route('**/api/compliance/static-ip-check',route=>route.fulfill({status:400,json:{error:'Invalid fixture: no outbound IP check in CI'}}));
