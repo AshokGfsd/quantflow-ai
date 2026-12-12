@@ -18,6 +18,7 @@ import RiskResearch from './RiskResearch.jsx';
 import MarketWatch from './MarketWatch.jsx';
 import TradingTerminal from './TradingTerminal.jsx';
 import Scanner from './Scanner.jsx';
+import Cluster from './Cluster.jsx';
 import AiOpportunities from './AiOpportunities.jsx';
 import SandboxNews from './SandboxNews.jsx';
 let sessionEpoch=0;
@@ -74,6 +75,7 @@ function Workspace({theme,onTheme,onLogout}){
  {tab==='Trading Terminal'&&<TradingTerminal key={chartInstrument} api={api} initialInstrument={chartInstrument} onBacktest={candles=>{setCandleDraft(JSON.stringify(candles));setTab('Backtesting');}}/>}
  {(tab==='News'||tab==='Sandbox')&&<SandboxNews api={api} section={tab}/>}
  {tab==='Automation'&&<Automation api={api}/>}
+ {tab==='Cluster'&&<Cluster api={api}/>}
  {tab==='System'&&<><SystemHealth api={api}/><section className="capability-panel"><h2>Capability status</h2><p>Authenticated paper trading and historical research are available when the local database is healthy.</p><table><tbody>{[['Real-money execution','Locked'],['Live market feed','Upstox LTPC monitoring'],['Upstox / Zerodha','Read-only connections'],['AI cluster','Check AI Workspace'],['Data sources','Manual, historical and authorized quote monitoring']].map(([k,v])=><tr key={k}><td>{k}</td><td>{v}</td></tr>)}</tbody></table></section></>}
  </TerminalShell>;
 }

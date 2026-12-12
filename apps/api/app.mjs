@@ -23,6 +23,7 @@ import {HealthWatcher} from '../../packages/automation/watchers.mjs';
 import {EmergencyControl} from '../../packages/automation/emergency.mjs';
 import {CoreModelStore} from '../../packages/ml/core-model.mjs';
 import {Scanner} from '../../packages/scanner/index.mjs';
+import {ClusterMonitor} from '../../packages/cluster/index.mjs';
 import {MemorySessions} from './sessions.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -66,6 +67,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const watcher=automation?new HealthWatcher({broker,ai:aiConnection,market,store,event:automation.event.bind(automation),clock}):null;
  if(automationEnabled){automation?.start();runner?.start();pendingMatcher?.start();watcher?.start();}
  const scanner=broker&&strategyStore?new Scanner({broker,strategies:strategyStore,market,clock}):null;if(automationEnabled)scanner?.start();
+ const cluster=new ClusterMonitor({ai:aiConnection??null,clock});if(automationEnabled)cluster.start();
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
  let loginBusy=false,backtestBusy=false,archiveBusy=false;
  const withArchiveLock=async fn=>{if(archiveBusy)throw Error('Invalid operation: archive transfer busy');archiveBusy=true;try{return await fn();}finally{archiveBusy=false;}};
@@ -159,6 +161,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/market/option-chain',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','optionChain',fields(req.body,['underlying','expiry'])));});
  app.get('/api/market/calendar',(req,res)=>res.json(calendar?calendar.status():{...calendarSnapshot(nseCalendar,clock()),lastSyncError:null}));
  app.post('/api/market/calendar/sync',async(req,res)=>{fields(req.body,[]);if(!calendar||!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await calendar.sync());});
+ app.get('/api/cluster',async(req,res)=>res.json(await cluster.snapshot()));
+ app.post('/api/cluster/heartbeat',async(req,res)=>{fields(req.body,[]);await cluster.beat();res.json(await cluster.snapshot());});
  app.get('/api/scanner',(req,res)=>{if(!scanner)return res.status(503).json({error:'Scanner needs a broker connection'});res.json(scanner.snapshot());});
  app.post('/api/scanner/config',(req,res)=>{if(!scanner)return res.status(503).json({error:'Scanner needs a broker connection'});res.json(scanner.configure(fields(req.body,['instruments','intervalMinutes','enabled'])));});
  // A manual scan starts in the background and can take a minute or more; poll GET /api/scanner for progress.

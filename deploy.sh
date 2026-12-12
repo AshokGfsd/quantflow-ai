@@ -2,6 +2,9 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$(realpath "$0")")"
+# Recorded in the images so the Cluster page can show which commit each server runs.
+QF_BUILD_COMMIT=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+export QF_BUILD_COMMIT
 command -v docker >/dev/null || { echo "Docker Engine with Compose v2 is required. Install via official Debian/Linux instructions first." >&2; exit 1; }
 docker info >/dev/null || { echo "Docker unavailable to this user." >&2; exit 1; }
 docker compose version >/dev/null
