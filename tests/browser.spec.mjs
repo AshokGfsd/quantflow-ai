@@ -91,7 +91,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByLabel('OHLCV candle array')).toHaveValue('');
  // Visit every workspace in the authenticated disposable deployment.
  await page.setViewportSize({width:1440,height:900});
- const routes=['Portfolio','Paper orders','Live Trading','Trade Journal','Trading Terminal','Scanner','Market Watch','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','AI Opportunities','ML Research','Automation','Connections','Cluster','Settings','Sandbox','System'];
+ const routes=['Portfolio','Paper orders','Live Trading','Trade Journal','Trading Terminal','Scanner','Market Watch','Option Chain','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','AI Opportunities','Model Manager','ML Research','Automation','Connections','Cluster','Settings','Sandbox','System'];
  for(const width of [1440,1024,390]){
   await page.setViewportSize({width,height:900});
   for(const route of routes){
@@ -150,6 +150,19 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'Connection',exact:true}).click();
  await expect(page.getByLabel('One-time pairing code')).toBeVisible();
  await page.getByRole('button',{name:'Model & strategy tools',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Open Model Manager'})).toBeVisible();
+ await page.getByRole('button',{name:'Research chat',exact:true}).click();
+ await expect(page.getByText('Fixture context answer')).toBeVisible();
+ for(const width of [1440,1024,390]){
+  await page.setViewportSize({width,height:900});
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+ }
+ await page.getByRole('button',{name:'+ New chat',exact:true}).click();
+ await expect(page.getByText('Fixture context answer')).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'What are we researching today?'})).toBeVisible();
+ // Model Manager is its own page.
+ await page.setViewportSize({width:1440,height:900});
+ await page.getByRole('button',{name:'Model Manager',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Model manager'})).toBeVisible();
  await expect(page.getByRole('row',{name:/qwen3.5:4b Downloaded/})).toBeVisible();
  await page.getByRole('row',{name:/qwen3.5:2b Not downloaded/}).getByRole('button',{name:'Download'}).click();
@@ -166,15 +179,6 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await manager.getByRole('button',{name:'Save qwen3.5:4b settings'}).click();
  await expect.poll(()=>settingsSaved[0]).toEqual({model:'qwen3.5:4b',contextLength:8192,maxTokens:null,timeoutSeconds:null});
  await expect(page.getByText(/Download qwen3.5:2b: downloading · 0.47 GiB of 1.86 GiB \(25%\)/)).toBeVisible();
- await page.getByRole('button',{name:'Research chat',exact:true}).click();
- await expect(page.getByText('Fixture context answer')).toBeVisible();
- for(const width of [1440,1024,390]){
-  await page.setViewportSize({width,height:900});
-  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
- }
- await page.getByRole('button',{name:'+ New chat',exact:true}).click();
- await expect(page.getByText('Fixture context answer')).toHaveCount(0);
- await expect(page.getByRole('heading',{name:'What are we researching today?'})).toBeVisible();
  // Cluster: both servers, heartbeat history and AI jobs (AI side mocked).
  const commit='a'.repeat(40);
  const clusterFixture={core:{node:'core',version:{coreCommit:commit,node:'v22.18.0'},uptime:{hostSeconds:90000,processSeconds:3600},cpu:{cpus:4,load:[0.5,0.4,0.3]},memory:{availableBytes:6442450944,totalBytes:8589934592},disk:{path:'/',totalBytes:107374182400,freeBytes:53687091200},reportedAt:1765526400000},
@@ -210,6 +214,12 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.locator('pre').filter({hasText:'update.sh ai '+commit})).toBeVisible();
  for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
  await page.setViewportSize({width:1440,height:900});
+ // Option Chain has its own page, linked from Market Watch.
+ await page.getByRole('button',{name:'Market Watch',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Option chain and Greeks'})).toHaveCount(0);
+ await page.getByRole('button',{name:'Open Option Chain'}).click();
+ await expect(page.locator('main h1')).toHaveText('Option Chain');
+ await expect(page.getByRole('heading',{name:'Option chain and Greeks'})).toBeVisible();
  // Live Trading: always locked, checklist computed from the real deployment (no mocks).
  await page.getByRole('button',{name:'Live Trading',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Live trading is locked'})).toBeVisible();

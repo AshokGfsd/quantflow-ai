@@ -21,6 +21,8 @@ import Scanner from './Scanner.jsx';
 import Cluster from './Cluster.jsx';
 import Settings from './Settings.jsx';
 import LiveTrading from './LiveTrading.jsx';
+import OptionChain from './OptionChain.jsx';
+import ModelManager from './ModelManager.jsx';
 import AiOpportunities from './AiOpportunities.jsx';
 import SandboxNews from './SandboxNews.jsx';
 let sessionEpoch=0;
@@ -66,12 +68,14 @@ function Workspace({theme,onTheme,onLogout}){
  {tab==='Trade Journal'&&<TradeJournal api={api} account={account}/>}
  {tab==='Strategies'&&<StrategyLibrary api={api} onBacktest={(config,ref)=>{setStrategyRef(ref||null);setStrategyDraft(JSON.stringify(config,null,2));setTab('Backtesting');}}/>}
  {tab==='Backtesting'&&<><section className="backtest-config"><h2>Historical research</h2><p>Supply authorized candles as JSON, with integer paise prices and ascending timestamps. Maximum 5,000 candles. No future performance guarantee.</p><form className="terminal-form code-form" onSubmit={submit(async d=>setResult(await api('research/backtest',(()=>{const costModel=costModelFrom(d);return {initialCapital:d.initialCapital,strategy:JSON.parse(d.strategy),candles:JSON.parse(d.candles),strategyRef,...(costModel?{costModel}:{})};})())))}><Input label="Initial capital (paise)" name="initialCapital" pattern="[1-9][0-9]*" value={backtestCapital} onChange={e=>setBacktestCapital(e.target.value)}/><label>Strategy JSON<textarea name="strategy" rows="9" required value={strategyDraft} onChange={e=>{setStrategyRef(null);setStrategyDraft(e.target.value);}}/></label><label>OHLCV candle array<textarea name="candles" rows="8" required value={candleDraft} onChange={e=>setCandleDraft(e.target.value)}/></label><CostModelFields prefix="bt-"/><button disabled={busy}>Run historical backtest</button></form></section><BacktestResults api={api} result={result} onLoad={r=>{setResult(r.result);setBacktestCapital(String(r.config.initialCapital));setCandleDraft(JSON.stringify(r.candles));setStrategyDraft(JSON.stringify(r.config.strategy,null,2));setStrategyRef(r.result.strategyRef);}}/></>}
- {tab==='AI Workspace'&&<AiWorkspace api={api}/>}
+ {tab==='AI Workspace'&&<AiWorkspace api={api} onNavigate={navigate}/>}
+ {tab==='Model Manager'&&<ModelManager api={api} onNavigate={navigate}/>}
  {tab==='Portfolio Research'&&<PortfolioBacktest api={api}/>}
  {tab==='ML Research'&&<MLResearch api={api}/>}
  {tab==='Connections'&&<Connections api={api} onHistory={candles=>{setCandleDraft(JSON.stringify(candles));setTab('Backtesting');}}/>}
  {tab==='Risk & Research'&&<RiskResearch api={api} account={account}/>}
- {tab==='Market Watch'&&<MarketWatch api={api}/>}
+ {tab==='Market Watch'&&<MarketWatch api={api} onNavigate={navigate}/>}
+ {tab==='Option Chain'&&<OptionChain api={api}/>}
  {tab==='AI Opportunities'&&<AiOpportunities api={api} onNavigate={navigate} onChart={instrument=>{setChartInstrument(instrument);setTab('Trading Terminal');}}/>}
  {tab==='Scanner'&&<Scanner api={api} onChart={instrument=>{setChartInstrument(instrument);setTab('Trading Terminal');}}/>}
  {tab==='Trading Terminal'&&<TradingTerminal key={chartInstrument} api={api} initialInstrument={chartInstrument} onBacktest={candles=>{setCandleDraft(JSON.stringify(candles));setTab('Backtesting');}}/>}
