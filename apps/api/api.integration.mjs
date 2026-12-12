@@ -5,6 +5,7 @@ import {createPaperPool} from '../../packages/paper-store/pool.mjs';
 import {migratePaper} from '../../packages/paper-store/migrate.mjs';
 import {MysqlPaperStore} from '../../packages/paper-store/index.mjs';
 import {StrategyStore} from '../../packages/strategy-store/index.mjs';
+import {TelegramService} from '../../packages/automation/telegram-setup.mjs';
 const pool=createPaperPool(),store=new MysqlPaperStore(pool);
 let server,base,cookie;
 const origin='http://127.0.0.1:4000',password='integration-test-password-only';
@@ -13,7 +14,8 @@ async function request(path,method='GET',body,cookies=cookie,requestOrigin=origi
  const r=await fetch(base+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
  return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie'),headers:r.headers};
 }
-before(async()=>{await migratePaper(pool);const app=createApp({store,strategyStore:new StrategyStore(pool),brokerPool:pool,passwordHash:await hashPassword(password),origin});server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));base='http://127.0.0.1:'+server.address().port;});
+before(async()=>{await migratePaper(pool);const telegramCalls=[];const notifier=new TelegramService({pool,key:Buffer.alloc(32,3),env:{},fetcher:async(url,init)=>{telegramCalls.push(url.split('/').pop());return new Response(JSON.stringify({ok:true,result:{id:1,is_bot:true,username:'QuantFlowTestBot'}}));}});
+ const app=createApp({store,strategyStore:new StrategyStore(pool),brokerPool:pool,notifier,passwordHash:await hashPassword(password),origin});server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));base='http://127.0.0.1:'+server.address().port;});
 after(async()=>{if(server)await new Promise(r=>server.close(r));await pool.end();});
 test('authenticated API lifecycle and real MySQL persistence',async()=>{
  const unauthorized=await request('/api/paper/account');assert.equal(unauthorized.status,401);
@@ -98,4 +100,18 @@ test('Start All checks first, starts only what passes and the daily schedule is 
  assert.match(ran.body.result.detail,/failed\. .*Broker connection: Broker connections unavailable/);
  assert.equal(ran.body.jobs[0].lastRun.trigger,'MANUAL');
  assert.equal((await request('/api/automation/jobs/run','POST',{key:'NOPE'})).status,400);
+});
+test('Telegram setup routes keep the token on Core',async()=>{
+ const login=await request('/api/login','POST',{password},null);cookie=login.cookie.split(';')[0];
+ assert.equal((await request('/api/automation/telegram/token','POST',{token:'nope'})).status,400);
+ const saved=await request('/api/automation/telegram/token','POST',{token:'123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw'});
+ assert.equal(saved.status,200);assert.equal(saved.body.bot.username,'QuantFlowTestBot');
+ assert.ok(!JSON.stringify(saved.body).includes('AAHdqTcv'));
+ const status=await request('/api/automation/telegram');assert.deepEqual([status.body.source,status.body.configured],['dashboard',false]);
+ const link=await request('/api/automation/telegram/link','POST',{});assert.match(link.body.link.code,/^[A-Z2-9]{8}$/);
+ assert.equal((await request('/api/automation/telegram/verify','POST',{code:'bad'})).status,400);
+ assert.equal((await request('/api/automation/telegram/test','POST',{})).status,400,'no chat verified yet');
+ const out=await request('/api/automation/telegram/disconnect','POST',{});assert.deepEqual([out.status,out.body.source],[200,null]);
+ const audit=(await request('/api/audit-log')).body;
+ assert.ok(!JSON.stringify(audit).includes('AAHdqTcv'),'the audit log keeps field names only');
 });

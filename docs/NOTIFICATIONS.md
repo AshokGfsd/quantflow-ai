@@ -18,6 +18,18 @@ Core records each event in `automation_events`. Events show on the Automation sc
 | `AUTOMATION_STARTED` / `AUTOMATION_STOPPED` | Start All starts at least one operation, or Stop All runs | Owner action on Automation | per action |
 | `AUTOMATION_CHECKS_FAILED` | The scheduled system health verification finds a failing check | Daily schedule | `checks-failed:<day>` |
 
+## Telegram setup
+
+Set Telegram up in **Settings → Notifications**, no config file or restart needed:
+
+1. **Bot token.** Create a bot with @BotFather and paste its token. Core checks it with Telegram (`getMe`), then stores it encrypted with `QF_BROKER_ENCRYPTION_KEY` (table `telegram_settings`). The token is never sent back to the browser, and the audit log keeps only the field name.
+2. **Chat verification.** Get a one-time code (8 characters, valid 10 minutes) and send it to the bot from the chat that should receive alerts: the private-chat link sends `/start CODE` when you press Start, and the group link adds the bot to a group. **Check for the code** reads the bot's pending messages (`getUpdates`), binds the chat that sent the exact code and acknowledges the messages it read. A bot with a webhook set cannot be used, because Telegram then refuses `getUpdates`.
+3. **Test message.** Sends a fixed test text to the verified chat.
+4. **Status.** Bot, chat, when it was verified, delivered and undelivered counts, and the last test.
+5. **Disconnect.** Deletes the token and chat from Core; delivery history stays.
+
+`QF_TELEGRAM_TOKEN` and `QF_TELEGRAM_CHAT_ID` in `runtime/core/config.env` still work and take precedence; the Settings page then shows that Telegram is set in config.env and offers only the test message.
+
 ## Failed updates
 
 A failed `scripts/update.sh` stops the service, so Core cannot report it. The script sends one Telegram message itself when the role's `runtime/<role>/config.env` holds `QF_TELEGRAM_TOKEN` and `QF_TELEGRAM_CHAT_ID`. The token is passed to curl on standard input, not on its command line. The AI server's config has no Telegram settings by default, so add them there to get alerts for AI updates.
