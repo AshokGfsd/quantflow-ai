@@ -147,6 +147,18 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'+ New chat',exact:true}).click();
  await expect(page.getByText('Fixture context answer')).toHaveCount(0);
  await expect(page.getByRole('heading',{name:'What are we researching today?'})).toBeVisible();
+ // Decision records show model probability, risk result and processing time.
+ const dec=(id,decision,state,extra,report)=>({id,strategyId:'s',version:1,instrument:'NSE_EQ|INE848E01016',candleTimestamp:1765251900000,decision,state,modelId:null,probability:null,riskResult:null,processingMs:null,...extra,report:{reason:'fixture',...report}});
+ await page.route('**/api/automation/paper/decisions',route=>route.fulfill({json:[
+  dec('d1','BUY','FILLED',{modelId:'model-abc',probability:.6234,riskResult:'PASSED',processingMs:812},{model:{status:'SCORED'}}),
+  dec('d2','BUY','BLOCKED_OR_UNCONFIRMED',{riskResult:'BLOCKED',processingMs:640},{model:{status:'OTHER_SERIES'},risk:{result:'BLOCKED',reason:'Risk per trade limit reached'}}),
+  dec('d3','HOLD','RECORDED',{},{})]}));
+ await page.setViewportSize({width:1440,height:900});
+ await page.getByRole('button',{name:'Trade Journal',exact:true}).click();
+ const journal=page.locator('.decision-panel table');
+ await expect(journal.getByRole('row',{name:/BUY 62\.3% model-abc Passed 812 ms FILLED/})).toBeVisible();
+ await expect(journal.getByRole('row',{name:/BUY Model is for another series Blocked Risk per trade limit reached 640 ms BLOCKED_OR_UNCONFIRMED/})).toBeVisible();
+ await expect(journal.getByRole('row',{name:/HOLD Not recorded Not recorded — RECORDED/})).toBeVisible();
  await page.getByRole('button',{name:'Sign out'}).click();
  await expect(page.getByRole('heading',{name:'Research workspace'})).toBeVisible();
  expect(errors).toEqual([]);
