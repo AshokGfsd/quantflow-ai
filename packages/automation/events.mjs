@@ -19,7 +19,8 @@ export const EVENT_CATALOG = Object.freeze({
   STRATEGIES_PAUSED: 'QuantFlow: automated paper strategies and pending matching paused.',
   PENDING_CANCELLED: 'QuantFlow: pending paper orders cancelled by the owner.',
   POSITIONS_CLOSED: 'QuantFlow: paper position exit requested by the owner. Check the result for anything not closed.',
-  AI_SERVER_MAINTENANCE: 'QuantFlow: AI server maintenance requested from the Cluster page.'
+  AI_SERVER_MAINTENANCE: 'QuantFlow: AI server maintenance requested from the Cluster page.',
+  COMPLIANCE_CHANGED: 'QuantFlow: compliance settings changed and need your review.'
 });
 
 export const TELEGRAM_KINDS = Object.freeze(Object.keys(EVENT_CATALOG));

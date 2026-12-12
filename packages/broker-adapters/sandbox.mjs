@@ -6,11 +6,12 @@ const tokenCheck=v=>{if(typeof v!=='string'||v.length<1||v.length>4096||/[\u0000
 const fields=(v,keys)=>{if(!v||typeof v!=='object'||Object.keys(v).length!==keys.length||!keys.every(k=>Object.hasOwn(v,k)))throw Error('Invalid sandbox fields');};
 const qty=v=>{if(!Number.isInteger(v)||v<1||v>100000)throw Error('Invalid sandbox quantity');return v;};
 const price=v=>{if(!Number.isSafeInteger(v)||v<1||v>1000000000)throw Error('Invalid sandbox price');return v/100;};
-export function buildSandboxRequest(action,input,brokerId){
+// tag: the owner's order tag from the compliance settings, sent with PLACE when set.
+export function buildSandboxRequest(action,input,brokerId,tag=null){
  if(action==='PLACE'){
   fields(input,['instrument','side','quantity','pricePaise']);
   if(typeof input.instrument!=='string'||!/^NSE_EQ\|[A-Z0-9]{12}$/.test(input.instrument)||!['BUY','SELL'].includes(input.side))throw Error('Invalid sandbox instrument or side');
-  return {method:'POST',path:'/v3/order/place',body:{quantity:qty(input.quantity),product:'D',validity:'DAY',price:price(input.pricePaise),instrument_token:input.instrument,order_type:'LIMIT',transaction_type:input.side,disclosed_quantity:0,trigger_price:0,is_amo:false,slice:false}};
+  return {method:'POST',path:'/v3/order/place',body:{quantity:qty(input.quantity),product:'D',validity:'DAY',price:price(input.pricePaise),instrument_token:input.instrument,order_type:'LIMIT',transaction_type:input.side,disclosed_quantity:0,trigger_price:0,is_amo:false,slice:false,...(tag?{tag}:{})}};
  }
  if(typeof brokerId!=='string'||!/^[A-Za-z0-9-]{1,128}$/.test(brokerId))throw Error('Invalid sandbox order reference');
  if(action==='MODIFY'){
@@ -44,7 +45,7 @@ const parse=v=>typeof v==='string'?JSON.parse(v):v;
 const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 function view(r){return {id:r.id,action:r.action,targetId:r.target_id,payload:parse(r.payload),state:r.state,brokerOrderId:r.broker_order_id,note:r.note,createdAt:Number(r.created_ms),mode:'SANDBOX',liveExecution:false};}
 export class SandboxService {
- constructor(pool,key,{adapter=new SandboxAdapter(),clock=Date.now}={}){this.pool=pool;this.key=key;this.adapter=adapter;this.clock=clock;if(!Buffer.isBuffer(key)||key.length!==32)throw Error('Invalid sandbox encryption key');}
+ constructor(pool,key,{adapter=new SandboxAdapter(),clock=Date.now,compliance=null}={}){this.pool=pool;this.key=key;this.adapter=adapter;this.clock=clock;this.compliance=compliance;if(!Buffer.isBuffer(key)||key.length!==32)throw Error('Invalid sandbox encryption key');}
  async setup(token){
   tokenCheck(token);const generation=randomUUID(),blob=seal(token,this.key,'upstox:sandbox:'+generation);
   await tx(this.pool,async c=>{
@@ -66,6 +67,9 @@ export class SandboxService {
   if(action!=='PLACE')idCheck(targetId);
   const canonical=action==='PLACE'?{instrument:input?.instrument,side:input?.side,quantity:input?.quantity,pricePaise:input?.pricePaise}:action==='MODIFY'?{quantity:input?.quantity,pricePaise:input?.pricePaise}:{};
   const payloadHash=digest({action,targetId,input:canonical});
+  // Compliance: order actions count against the per-second cap, and PLACE carries the owner's order tag.
+  const tag=this.compliance?await this.compliance.orderTag():null;
+  if(this.compliance)await this.compliance.takeOrderSlot();
   const ctx=await tx(this.pool,async c=>{
    const [[cred]]=await c.execute('SELECT * FROM sandbox_credentials WHERE id=1 FOR UPDATE');
    if(!cred)throw Error('Invalid operation: sandbox token required');
@@ -81,7 +85,7 @@ export class SandboxService {
     if(Number(cancelled.n)>0)throw Error('Invalid operation: cancel already acknowledged');
     brokerId=target.broker_order_id;
    }
-   const request=buildSandboxRequest(action,input,brokerId),now=this.clock();
+   const request=buildSandboxRequest(action,input,brokerId,tag),now=this.clock();
    if(now-Number(cred.last_request_ms)<1000)throw Error('Invalid operation: sandbox rate limit');
    const token=unseal(cred.encrypted_token,this.key,'upstox:sandbox:'+cred.generation);
    await c.execute('INSERT INTO sandbox_commands (id,generation,action,target_id,payload,payload_hash,state,created_ms,updated_ms) VALUES (?,?,?,?,?,?,"SUBMITTING",?,?)',[id,cred.generation,action,targetId,JSON.stringify(canonical),payloadHash,String(now),String(now)]);

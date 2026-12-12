@@ -20,13 +20,18 @@ test('always locked; checks show exactly what is missing', async () => {
   assert.equal(by['paper-days'].state, 'FAIL'); assert.equal(by['paper-days'].detail, '3 day(s) with paper fills.');
   assert.equal(by['paper-trades'].detail, '5 closed (sell) fill(s).');
   assert.equal(by['paper-pnl'].state, 'PASS');
-  assert.equal(by['live-adapter'].state, 'FAIL'); assert.equal(by['static-ip'].state, 'NOT_AVAILABLE');
+  assert.equal(by['live-adapter'].state, 'FAIL'); assert.equal(by['static-ip'].state, 'FAIL'); assert.match(by['static-ip'].detail, /unavailable/);
 });
 
 test('even with every owner-side check passing it stays locked', async () => {
   const store = {snapshot: async () => ({}), getRisk: async () => ({maxDailyRealizedLoss: '100', maxRiskPerTrade: '50', maxConsecutiveLosses: 3, maxOrdersPerMinute: 2}), history: async () => fills(200), accounting: async () => ({realizedPnlPaise: '0'})};
-  const r = await liveReadiness({totpRequired: true, broker: {status: async () => [{provider: 'upstox', authorized: true}]}, store});
+  const compliance = {status: async () => ({reviewed: true, revision: 3, settings: {maxOrdersPerSecond: 5}, staticIp: {observedIp: '203.0.113.10'}, gate: []})};
+  const r = await liveReadiness({totpRequired: true, broker: {status: async () => [{provider: 'upstox', authorized: true}]}, store, compliance});
   assert.deepEqual(r.checks.filter(c => c.state === 'FAIL').map(c => c.id), ['live-adapter']);
+  assert.match(r.checks.find(c => c.id === 'static-ip').detail, /203\.0\.113\.10 is registered/);
+  const unreviewed = {status: async () => ({reviewed: false, revision: 1, settings: {}, staticIp: null, gate: ['Compliance settings have not been reviewed by the owner since they last changed.', 'Static IP not checked yet.']})};
+  const u = await liveReadiness({totpRequired: true, broker: null, store, compliance: unreviewed});
+  assert.deepEqual(u.checks.filter(c => ['static-ip', 'compliance'].includes(c.id)).map(c => [c.id, c.state, c.detail]), [['static-ip', 'FAIL', 'Static IP not checked yet.'], ['compliance', 'FAIL', 'Review the compliance settings on the Live Trading page.']]);
   assert.equal(r.mode, 'LOCKED');
 });
 

@@ -228,6 +228,23 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(liveAdapter).toContainText('Missing');
  await expect(page.locator('.readiness-list li').filter({hasText:'Static IP registered with the broker'})).toContainText('Not available yet');
  await expect(page.locator('.readiness-list li').filter({hasText:'Upstox authorized'})).toContainText('Missing');
+ // Compliance settings against the real CI database: save, gate, review; the public IP check is mocked.
+ await page.route('**/api/compliance/static-ip-check',route=>route.fulfill({status:400,json:{error:'Invalid fixture: no outbound IP check in CI'}}));
+ const comp=page.getByRole('region',{name:'Compliance settings'});
+ await expect(comp).toContainText('Defaults (not saved)');
+ await comp.getByLabel('Registered static IP').fill('203.0.113.10');
+ await comp.getByLabel(/Maximum order actions per second/).fill('4');
+ await comp.getByLabel('Order tag (optional, sent with each sandbox order)').fill('QF_CI');
+ await comp.getByRole('button',{name:'Save compliance settings'}).click();
+ await expect(comp.getByRole('status')).toHaveText('Saved. Review the new settings below.');
+ await expect(comp.getByRole('list',{name:'Compliance gaps'})).toContainText('have not been reviewed');
+ await expect(comp.getByRole('button',{name:'Record review of revision 1'})).toBeDisabled();
+ await comp.getByLabel(/I have checked these settings/).check();
+ await comp.getByRole('button',{name:'Record review of revision 1'}).click();
+ await expect(comp).toContainText('Reviewed');
+ await expect(comp.getByRole('list',{name:'Compliance gaps'})).toContainText('Static IP not checked yet.');
+ await expect(page.locator('.readiness-list li').filter({hasText:'Compliance settings reviewed'})).toContainText('Done');
+ await expect(comp.getByLabel(/Maximum order actions per second/)).toHaveAttribute('max','10');
  // Settings: one place for preferences and a summary of account configuration.
  await page.route('**/api/paper/risk',route=>route.request().method()==='GET'?route.fulfill({json:{limits:{maxDailyOrders:20,maxOpenPositions:5,maxGrossCost:'5000000',maxDailyBuyValue:'5000000',maxDailyRealizedLoss:'100000',maxDailyMarkedLoss:null,maxInstrumentCost:null,maxOpenUnrealizedLoss:null,maxRiskPerTrade:'25000',maxOrdersPerMinute:2,maxPriceDeviationBps:150,maxConsecutiveLosses:3}}}):route.continue());
  await page.getByRole('button',{name:'Settings',exact:true}).click();

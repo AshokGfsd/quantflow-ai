@@ -1,4 +1,5 @@
 import React, {useEffect, useState} from 'react';
+import ComplianceSettings from './ComplianceSettings.jsx';
 
 const BADGE = {PASS: ['Done', 'ready'], FAIL: ['Missing', 'missing'], NOT_AVAILABLE: ['Not available yet', 'unavailable']};
 const LINKS = {totp: 'Settings', broker: 'Connections', account: 'Portfolio', risk: 'Risk & Research', 'paper-days': 'Trade Journal', 'paper-trades': 'Trade Journal', 'paper-pnl': 'Trade Journal'};
@@ -28,5 +29,6 @@ export default function LiveTrading({api, onNavigate}) {
       </li>)}</ol>
       <p>Thresholds: at least {r.thresholds.paperDays} days with paper fills and {r.thresholds.closedTrades} closed paper trades. Emergency stop, exits and every paper risk control stay available on Automation and Paper orders.</p>
     </section>}
+    <ComplianceSettings api={api} onChanged={() => void load()}/>
   </>;
 }
