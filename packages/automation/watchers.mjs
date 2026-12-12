@@ -31,7 +31,10 @@ export class HealthWatcher {
     if (!this.broker || !this.sessionDay(now) || minutes < 8 * 60 + 30 || minutes >= 15 * 60 + 30) return;
     const brokers = await this.broker.status();
     for (const b of brokers) {
-      if (b.configured && !b.authorized) await this.event('BROKER_AUTH_REQUIRED', `${b.provider === 'upstox' ? 'Upstox' : 'Zerodha'} login required for today's session. Authorize it in Connections.`, `broker-auth:${b.provider}:${istDate(now)}`);
+      // An analytics token keeps market data and paper automation working; warn before it expires.
+      const days = b.analytics?.valid ? (Date.parse(b.analytics.expiresAt) - now) / 86400000 : null;
+      if (days !== null && days <= 14) await this.event('ANALYTICS_TOKEN_EXPIRING', `Upstox analytics token expires in ${Math.max(0, Math.floor(days))} day(s). Generate a new one and add it in Connections.`, `analytics-expiring:${istDate(now)}`);
+      if (b.configured && !(b.dataAuthorized ?? b.authorized)) await this.event('BROKER_AUTH_REQUIRED', `${b.provider === 'upstox' ? 'Upstox' : 'Zerodha'} login required for today's session. Authorize it in Connections.`, `broker-auth:${b.provider}:${istDate(now)}`);
     }
   }
 
