@@ -1,3 +1,4 @@
+import {regimeReport} from './regime.mjs';
 import {validateOperand,indicatorSeries} from './indicators.mjs';
 import {reportMetrics} from './metrics.mjs';
 // Deterministic, long-only research engine. Prices and balances are integer paise.
@@ -77,5 +78,5 @@ export function backtest(raw, rows, initialCapital) {
   }
   const final=BigInt(equity.at(-1).value);
   const result={initialCapital:String(initialCapital),finalEquity:String(final),netPnl:String(final-BigInt(initialCapital)),realizedPnl:String(realized),cash:String(cash),openQuantity:String(held),fees:String(cost),maxDrawdown:drawdown,wins,losses,trades,equity,rejections,assumptions:'Research only; next-bar open with slippage; no forced final liquidation; prior-bar volume cap is not an execution guarantee. No tax or exchange-specific fee schedule.'};
-  return {...result,metrics:reportMetrics(result,rows)};
+  return {...result,metrics:reportMetrics(result,rows),regimes:regimeReport(rows,trades)};
 }

@@ -56,6 +56,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'Run historical backtest'}).click();
  await expect(page.getByRole('heading',{name:'Backtest report',exact:true})).toBeVisible();
  await expect(page.getByRole('img',{name:'Historical candlestick chart'})).toBeVisible();
+ await expect(page.getByRole('region',{name:'Market regimes'})).toContainText('Latest candle: Not enough candles. 4 warm-up candles unlabelled.');
  await page.getByLabel('Initial capital (paise)').fill('200000');
  await page.getByRole('button',{name:'Open',exact:true}).first().click();
  await expect(page.getByLabel('Initial capital (paise)')).toHaveValue('100000');
