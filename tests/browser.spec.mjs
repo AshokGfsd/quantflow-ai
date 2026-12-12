@@ -109,7 +109,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.route('**/api/ai/model-control',route=>{modelControls.push(route.request().postDataJSON());downloadState='RUNNING';return route.fulfill({json:{model:'qwen3.5:2b',action:'pull',started:true}});});
  await page.route('**/api/ai/status',route=>route.fulfill({json:{origin:'https://ai.example.test',paired:true,reachable:true,models:['qwen3.5:4b'],latencyMs:42}}));
  await page.route('**/api/ai/chat',async route=>{chatRequests.push(route.request().postDataJSON());if(failNext){failNext=false;await route.fulfill({status:503,json:{error:'Fixture unavailable'}});}else await route.fulfill({json:{model:'qwen3.5:4b',text:'Fixture research answer',verifiedMarketData:false,scope:'research-only'}});});
- await page.route('**/api/ai/context-chat',async route=>{chatRequests.push(route.request().postDataJSON());await route.fulfill({json:{model:'qwen3.5:4b',text:'Fixture context answer',context:{source:'RECONCILED_PAPER_LEDGER_AND_OBSERVED_MARKS'},scope:'research-only'}});});
+ await page.route('**/api/ai/context-chat',async route=>{chatRequests.push(route.request().postDataJSON());await route.fulfill({json:{model:'qwen3.5:4b',text:'Fixture context answer',outputWarnings:['CLAIMS_TRADE_ACTION'],untrustedInstructionsDetected:1,context:{source:'RECONCILED_PAPER_LEDGER_AND_OBSERVED_MARKS'},scope:'research-only'}});});
  await page.getByRole('button',{name:'Open navigation'}).click();
  await page.getByRole('button',{name:'AI Workspace',exact:true}).click();
  await expect(page.getByText('Connected · 42 ms')).toBeVisible();
@@ -135,6 +135,8 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'Send',exact:true}).click();
  await expect(page.getByText('Fixture context answer')).toBeVisible();
  expect(chatRequests[3].confirmation).toBe('SEND_PRIVATE_RESEARCH_CONTEXT');
+ await expect(page.getByText(/The AI cannot place orders/)).toBeVisible();
+ await expect(page.getByText(/1 piece\(s\) of text that look like instructions/)).toBeVisible();
  expect('history' in chatRequests[3]).toBe(false);
  await page.getByRole('button',{name:'Connection',exact:true}).click();
  await expect(page.getByLabel('One-time pairing code')).toBeVisible();
