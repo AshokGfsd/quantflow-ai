@@ -226,8 +226,25 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByText('Locked (paper only)')).toBeVisible();
  const liveAdapter=page.locator('.readiness-list li').filter({hasText:'Live order placement built and tested'});
  await expect(liveAdapter).toContainText('Missing');
- await expect(page.locator('.readiness-list li').filter({hasText:'Static IP registered with the broker'})).toContainText('Not available yet');
+ await expect(page.locator('.readiness-list li').filter({hasText:'Static IP matches the registered one'})).toContainText('No static IP registered');
  await expect(page.locator('.readiness-list li').filter({hasText:'Upstox authorized'})).toContainText('Missing');
+ // Compliance settings against the real CI database: save, gate, review; the public IP check is mocked.
+ await page.route('**/api/compliance/static-ip-check',route=>route.fulfill({status:400,json:{error:'Invalid fixture: no outbound IP check in CI'}}));
+ const complianceRegion=page.getByRole('region',{name:'Compliance settings'});
+ await expect(complianceRegion).toContainText('Defaults (not saved)');
+ await complianceRegion.getByLabel('Registered static IP').fill('203.0.113.10');
+ await complianceRegion.getByLabel(/Maximum order actions per second/).fill('4');
+ await complianceRegion.getByLabel('Order tag (optional, sent with each sandbox order)').fill('QF_CI');
+ await complianceRegion.getByRole('button',{name:'Save compliance settings'}).click();
+ await expect(complianceRegion.getByRole('status')).toHaveText('Saved. Review the new settings below.');
+ await expect(complianceRegion.getByRole('list',{name:'Compliance gaps'})).toContainText('have not been reviewed');
+ await expect(complianceRegion.getByRole('button',{name:'Record review of revision 1'})).toBeDisabled();
+ await complianceRegion.getByLabel(/I have checked these settings/).check();
+ await complianceRegion.getByRole('button',{name:'Record review of revision 1'}).click();
+ await expect(complianceRegion).toContainText('Reviewed');
+ await expect(complianceRegion.getByRole('list',{name:'Compliance gaps'})).toContainText('Static IP not checked yet.');
+ await expect(page.locator('.readiness-list li').filter({hasText:'Compliance settings reviewed'})).toContainText('Done');
+ await expect(complianceRegion.getByLabel(/Maximum order actions per second/)).toHaveAttribute('max','10');
  // Settings: one place for preferences and a summary of account configuration.
  await page.route('**/api/paper/risk',route=>route.request().method()==='GET'?route.fulfill({json:{limits:{maxDailyOrders:20,maxOpenPositions:5,maxGrossCost:'5000000',maxDailyBuyValue:'5000000',maxDailyRealizedLoss:'100000',maxDailyMarkedLoss:null,maxInstrumentCost:null,maxOpenUnrealizedLoss:null,maxRiskPerTrade:'25000',maxOrdersPerMinute:2,maxPriceDeviationBps:150,maxConsecutiveLosses:3}}}):route.continue());
  await page.getByRole('button',{name:'Settings',exact:true}).click();

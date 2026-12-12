@@ -25,6 +25,7 @@ import {CoreModelStore} from '../../packages/ml/core-model.mjs';
 import {Scanner} from '../../packages/scanner/index.mjs';
 import {ClusterMonitor} from '../../packages/cluster/index.mjs';
 import {liveReadiness} from '../../packages/live/readiness.mjs';
+import {ComplianceStore} from '../../packages/compliance/index.mjs';
 import {MemorySessions} from './sessions.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -53,7 +54,10 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const watchlists=brokerPool?new WatchlistStore(brokerPool):null;
  const backtests=brokerPool?new BacktestStore(brokerPool,strategyStore):null;
  const broker=brokerFactory?.(sessionStore);
- const sandbox=brokerPool&&brokerKey?new SandboxService(brokerPool,brokerKey):null;
+ const compliance=brokerPool?new ComplianceStore({pool:brokerPool,clock}):null;
+ const sandbox=brokerPool&&brokerKey?new SandboxService(brokerPool,brokerKey,{compliance}):null;
+ // Re-check the static IP every 6 hours when one is registered; the result is kept in memory.
+ if(automationEnabled&&compliance){const t=setInterval(()=>void compliance.row().then(r=>r.settings.staticIps.primary?compliance.checkStaticIp():null).catch(()=>{}),6*3600000);t.unref?.();setTimeout(()=>void compliance.row().then(r=>r.settings.staticIps.primary?compliance.checkStaticIp():null).catch(()=>{}),15000).unref?.();}
  const news=brokerPool&&broker?new NewsStore(brokerPool,broker):null;
  const sentimentRunner=news&&aiConnection?new SentimentRunner({news,ai:aiConnection,clock}):null;if(automationEnabled)sentimentRunner?.start();
  const market=broker?new MarketFeed({authorize:()=>broker.marketFeedAuthorization()}):null;
@@ -163,7 +167,13 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.get('/api/market/calendar',(req,res)=>res.json(calendar?calendar.status():{...calendarSnapshot(nseCalendar,clock()),lastSyncError:null}));
  app.post('/api/market/calendar/sync',async(req,res)=>{fields(req.body,[]);if(!calendar||!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await calendar.sync());});
  // Read-only pre-live checklist. Live order placement does not exist; the mode is always LOCKED.
- app.get('/api/live/readiness',async(req,res)=>res.json(await liveReadiness({totpRequired:Boolean(totp),broker,store,clock})));
+ app.get('/api/live/readiness',async(req,res)=>res.json(await liveReadiness({totpRequired:Boolean(totp),broker,store,compliance,clock})));
+ const needCompliance=res=>{if(!compliance){res.status(503).json({error:'Database unavailable'});return true;}return false;};
+ app.get('/api/compliance',async(req,res)=>{if(needCompliance(res))return;res.json(await compliance.status());});
+ app.post('/api/compliance',async(req,res)=>{if(needCompliance(res))return;const {settings,revision}=fields(req.body,['settings','revision']);const r=await compliance.save(settings,revision);await automation?.event('COMPLIANCE_CHANGED','Compliance settings changed (revision '+r.revision+'); review required.','compliance:'+r.revision).catch(()=>{});res.json(r);});
+ app.post('/api/compliance/review',async(req,res)=>{if(needCompliance(res))return;const {revision,confirmation,note}=fields(req.body,['revision','confirmation','note']);res.json(await compliance.review(revision,confirmation,note));});
+ app.post('/api/compliance/static-ip-check',async(req,res)=>{if(needCompliance(res))return;fields(req.body,[]);res.json(await compliance.checkStaticIp());});
+ app.get('/api/compliance/export',async(req,res)=>{if(needCompliance(res))return;res.json(await compliance.exportFile());});
  app.get('/api/cluster',async(req,res)=>res.json(await cluster.snapshot()));
  app.post('/api/cluster/control',async(req,res)=>{const {action,confirmation}=fields(req.body,['action','confirmation']);if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const result=await aiConnection.nodeControl(action,confirmation);await automation?.event('AI_SERVER_MAINTENANCE',action==='restart-gateway'?'AI gateway restart requested from the Cluster page.':'AI model memory freed from the Cluster page.','cluster:'+action+':'+clock()).catch(()=>{});setTimeout(()=>void cluster.beat(),action==='restart-gateway'?15000:0).unref?.();res.json(result);});
  app.post('/api/cluster/heartbeat',async(req,res)=>{fields(req.body,[]);await cluster.beat();res.json(await cluster.snapshot());});
