@@ -3,8 +3,8 @@ import {normalizeUpstoxHolidays} from '../market-data/calendar.mjs';
 import {createHash} from 'node:crypto';
 export const PROVIDERS=['upstox','zerodha'];
 const paths={
- upstox:{profile:'/v2/user/profile',funds:'/v3/user/get-funds-and-margin',holdings:'/v2/portfolio/long-term-holdings',positions:'/v2/portfolio/short-term-positions'},
- zerodha:{profile:'/user/profile',funds:'/user/margins',holdings:'/portfolio/holdings',positions:'/portfolio/positions'}
+ upstox:{profile:'/v2/user/profile',funds:'/v3/user/get-funds-and-margin',holdings:'/v2/portfolio/long-term-holdings',positions:'/v2/portfolio/short-term-positions',orders:'/v2/order/retrieve-all',trades:'/v2/order/trades/get-trades-for-day'},
+ zerodha:{profile:'/user/profile',funds:'/user/margins',holdings:'/portfolio/holdings',positions:'/portfolio/positions',orders:'/orders',trades:'/trades'}
 };
 const hosts={upstox:'https://api.upstox.com',zerodha:'https://api.kite.trade'};
 export function providerCheck(p){if(!PROVIDERS.includes(p))throw Error('Invalid broker provider');return p;}
@@ -32,6 +32,22 @@ export function normalizeCandles(r){
  if(candles.some((c,i)=>i>0&&c.timestamp===candles[i-1].timestamp))throw Error('Invalid duplicate candles');
  return candles;
 }
+// Today's broker order book or trade list, read-only, reduced to the fields the Orders page shows.
+export function normalizeOrderBook(provider,resource,data){
+ if(!Array.isArray(data)||data.length>2000)throw Error('Invalid broker '+resource+' response');
+ const text=(v,max=64)=>typeof v==='string'?v.slice(0,max):null,num=v=>typeof v==='number'&&Number.isFinite(v)?v:typeof v==='string'&&/^-?\d+(\.\d+)?$/.test(v)?Number(v):null;
+ const paise=v=>{const n=num(v);return n===null||n<0||n>10000000?null:String(Math.round(n*100));};
+ const time=v=>{if(typeof v!=='string')return null;const t=Date.parse(/[zZ]|[+-]\d{2}:?\d{2}$/.test(v)?v:v.replace(' ','T')+'+05:30');return Number.isFinite(t)?t:null;};
+ const up=provider==='upstox';
+ return data.filter(o=>o&&typeof o==='object').map(o=>resource==='orders'?{
+  orderId:text(o.order_id),time:time(up?(o.order_timestamp??o.exchange_timestamp):o.order_timestamp),symbol:text(up?o.trading_symbol??o.tradingsymbol:o.tradingsymbol),instrument:text(up?o.instrument_token:String(o.instrument_token??''),128),exchange:text(o.exchange,16),
+  side:['BUY','SELL'].includes(o.transaction_type)?o.transaction_type:null,product:text(o.product,16),orderType:text(o.order_type,16),quantity:num(o.quantity),filledQuantity:num(o.filled_quantity),
+  pricePaise:paise(o.price),averagePricePaise:paise(o.average_price),status:text(o.status,40),statusMessage:text(o.status_message,160),tag:text(o.tag,40)
+ }:{
+  tradeId:text(o.trade_id),orderId:text(o.order_id),time:time(up?(o.exchange_timestamp??o.order_timestamp):(o.fill_timestamp??o.exchange_timestamp)),symbol:text(up?o.trading_symbol??o.tradingsymbol:o.tradingsymbol),exchange:text(o.exchange,16),
+  side:['BUY','SELL'].includes(o.transaction_type)?o.transaction_type:null,product:text(o.product,16),quantity:num(up?o.quantity:o.quantity??o.filled),pricePaise:paise(up?o.average_price:o.average_price)
+ });
+}
 export class BrokerAdapter {
  constructor(provider,fetcher=fetch,clock=Date.now){this.provider=providerCheck(provider);this.fetcher=fetcher;this.clock=clock;}
  async request(path,{method='GET',headers={},body}={}){
@@ -58,6 +74,7 @@ export class BrokerAdapter {
    const p=r.data;if(!p||typeof p.user_id!=='string')throw Error('Invalid broker profile');
    return {userId:p.user_id,userName:typeof p.user_name==='string'?p.user_name:null,exchanges:Array.isArray(p.exchanges)?p.exchanges:[],products:Array.isArray(p.products)?p.products:[]};
   }
+  if(resource==='orders'||resource==='trades')return normalizeOrderBook(this.provider,resource,r.data);
   // Return only documented portfolio/funds endpoints; recursively drop sensitive token/secret fields.
   const redact=value=>Array.isArray(value)?value.map(redact):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).filter(([k])=>!/(token|secret|password|api_key|email|phone)/i.test(k)).map(([k,v])=>[k,redact(v)])):value;
   return redact(r.data);
