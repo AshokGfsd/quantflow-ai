@@ -55,6 +55,8 @@ services:
     build:
       context: .
       dockerfile: infrastructure/Dockerfile.core
+      args:
+        QF_BUILD_COMMIT: ${QF_BUILD_COMMIT:-unknown}
     command: ["node","scripts/migrate.mjs"]
     environment:
       QF_DB_HOST: mysql
@@ -75,6 +77,8 @@ services:
     build:
       context: .
       dockerfile: infrastructure/Dockerfile.core
+      args:
+        QF_BUILD_COMMIT: ${QF_BUILD_COMMIT:-unknown}
     restart: unless-stopped
     environment:
       QF_DB_HOST: mysql

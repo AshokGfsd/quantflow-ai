@@ -91,7 +91,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByLabel('OHLCV candle array')).toHaveValue('');
  // Visit every workspace in the authenticated disposable deployment.
  await page.setViewportSize({width:1440,height:900});
- const routes=['Portfolio','Paper orders','Trade Journal','Trading Terminal','Scanner','Market Watch','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','AI Opportunities','ML Research','Automation','Connections','Sandbox','System'];
+ const routes=['Portfolio','Paper orders','Trade Journal','Trading Terminal','Scanner','Market Watch','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','AI Opportunities','ML Research','Automation','Connections','Cluster','Sandbox','System'];
  for(const width of [1440,1024,390]){
   await page.setViewportSize({width,height:900});
   for(const route of routes){
@@ -175,6 +175,31 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'+ New chat',exact:true}).click();
  await expect(page.getByText('Fixture context answer')).toHaveCount(0);
  await expect(page.getByRole('heading',{name:'What are we researching today?'})).toBeVisible();
+ // Cluster: both servers, heartbeat history and AI jobs (AI side mocked).
+ const commit='a'.repeat(40);
+ const clusterFixture={core:{node:'core',version:{coreCommit:commit,node:'v22.18.0'},uptime:{hostSeconds:90000,processSeconds:3600},cpu:{cpus:4,load:[0.5,0.4,0.3]},memory:{availableBytes:6442450944,totalBytes:8589934592},disk:{path:'/',totalBytes:107374182400,freeBytes:53687091200},reportedAt:1765526400000},
+  ai:{state:'DEGRADED',lastHeartbeatAt:1765526390000,heartbeatAgeMs:10000,consecutiveFailures:1,lastError:'AI gateway unavailable',averageLatencyMs:84,history:[{at:1,ok:true,latencyMs:80},{at:2,ok:true,latencyMs:88},{at:3,ok:false,latencyMs:null}],
+   status:{node:'ai',version:{gatewayCommit:'b'.repeat(40),ollama:'0.13.5'},uptime:{hostSeconds:200000,gatewaySeconds:7200},cpu:{percent:37.5,load:[2.1,1.8,1.5],cpus:8},memory:{availableBytes:4294967296,totalBytes:17179869184},disk:{path:'/state',totalBytes:214748364800,freeBytes:107374182400},jobs:{model:{running:{kind:'chat',priority:'interactive',startedAt:1},queued:[{kind:'benchmark',priority:'batch'}],completed:12,refused:1},research:{running:null,queued:[],completed:2,refused:0}},reportedAt:1765526390000,executionAllowed:false}},
+  versionsMatch:false,heartbeatIntervalMs:30000,staleAfterMs:90000,executionAllowed:false};
+ const heartbeats=[];
+ await page.route('**/api/cluster',route=>route.fulfill({json:clusterFixture}));
+ await page.route('**/api/cluster/heartbeat',route=>{heartbeats.push(route.request().postDataJSON());return route.fulfill({json:{...clusterFixture,ai:{...clusterFixture.ai,state:'HEALTHY',consecutiveFailures:0,lastError:null}}});});
+ await page.setViewportSize({width:1440,height:900});
+ await page.getByRole('button',{name:'Cluster',exact:true}).click();
+ await expect(page.getByText('Missing heartbeats')).toBeVisible();
+ await expect(page.getByRole('img',{name:'Last 3 heartbeats: 2 answered'})).toBeVisible();
+ await expect(page.getByRole('note')).toContainText('Core runs aaaaaaa and the AI server runs bbbbbbb');
+ const aiCard=page.getByRole('article',{name:'AI server'});
+ await expect(aiCard).toContainText('CPU37.5% · load 2.1 on 8 cores');
+ await expect(aiCard).toContainText('gateway bbbbbbb · Ollama 0.13.5');
+ await expect(aiCard).toContainText('12.0 GiB of 16.0 GiB used');
+ await expect(page.getByRole('article',{name:'Trading Core'})).toContainText('core aaaaaaa');
+ await expect(page.getByRole('table',{name:'AI server jobs'}).getByRole('row',{name:'Model answers chat (interactive) benchmark 12 1'})).toBeVisible();
+ await page.getByRole('button',{name:'Check AI server now'}).click();
+ await expect(page.getByText('Healthy',{exact:true})).toBeVisible();
+ expect(heartbeats).toEqual([{}]);
+ for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
+ await page.setViewportSize({width:1440,height:900});
  // Decision records show model probability, risk result and processing time.
  const dec=(id,decision,state,extra,report)=>({id,strategyId:'s',version:1,instrument:'NSE_EQ|INE848E01016',candleTimestamp:1765251900000,decision,state,modelId:null,probability:null,riskResult:null,processingMs:null,...extra,report:{reason:'fixture',...report}});
  await page.route('**/api/automation/paper/decisions',route=>route.fulfill({json:[

@@ -20,13 +20,17 @@ from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from untrusted import fenced, instruction_signals, output_warnings, clean
-from jobqueue import BATCH, INTERACTIVE, NORMAL, JobQueue, memory_snapshot
+from jobqueue import BATCH, INTERACTIVE, NORMAL, JobQueue, cpu_percent, disk_snapshot, host_uptime, memory_snapshot
 
 MAX_BODY = 32768
 WINDOW = 30
 MAX_NONCES = 4096
 OLLAMA_URL = "http://127.0.0.1:11434"
 LOGGER = logging.getLogger("uvicorn.error")
+BUILD_COMMIT = os.environ.get("QF_BUILD_COMMIT", "unknown")
+if not re.fullmatch(r"[0-9a-f]{40}|unknown", BUILD_COMMIT):
+    BUILD_COMMIT = "unknown"
+PROCESS_STARTED = time.monotonic()
 MIB = 1024 * 1024
 def _mib(name, default):
     try:
@@ -443,6 +447,22 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
         if not isinstance(installed, list):
             raise HTTPException(503, "Invalid model list")
         return {"models": sorted({m["name"] for m in installed if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"] in models})}
+
+    # The AI server's own health, for Core's cluster page and heartbeat. Read-only; no prompts or model output.
+    @app.get("/v1/node-status")
+    async def node_status(request: Request):
+        if await authenticated(request):
+            raise HTTPException(400, "Unexpected body")
+        try:
+            version = await ollama("GET", "/api/version")
+            ollama_version = version.get("version") if isinstance(version.get("version"), str) and len(version["version"]) <= 40 else None
+        except HTTPException:
+            ollama_version = None
+        return {"node": "ai", "version": {"gatewayCommit": BUILD_COMMIT, "ollama": ollama_version, "modelServiceReachable": ollama_version is not None},
+                "uptime": {"hostSeconds": host_uptime(), "gatewaySeconds": int(time.monotonic() - PROCESS_STARTED)},
+                "cpu": {"percent": await cpu_percent(), **{k: v for k, v in jobs.snapshot().items() if k in ("load", "cpus")}},
+                "memory": memory(), "disk": disk_snapshot(os.path.dirname(os.environ.get("QF_AI_STATE_FILE", "/state/x")) or "/"),
+                "jobs": jobs.snapshot()["lanes"], "reportedAt": int(clock() * 1000), "executionAllowed": False}
 
     @app.get("/v1/model-status")
     async def model_status(request: Request):

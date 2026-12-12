@@ -12,5 +12,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app /app
 USER node
+ARG QF_BUILD_COMMIT=unknown
+ENV QF_BUILD_COMMIT=$QF_BUILD_COMMIT
 EXPOSE 4000
 CMD ["node","--experimental-strip-types","apps/api/server.mjs"]

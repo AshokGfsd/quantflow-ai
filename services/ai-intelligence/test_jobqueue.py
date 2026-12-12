@@ -167,5 +167,45 @@ class GatewayMemoryTest(unittest.TestCase):
         self.assertIn("cpus", jobs)
 
 
+class NodeStatusTest(unittest.TestCase):
+    def test_node_status_reports_health_without_secrets(self):
+        def handler(request):
+            if request.url.path == "/api/version":
+                return httpx.Response(200, json={"version": "0.13.5"})
+            return httpx.Response(200, json={"models": []})
+        client = TestClient(create_app(KEY, {"local:4b"}, httpx.MockTransport(handler), lambda: NOW, memory=lambda: {"availableBytes": 3 * GIB, "totalBytes": 8 * GIB}))
+        with client:
+            r = client.get("/v1/node-status", headers=headers("GET", "/v1/node-status"))
+            self.assertEqual(r.status_code, 200)
+            body = r.json()
+            self.assertEqual(body["version"]["ollama"], "0.13.5")
+            self.assertTrue(body["version"]["modelServiceReachable"])
+            self.assertEqual(body["memory"], {"availableBytes": 3 * GIB, "totalBytes": 8 * GIB})
+            self.assertEqual(set(body["jobs"]), {"model", "research", "sentiment"})
+            self.assertEqual(body["reportedAt"], NOW * 1000)
+            self.assertFalse(body["executionAllowed"])
+            self.assertIn(body["version"]["gatewayCommit"], ("unknown",) if not __import__("os").environ.get("QF_BUILD_COMMIT") else (__import__("os").environ["QF_BUILD_COMMIT"],))
+            self.assertEqual(client.get("/v1/node-status").status_code, 401, "unsigned requests are refused")
+
+    def test_cpu_sampling_and_uptime_parsing(self):
+        import asyncio, tempfile
+        from jobqueue import cpu_percent, host_uptime, disk_snapshot
+        with tempfile.TemporaryDirectory() as d:
+            stat = os.path.join(d, "stat"); up = os.path.join(d, "uptime")
+            with open(stat, "w") as f: f.write("cpu  100 0 100 800 0 0 0 0 0 0\n")
+            async def sample():
+                task = asyncio.create_task(cpu_percent(stat, 0.05))
+                await asyncio.sleep(0.01)
+                with open(stat, "w") as f: f.write("cpu  150 0 150 900 0 0 0 0 0 0\n")
+                return await task
+            self.assertEqual(asyncio.run(sample()), 50.0)
+            self.assertIsNone(asyncio.run(cpu_percent(os.path.join(d, "missing"), 0)))
+            with open(up, "w") as f: f.write("12345.67 999.0\n")
+            self.assertEqual(host_uptime(up), 12345)
+            self.assertIsNone(host_uptime(os.path.join(d, "missing")))
+            self.assertGreater(disk_snapshot(d)["totalBytes"], 0)
+            self.assertIsNone(disk_snapshot(os.path.join(d, "missing"))["totalBytes"])
+
+
 if __name__ == "__main__":
     unittest.main()
