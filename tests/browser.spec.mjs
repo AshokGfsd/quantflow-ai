@@ -105,7 +105,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  const chatRequests=[];
  let failNext=false;
  let downloadState='IDLE';const modelControls=[];
- await page.route('**/api/ai/model-status',route=>route.fulfill({json:{installed:[{name:'qwen3.5:4b',size:3400000000}],running:[],allowlist:['qwen3.5:2b','qwen3.5:4b'],download:{model:downloadState==='IDLE'?null:'qwen3.5:2b',state:downloadState,status:downloadState==='RUNNING'?'downloading':null,completed:500000000,total:2000000000,error:null}}}));
+ await page.route('**/api/ai/model-status',route=>route.fulfill({json:{installed:[{name:'qwen3.5:4b',size:3400000000}],running:[],allowlist:['qwen3.5:2b','qwen3.5:4b'],download:{model:downloadState==='IDLE'?null:'qwen3.5:2b',state:downloadState,status:downloadState==='RUNNING'?'downloading':null,completed:500000000,total:2000000000,error:null},benchmarks:{'qwen3.5:4b':{tokensPerSecond:9.4,loadMs:4100,promptMs:800,wallMs:31000,memoryBytes:3600000000,jsonValid:true,tamilScriptRatio:0.92,arithmeticCorrect:false,measuredAt:1765000000}}}}));
  const settingsSaved=[];await page.route('**/api/ai/model-settings',route=>{settingsSaved.push(route.request().postDataJSON());return route.fulfill({json:route.request().postDataJSON()});});
  await page.route('**/api/ai/model-control',route=>{modelControls.push(route.request().postDataJSON());downloadState='RUNNING';return route.fulfill({json:{model:'qwen3.5:2b',action:'pull',started:true}});});
  await page.route('**/api/ai/status',route=>route.fulfill({json:{origin:'https://ai.example.test',paired:true,reachable:true,models:['qwen3.5:4b'],latencyMs:42}}));
@@ -150,6 +150,8 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('row',{name:/qwen3.5:2b Not downloaded/}).getByRole('button',{name:'Download'}).click();
  expect(modelControls[0]).toEqual({model:'qwen3.5:2b',action:'pull'});
  const manager=page.getByRole('region',{name:'Model manager'});
+ const bench=manager.getByRole('table',{name:'Benchmark results'});
+ await expect(bench.getByRole('row',{name:/qwen3\.5:4b 9\.4 4\.1 s .* Pass 92% Fail/})).toBeVisible();
  await manager.locator('summary',{hasText:'Model settings'}).click();
  await manager.getByLabel('Context length (tokens, 1,024–32,768)').fill('8192');
  await manager.getByRole('button',{name:'Save qwen3.5:4b settings'}).click();

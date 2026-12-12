@@ -30,6 +30,19 @@ The AI Workspace's **Remember this conversation** option, on by default, sends u
 
 The AI Workspace's **Model manager** lists every allowlisted model with Download, Load or Unload, Benchmark and Remove (removal asks for confirmation). It refreshes progress every 2 seconds while a download runs. The gateway cannot see the model volume's free space, so check the model's size against the AI server's disk (`df -h`) before downloading.
 
+### Benchmarks
+
+**Benchmark** runs four fixed probes on the AI server, with temperature 0, and finishes within 60 seconds:
+
+| Probe | Result |
+| --- | --- |
+| Speed | Tokens per second, load time, prompt time, total time; memory in use from Ollama's `/api/ps` |
+| JSON trade signal | Pass only if the reply is exactly `decision` (BUY, SELL or HOLD), `confidence` (0 to 1) and `reason` |
+| Tamil | Share of the answer's letters in Tamil script |
+| Arithmetic | Pass only if 1,250 paise is answered as 12.50 |
+
+A probe that runs out of time shows "Not run". The last result per model is saved in the AI server's state file, returned in `/v1/model-status` under `benchmarks`, and shown in the Model manager, fastest first. These probes compare models on this hardware; they don't measure trading skill.
+
 ## Prompt-injection defences
 
 The local model has no tools and cannot place orders, so injected text cannot act directly. These layers keep data from being read as instructions, and surface it when it happens. The code is in `services/ai-intelligence/untrusted.py`.

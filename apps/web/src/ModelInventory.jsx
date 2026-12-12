@@ -1,5 +1,8 @@
 import React, {useEffect, useRef, useState} from 'react';
 
+const yes = v => v === true ? 'Pass' : v === false ? 'Fail' : 'Not run';
+const secs = v => typeof v === 'number' ? (v / 1000).toFixed(1) + ' s' : '—';
+
 const gib = b => typeof b === 'number' ? (b / 1024 ** 3).toFixed(2) + ' GiB' : '—';
 
 // Allowlisted models on the AI server: download, remove, load, unload and benchmark.
@@ -42,6 +45,15 @@ export default function ModelInventory({api, disabled, onChanged = () => {}}) {
               : <button className="danger" disabled={busy || disabled || (running && d.model === name)} onClick={() => setConfirmRemove(name)}>Remove</button>}
           </>}</div></td>
       </tr>; })}</tbody>
+    </table></div>}
+    {inv && Object.keys(inv.benchmarks ?? {}).length > 0 && <div className="table-scroll"><table aria-label="Benchmark results">
+      <caption>Last benchmark on the AI server. Four fixed probes: speed, a JSON trade signal, a Tamil answer, and paise-to-rupee arithmetic. They show fit for this hardware, not trading skill.</caption>
+      <thead><tr><th>Model</th><th>Tokens/s</th><th>Load</th><th>Prompt</th><th>Total</th><th>Memory</th><th>JSON</th><th>Tamil script</th><th>Arithmetic</th><th>Measured</th></tr></thead>
+      <tbody>{Object.entries(inv.benchmarks).sort(([, a], [, b]) => (b.tokensPerSecond ?? 0) - (a.tokensPerSecond ?? 0)).map(([name, b]) => <tr key={name}>
+        <td>{name}</td><td>{typeof b.tokensPerSecond === 'number' ? b.tokensPerSecond.toFixed(1) : '—'}</td><td>{secs(b.loadMs)}</td><td>{secs(b.promptMs)}</td><td>{secs(b.wallMs)}</td><td>{gib(b.memoryBytes)}</td>
+        <td>{yes(b.jsonValid)}</td><td>{typeof b.tamilScriptRatio === 'number' ? Math.round(b.tamilScriptRatio * 100) + '%' : 'Not run'}</td><td>{yes(b.arithmeticCorrect)}</td>
+        <td>{b.measuredAt ? new Date(b.measuredAt * 1000).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata'}) : '—'}</td>
+      </tr>)}</tbody>
     </table></div>}
     {inv && inv.installed.length > 0 && <details>
       <summary>Model settings</summary>

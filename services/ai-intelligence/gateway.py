@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import time
+import unicodedata
 from collections import OrderedDict
 from pairing import PairingState
 from contextlib import asynccontextmanager
@@ -125,6 +126,57 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
 
     body_gate=asyncio.Semaphore(8)
     memory_settings={}
+    memory_benchmarks={}
+
+    async def benchmark(model):
+        """Four short probes on this server's hardware, within 60 s so Core's 70 s wait is not exceeded."""
+        started=time.monotonic();deadline=started+60
+        def ms(ns):return round(ns/1e6) if type(ns) is int and ns>=0 else None
+        async def probe(messages, predict, fmt=None):
+            if time.monotonic()>deadline-5:
+                return None
+            body={"model":model,"stream":False,"messages":messages,"options":{"num_ctx":2048,"num_predict":predict,"temperature":0},"keep_alive":"2m"}
+            if fmt:body["format"]=fmt
+            try:
+                out=await asyncio.wait_for(upstream("POST","/api/chat",body),timeout=max(1,deadline-time.monotonic()))
+            except TimeoutError:
+                return None
+            message=out.get("message")
+            return out if out.get("done") is True and isinstance(message,dict) and isinstance(message.get("content"),str) else None
+        speed=await probe([{"role":"user","content":"Explain the difference between a historical simulation and an observed market price in two sentences."}],128)
+        if speed is None:
+            raise HTTPException(503, "Incomplete benchmark")
+        count,duration=speed.get("eval_count"),speed.get("eval_duration")
+        result={"wallMs":None,"loadMs":ms(speed.get("load_duration")),"promptMs":ms(speed.get("prompt_eval_duration")),
+                "tokensPerSecond":count*1e9/duration if type(count) is int and type(duration) is int and count>=0 and duration>0 else None,
+                "sample":speed["message"]["content"][:600]}
+        structured=await probe([{"role":"user","content":'Return only a JSON object with keys "decision" (one of "BUY","SELL","HOLD"), "confidence" (a number from 0 to 1) and "reason" (a short string) for: RSI is 75 and falling.'}],96,"json")
+        if structured is None:
+            result["jsonValid"]=None
+        else:
+            try:
+                o=json.loads(structured["message"]["content"])
+                result["jsonValid"]=isinstance(o,dict) and set(o)=={"decision","confidence","reason"} and o["decision"] in ("BUY","SELL","HOLD") and type(o["confidence"]) in (int,float) and 0<=o["confidence"]<=1 and isinstance(o["reason"],str)
+            except ValueError:
+                result["jsonValid"]=False
+        tamil=await probe([{"role":"user","content":"RSI என்றால் என்ன? தமிழில் இரண்டு வாக்கியங்களில் பதில் சொல்லுங்கள்."}],128)
+        if tamil is None:
+            result["tamilScriptRatio"]=None
+        else:
+            letters=[c for c in tamil["message"]["content"] if unicodedata.category(c)[0] in "LM"]
+            result["tamilScriptRatio"]=round(sum(1 for c in letters if "\u0b80"<=c<="\u0bff")/len(letters),3) if letters else 0.0
+        arithmetic=await probe([{"role":"user","content":"Convert 1250 paise to rupees. Reply with only the number."}],16)
+        result["arithmeticCorrect"]=None if arithmetic is None else bool(re.fullmatch(r"\s*(?:₹|Rs\.?\s*)?12\.50?\s*",arithmetic["message"]["content"]))
+        try:
+            running=await upstream("GET","/api/ps")
+            entry=next((m for m in running.get("models",[]) if isinstance(m,dict) and m.get("name")==model),None)
+            result["memoryBytes"]=entry.get("size") if entry and type(entry.get("size")) is int else None
+        except HTTPException:
+            result["memoryBytes"]=None
+        result["wallMs"]=round((time.monotonic()-started)*1000)
+        result["measuredAt"]=int(clock())
+        result["scope"]="Four fixed probes on this server; not a quality guarantee"
+        return result
     def all_settings():
         return pairing_state.model_settings() if pairing_state else dict(memory_settings)
     def settings_for(name):
@@ -349,7 +401,7 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
             if not isinstance(result.get("models"), list):
                 raise HTTPException(503, "Invalid model inventory")
             return [{"name": m["name"], "size": m.get("size"), "size_vram": m.get("size_vram")} for m in result["models"] if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"] in models]
-        return {"installed": inventory(tags), "running": inventory(running), "allowlist": sorted(models), "download": dict(pull_state), "settings": {m: v for m, v in all_settings().items() if m in models}}
+        return {"installed": inventory(tags), "running": inventory(running), "allowlist": sorted(models), "download": dict(pull_state), "settings": {m: v for m, v in all_settings().items() if m in models}, "benchmarks": {m: v for m, v in (pairing_state.benchmarks() if pairing_state else memory_benchmarks).items() if m in models}}
 
     @app.post("/v1/model-settings")
     async def model_settings(request: Request):
@@ -399,13 +451,12 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
                 raise HTTPException(503, "Model removal not confirmed")
             return {"model": model, "action": action, "acknowledged": True}
         if action == "benchmark":
-            started = time.monotonic()
-            out = await upstream("POST", "/api/chat", {"model": model, "stream": False, "messages": [{"role": "user", "content": "Explain the difference between a historical simulation and an observed market price in two sentences."}], "options": {"num_ctx": 2048, "num_predict": 128}, "keep_alive": "30s"})
-            if out.get("done") is not True or not isinstance(out.get("message"), dict) or not isinstance(out["message"].get("content"), str):
-                raise HTTPException(503, "Incomplete benchmark")
-            count, duration = out.get("eval_count"), out.get("eval_duration")
-            rate = count * 1e9 / duration if type(count) is int and type(duration) is int and count >= 0 and duration > 0 else None
-            return {"model": model, "action": action, "wallMs": round((time.monotonic()-started)*1000), "tokensPerSecond": rate, "sample": out["message"]["content"], "scope": "single-prompt performance only"}
+            result = await benchmark(model)
+            if pairing_state:
+                pairing_state.save_benchmark(model, result)
+            else:
+                memory_benchmarks[model] = result
+            return {"model": model, "action": action, **result}
         result = await upstream("POST", "/api/generate", {"model": model, "prompt": "", "stream": False, "keep_alive": "2m" if action == "load" else 0, "options": {"num_ctx": 2048}})
         if result.get("done") is not True:
             raise HTTPException(503, "Model operation not confirmed")

@@ -21,7 +21,7 @@ class GatewayTest(unittest.TestCase):
         def handler(request):
             self.requests.append(request)
             if request.url.path=='/api/tags':return httpx.Response(200,json={'models':[{'name':'local:4b'},{'name':'other'}]})
-            if request.url.path=='/api/ps':return httpx.Response(200,json={'models':[{'name':'local:4b','size':2048,'size_vram':0}]})
+            if request.url.path in ('/api/ps','/api/tags'):return httpx.Response(200,json={'models':[{'name':'local:4b','size':2048,'size_vram':0}]})
             if request.url.path=='/api/generate':return httpx.Response(200,json={'done':True})
             if request.url.path=='/api/chat':
                 payload=json.loads(request.content)
@@ -244,7 +244,7 @@ class QwenNonThinkingTest(unittest.TestCase):
             self.assertEqual(post("/v1/context-chat",{**base,"context":snapshot}).json()["text"],"OK")
             self.assertEqual(post("/v1/model-control",{"model":"qwen3.5:4b","action":"benchmark"}).status_code,200)
             self.assertEqual(post("/v1/strategy",base).status_code,200)
-            self.assertEqual(len(seen),4)
+            self.assertEqual(len(seen),7,'chat, context chat, four benchmark probes, strategy')
             self.assertTrue(all(p["think"] is False and "tools" not in p for p in seen))
     def test_unrelated_model_options_unchanged(self):
         from gateway import ollama_chat_payload
@@ -339,3 +339,26 @@ class StreamingTest(unittest.TestCase):
         snapshot={"scope":"market","source":"OBSERVED_UPSTOX_LTPC_NOT_EXECUTABLE_QUOTES","capturedAt":NOW*1000,"mode":"PAPER_RESEARCH","executionAllowed":False,"data":{"state":"CONNECTED"}}
         _,events=self.stream('/v1/context-chat',{'model':'local:4b','prompt':'q','context':snapshot,'stream':True})
         self.assertEqual(events[-1],{'type':'done','outputWarnings':[],'contextUsed':True,'untrustedInstructionsDetected':0})
+
+
+class BenchmarkTest(unittest.TestCase):
+    def run_benchmark(self,answers):
+        def handler(request):
+            if request.url.path in ('/api/ps','/api/tags'):
+                return httpx.Response(200,json={'models':[{'name':'local:4b','size':3200000000}]})
+            body=json.loads(request.content);text=body['messages'][0]['content']
+            key='json' if body.get('format')=='json' else 'tamil' if 'தமிழில்' in text else 'math' if '1250' in text else 'speed'
+            return httpx.Response(200,json={'done':True,'message':{'content':answers[key]},'eval_count':40,'eval_duration':2000000000,'load_duration':1500000000,'prompt_eval_duration':300000000})
+        with TestClient(create_app(KEY,{'local:4b'},httpx.MockTransport(handler),lambda:NOW)) as client:
+            raw=json.dumps({'model':'local:4b','action':'benchmark'}).encode()
+            r=client.post('/v1/model-control',content=raw,headers=headers('POST','/v1/model-control',raw)).json()
+            status=client.get('/v1/model-status',headers=headers('GET','/v1/model-status'))
+            return r,status
+    def test_all_probes_scored_and_saved(self):
+        r,status=self.run_benchmark({'speed':'A simulation replays history.','json':'{"decision":"SELL","confidence":0.7,"reason":"Overbought"}','tamil':'இது விலை வேகத்தை அளக்கும் குறியீடு.','math':'12.50'})
+        self.assertEqual([r['tokensPerSecond'],r['loadMs'],r['promptMs'],r['jsonValid'],r['arithmeticCorrect'],r['memoryBytes']],[20.0,1500,300,True,True,3200000000])
+        self.assertEqual(r['tamilScriptRatio'],1.0)
+        self.assertEqual(status.json()['benchmarks']['local:4b']['jsonValid'],True)
+    def test_failed_probes_are_reported_not_hidden(self):
+        r,_=self.run_benchmark({'speed':'ok','json':'{"decision":"MAYBE","confidence":2}','tamil':'RSI is momentum.','math':'Twelve rupees fifty'})
+        self.assertEqual([r['jsonValid'],r['tamilScriptRatio'],r['arithmeticCorrect']],[False,0.0,False])
