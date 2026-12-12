@@ -26,6 +26,7 @@ import {Scanner} from '../../packages/scanner/index.mjs';
 import {ClusterMonitor} from '../../packages/cluster/index.mjs';
 import {liveReadiness} from '../../packages/live/readiness.mjs';
 import {ComplianceStore} from '../../packages/compliance/index.mjs';
+import {taxReport,taxCsv,financialYear} from '../../packages/paper-store/tax-export.mjs';
 import {MemorySessions} from './sessions.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -283,6 +284,14 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   res.json(result);
  });
  app.get('/api/paper/history',async(req,res)=>res.json(await store.history('owner')));
+ // Trade-wise FIFO P&L of the paper ledger for one financial year, as JSON or CSV. Simulated trades; not a tax statement.
+ app.get('/api/paper/tax-export',async(req,res)=>{
+  const fy=typeof req.query.fy==='string'?req.query.fy:financialYear(clock()),format=req.query.format??'json';
+  if(!['json','csv'].includes(format))throw Error('Invalid export format');
+  const report=taxReport(await store.history('owner',{all:true}),fy);
+  if(format==='json')return res.json(report);
+  res.set('Content-Disposition',`attachment; filename="quantflow-paper-tax-${fy}.csv"`).type('text/csv; charset=utf-8').send(taxCsv(report));
+ });
  if(strategyStore){
   app.get('/api/strategies',async(req,res)=>res.json(await strategyStore.list()));
   app.post('/api/strategies',async(req,res)=>{const v=fields(req.body,['name','config']);res.status(201).json(await strategyStore.create(v.name,v.config));});
