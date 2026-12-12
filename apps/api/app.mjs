@@ -24,6 +24,7 @@ import {EmergencyControl} from '../../packages/automation/emergency.mjs';
 import {CoreModelStore} from '../../packages/ml/core-model.mjs';
 import {Scanner} from '../../packages/scanner/index.mjs';
 import {ClusterMonitor} from '../../packages/cluster/index.mjs';
+import {liveReadiness} from '../../packages/live/readiness.mjs';
 import {MemorySessions} from './sessions.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -161,6 +162,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/market/option-chain',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','optionChain',fields(req.body,['underlying','expiry'])));});
  app.get('/api/market/calendar',(req,res)=>res.json(calendar?calendar.status():{...calendarSnapshot(nseCalendar,clock()),lastSyncError:null}));
  app.post('/api/market/calendar/sync',async(req,res)=>{fields(req.body,[]);if(!calendar||!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await calendar.sync());});
+ // Read-only pre-live checklist. Live order placement does not exist; the mode is always LOCKED.
+ app.get('/api/live/readiness',async(req,res)=>res.json(await liveReadiness({totpRequired:Boolean(totp),broker,store,clock})));
  app.get('/api/cluster',async(req,res)=>res.json(await cluster.snapshot()));
  app.post('/api/cluster/control',async(req,res)=>{const {action,confirmation}=fields(req.body,['action','confirmation']);if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const result=await aiConnection.nodeControl(action,confirmation);await automation?.event('AI_SERVER_MAINTENANCE',action==='restart-gateway'?'AI gateway restart requested from the Cluster page.':'AI model memory freed from the Cluster page.','cluster:'+action+':'+clock()).catch(()=>{});setTimeout(()=>void cluster.beat(),action==='restart-gateway'?15000:0).unref?.();res.json(result);});
  app.post('/api/cluster/heartbeat',async(req,res)=>{fields(req.body,[]);await cluster.beat();res.json(await cluster.snapshot());});
