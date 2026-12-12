@@ -22,7 +22,7 @@ See [installation](docs/INSTALLATION.md), [secure AI pairing](docs/AI_PAIRING.md
 - Versioned strategy drafts, visual builder, expanded causal indicators and nine educational templates, deterministic backtesting, historical scanning and paper-entry risk limits.
 - Read-only broker OAuth, authorized historical data, Upstox LTPC quote monitoring, instrument search and persistent revisioned watchlists; broker access requires user credentials and entitlement verification.
 - Separate Upstox sandbox command journal and private authorized news ingestion.
-- FastAPI/Ollama pairing, signed requests, model inventory, load/unload, single-prompt benchmark, schema-validated AI strategy draft generation and explicit read-only research context and optional selected model fallback.
+- FastAPI/Ollama pairing, signed requests, model inventory, load/unload, four-probe model benchmark (speed, JSON, Tamil, arithmetic), schema-validated AI strategy draft generation and explicit read-only research context and optional selected model fallback.
 - Offline LightGBM research with chronological train/validation/test partitions and artifact integrity checks.
 - Reconciled FIFO positions, configurable simulation fees and realized P&L, fresh-quote portfolio valuation, trade/decision journal and export.
 - Saved reproducible backtest reports, equity/drawdown charts and expanded performance metrics.

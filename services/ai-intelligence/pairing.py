@@ -23,6 +23,7 @@ class PairingState:
             c.execute("CREATE TABLE IF NOT EXISTS pairing (id INTEGER PRIMARY KEY CHECK(id=1), code_hash TEXT, expiry INTEGER, attempts INTEGER NOT NULL DEFAULT 0, key TEXT)")
             c.execute("INSERT OR IGNORE INTO pairing(id) VALUES (1)")
             c.execute("CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY, expiry INTEGER NOT NULL)")
+            c.execute("CREATE TABLE IF NOT EXISTS model_benchmarks (model TEXT PRIMARY KEY, result TEXT NOT NULL)")
             c.execute("CREATE TABLE IF NOT EXISTS model_settings (model TEXT PRIMARY KEY, context_length INTEGER, max_tokens INTEGER, timeout_seconds INTEGER)")
     @contextmanager
     def tx(self):
@@ -69,6 +70,14 @@ class PairingState:
                 c.execute("DELETE FROM model_settings WHERE model=?",(model,))
             else:
                 c.execute("INSERT INTO model_settings VALUES (?,?,?,?) ON CONFLICT(model) DO UPDATE SET context_length=excluded.context_length,max_tokens=excluded.max_tokens,timeout_seconds=excluded.timeout_seconds",(model,values["contextLength"],values["maxTokens"],values["timeoutSeconds"]))
+    def benchmarks(self):
+        import json
+        with self.tx() as c:
+            return {m: json.loads(r) for m, r in c.execute("SELECT model,result FROM model_benchmarks")}
+    def save_benchmark(self, model, result):
+        import json
+        with self.tx() as c:
+            c.execute("INSERT INTO model_benchmarks VALUES (?,?) ON CONFLICT(model) DO UPDATE SET result=excluded.result",(model,json.dumps(result)))
     def verify(self, canonical, signature, nonce, expiry, now):
         with self.tx() as c:
             key=c.execute("SELECT key FROM pairing WHERE id=1").fetchone()[0]
