@@ -163,7 +163,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  // Model Manager is its own page.
  await page.setViewportSize({width:1440,height:900});
  await page.getByRole('button',{name:'Model Manager',exact:true}).click();
- await expect(page.getByRole('heading',{name:'Model manager'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Model manager',exact:true})).toBeVisible();
  await expect(page.getByRole('row',{name:/qwen3.5:4b Downloaded/})).toBeVisible();
  await page.getByRole('row',{name:/qwen3.5:2b Not downloaded/}).getByRole('button',{name:'Download'}).click();
  expect(modelControls[0]).toEqual({model:'qwen3.5:2b',action:'pull'});
