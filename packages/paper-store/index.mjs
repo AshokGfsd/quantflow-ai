@@ -1,5 +1,5 @@
 import {markDay} from './valuation.mjs';
-import {optionalRiskAmount,checkPortfolioEntry} from './portfolio-risk.mjs';
+import {optionalRiskAmount,checkPortfolioEntry,validateEntryControls,controlsView,controlsRow,checkEntryControls,checkPriceBand,ENTRY_CONTROL_KEYS} from './portfolio-risk.mjs';
 import {validatePending,pendingId,pendingView,pendingFillId,evaluatePending,observedQuote,terminal} from './pending.mjs';
 import {reconcileAccount} from './accounting.mjs';
 import {validateRiskLimits,indiaDayBounds,checkEntryRisk} from '../decision-engine/risk.mjs';
@@ -57,16 +57,23 @@ export class MysqlPaperStore {
    const [[loss]]=await c.execute('SELECT max_realized_loss FROM paper_daily_loss_limits WHERE account_id=?',[id]);
    const [[extra]]=await c.execute('SELECT max_instrument_cost,max_open_loss FROM paper_portfolio_limits WHERE account_id=?',[id]);
    const [[marked]]=await c.execute('SELECT max_marked_loss FROM paper_daily_marked_loss_limits WHERE account_id=?',[id]);
-   return r?{maxDailyMarkedLoss:marked?String(marked.max_marked_loss):null,maxInstrumentCost:extra?.max_instrument_cost==null?null:String(extra.max_instrument_cost),maxOpenUnrealizedLoss:extra?.max_open_loss==null?null:String(extra.max_open_loss),maxDailyRealizedLoss:loss?String(loss.max_realized_loss):null,maxDailyOrders:Number(r.max_daily_orders),maxOpenPositions:Number(r.max_open_positions),maxGrossCost:String(r.max_gross_cost),maxDailyBuyValue:String(r.max_daily_buy_value)}:null;
+   const [[controls]]=await c.execute('SELECT * FROM paper_entry_controls WHERE account_id=?',[id]);
+   return r?{...controlsView(controls),maxDailyMarkedLoss:marked?String(marked.max_marked_loss):null,maxInstrumentCost:extra?.max_instrument_cost==null?null:String(extra.max_instrument_cost),maxOpenUnrealizedLoss:extra?.max_open_loss==null?null:String(extra.max_open_loss),maxDailyRealizedLoss:loss?String(loss.max_realized_loss):null,maxDailyOrders:Number(r.max_daily_orders),maxOpenPositions:Number(r.max_open_positions),maxGrossCost:String(r.max_gross_cost),maxDailyBuyValue:String(r.max_daily_buy_value)}:null;
   });
  }
  async setRisk(id,raw){
-  identifier(id,64);const {maxDailyRealizedLoss,maxDailyMarkedLoss,maxInstrumentCost,maxOpenUnrealizedLoss,...base}=raw??{};optionalRiskAmount(maxDailyMarkedLoss);optionalRiskAmount(maxInstrumentCost);optionalRiskAmount(maxOpenUnrealizedLoss);const v=validateRiskLimits(base);
+  identifier(id,64);const {maxDailyRealizedLoss,maxDailyMarkedLoss,maxInstrumentCost,maxOpenUnrealizedLoss,maxRiskPerTrade,maxOrdersPerMinute,maxPriceDeviationBps,maxConsecutiveLosses,...base}=raw??{};optionalRiskAmount(maxDailyMarkedLoss);const controls=validateEntryControls({maxRiskPerTrade,maxOrdersPerMinute,maxPriceDeviationBps,maxConsecutiveLosses});optionalRiskAmount(maxInstrumentCost);optionalRiskAmount(maxOpenUnrealizedLoss);const v=validateRiskLimits(base);
   if(maxDailyRealizedLoss!==undefined&&maxDailyRealizedLoss!==null&&(typeof maxDailyRealizedLoss!=='string'||!/^[1-9][0-9]{0,17}$/.test(maxDailyRealizedLoss)))throw Error('Invalid daily realized loss limit');
   await transaction(this.pool,async c=>{
    await lockedAccount(c,id);
    const args=[v.maxDailyOrders,v.maxOpenPositions,v.maxGrossCost,v.maxDailyBuyValue];
    await c.execute('INSERT INTO paper_risk_limits (account_id,max_daily_orders,max_open_positions,max_gross_cost,max_daily_buy_value) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE max_daily_orders=?,max_open_positions=?,max_gross_cost=?,max_daily_buy_value=?',[id,...args,...args]);
+   if(ENTRY_CONTROL_KEYS.some(k=>controls[k]!==undefined)){
+    const [[prior]]=await c.execute('SELECT * FROM paper_entry_controls WHERE account_id=?',[id]);
+    const row=controlsRow(prior,controls),values=Object.values(row);
+    if(values.every(v=>v===null))await c.execute('DELETE FROM paper_entry_controls WHERE account_id=?',[id]);
+    else await c.execute('INSERT INTO paper_entry_controls(account_id,max_risk_per_trade,max_orders_per_minute,max_price_deviation_bps,max_consecutive_losses) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE max_risk_per_trade=?,max_orders_per_minute=?,max_price_deviation_bps=?,max_consecutive_losses=?',[id,...values,...values]);
+   }
    if(maxDailyMarkedLoss===null)await c.execute('DELETE FROM paper_daily_marked_loss_limits WHERE account_id=?',[id]);
    else if(maxDailyMarkedLoss!==undefined)await c.execute('INSERT INTO paper_daily_marked_loss_limits(account_id,max_marked_loss) VALUES (?,?) ON DUPLICATE KEY UPDATE max_marked_loss=?',[id,maxDailyMarkedLoss,maxDailyMarkedLoss]);
    if(maxDailyRealizedLoss===null)await c.execute('DELETE FROM paper_daily_loss_limits WHERE account_id=?',[id]);
@@ -121,7 +128,7 @@ export class MysqlPaperStore {
      if(!risk||!loss)throw Error('Invalid operation: complete paper risk required');
     }else if(member)throw Error('Invalid operation: disarm paper strategy before manually trading its instrument');
    }else if(auto)throw Error('Invalid automatic paper account');
-   let portfolioGuard=null,markedGuard=null;
+   let portfolioGuard=null,markedGuard=null,bandGuard=null;
    if(order.side==='BUY'){
     const [[r]]=await c.execute('SELECT * FROM paper_risk_limits WHERE account_id=?',[id]);
     if(r){
@@ -135,11 +142,19 @@ export class MysqlPaperStore {
      if(extra)portfolioGuard={limits:extra,book,instrument:order.instrument,quantity:order.quantity,price:q.price,fee};
      const [[marked]]=await c.execute('SELECT max_marked_loss FROM paper_daily_marked_loss_limits WHERE account_id=?',[id]);
      if(marked)markedGuard={limit:BigInt(marked.max_marked_loss),book};
+     const [[controls]]=await c.execute('SELECT * FROM paper_entry_controls WHERE account_id=?',[id]);
+     if(controls){
+      const [[protection]]=auto?await c.execute('SELECT stop_loss_bps FROM paper_auto_protection WHERE config_id=1 AND instrument=?',[order.instrument]):[[]];
+      const [[recent]]=await c.execute('SELECT COUNT(*) AS n FROM paper_fills WHERE account_id=? AND executed_at_ms>=?',[id,String(Math.max(0,now-60000))]);
+      checkEntryControls({controls,value:q.price*order.quantity,fee,stopLossBps:protection?.stop_loss_bps??null,recentOrders:Number(recent.n),consecutiveLosses:book.consecutiveLossesToday});
+      bandGuard=controls;
+     }
      checkEntryRisk({limits:{maxDailyOrders:Number(r.max_daily_orders),maxOpenPositions:Number(r.max_open_positions),maxGrossCost:String(r.max_gross_cost),maxDailyBuyValue:String(r.max_daily_buy_value)},side:order.side,orderValue:q.price*order.quantity,held,openPositions:Number(count.positions),grossCost:BigInt(book.openCostPaise)+fee,dailyOrders:Number(daily.orders),dailyBuyValue:BigInt(daily.buy_value)});
     }
    }
    if(auto||pending){(auto??pending).check();now=this.clock();}
    if(portfolioGuard)checkPortfolioEntry({...portfolioGuard,feed:this.#marketSnapshot(),now:this.clock()});
+   if(bandGuard)checkPriceBand({controls:bandGuard,instrument:order.instrument,price:q.price,feed:this.#marketSnapshot(),now:this.clock()});
    if(markedGuard){
     const day=markDay(markedGuard.book,this.#marketSnapshot(),this.clock());
     if(!day.available)throw Error('Invalid operation: daily marked loss limit needs fresh prices and previous closes'+(day.missing.length?' for '+day.missing.join(', '):''));
