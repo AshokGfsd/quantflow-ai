@@ -72,3 +72,24 @@ test('daily marked loss limit counts overnight positions from the previous close
  await s.setRisk(id,{...limits,maxDailyMarkedLoss:null});assert.equal((await s.getRisk(id)).maxDailyMarkedLoss,null);
  await s.execute(id,order('after-removal'),q(94n));
 });
+test('entry controls: risk per trade, order rate, price band and losing-streak circuit breaker block buys only',async()=>{
+ let t=Date.parse('2026-12-09T10:00:00+05:30'),feed=null;const s=new MysqlPaperStore(pool,{clock:()=>t,marketSnapshot:()=>feed}),id=await account(100000n),q=price=>({instrument:'TEST',price,timestampMs:t}),next=()=>{t+=61000;};
+ const live=ltp=>({state:'CONNECTED',quotes:[{instrument:'TEST',pricePaise:ltp,lastTradeAt:t,receivedAt:t,stale:false}]});
+ const limits={maxDailyOrders:100,maxOpenPositions:10,maxGrossCost:'1000000',maxDailyBuyValue:'1000000'};
+ await s.setRisk(id,{...limits,maxRiskPerTrade:'500'});assert.equal((await s.getRisk(id)).maxRiskPerTrade,'500');
+ await assert.rejects(s.execute(id,order('too-risky',6n),q(100n)),/risk per trade limit reached/);
+ await s.execute(id,order('within-risk',5n),q(100n));next();
+ await s.setRisk(id,{...limits,maxRiskPerTrade:null,maxOrdersPerMinute:2});
+ await s.execute(id,order('rate-1'),q(100n));await s.execute(id,order('rate-2'),q(100n));await assert.rejects(s.execute(id,order('rate-3'),q(100n)),/order rate limit reached/);
+ await s.execute(id,order('rate-exit',1n,'SELL'),q(100n));next();
+ await s.setRisk(id,{...limits,maxOrdersPerMinute:null,maxPriceDeviationBps:100});
+ await assert.rejects(s.execute(id,order('no-quote'),q(100n)),/needs a fresh observed quote/);
+ feed=live('100');await assert.rejects(s.execute(id,order('fat-finger'),q(102n)),/price deviation limit reached/);
+ await s.execute(id,order('in-band'),q(101n));next();
+ await s.setRisk(id,{...limits,maxPriceDeviationBps:null,maxConsecutiveLosses:2});
+ for(const [n,price] of [[1,95n],[2,94n]]){await s.execute(id,order('loss-buy-'+n),q(100n));next();await s.execute(id,order('loss-sell-'+n,1n,'SELL'),q(price));next();}
+ await assert.rejects(s.execute(id,order('after-streak'),q(100n)),/circuit breaker tripped after 2 consecutive losing trades today/);
+ await s.execute(id,order('exit-allowed',1n,'SELL'),q(90n));
+ t=Date.parse('2026-12-10T10:00:00+05:30');await s.execute(id,order('next-day'),q(100n));
+ await s.setRisk(id,{...limits,maxConsecutiveLosses:null});const r=await s.getRisk(id);assert.deepEqual([r.maxRiskPerTrade,r.maxOrdersPerMinute,r.maxPriceDeviationBps,r.maxConsecutiveLosses],[null,null,null,null]);
+});

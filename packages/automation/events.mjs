@@ -26,7 +26,11 @@ const LIMITS = [
   ['daily-realized-loss', /daily realized loss limit reached/, 'daily realized loss limit'],
   ['daily-marked-loss', /daily marked loss limit reached/, 'daily marked loss limit'],
   ['instrument-cost', /instrument cost concentration limit reached/, 'per-instrument cost limit'],
-  ['open-loss', /gross open unrealized loss limit reached/, 'open unrealized loss limit']
+  ['open-loss', /gross open unrealized loss limit reached/, 'open unrealized loss limit'],
+  ['risk-per-trade', /risk per trade limit reached/, 'risk per trade limit'],
+  ['order-rate', /order rate limit reached/, 'order rate limit'],
+  ['price-band', /price deviation limit reached/, 'price deviation limit'],
+  ['circuit-breaker', /circuit breaker tripped/, 'losing-streak circuit breaker']
 ];
 
 // Which paper risk limit an execution error reports, or null when it is not a risk limit.

@@ -16,3 +16,16 @@ New fills have a durable execution sequence. Legacy fills without sequence are r
 - **Fails closed:** if any position held today lacks a fresh price or a previous close, buys are refused with the instruments named. Subscribe them in Market Watch.
 - The realized-only limit (`maxDailyRealizedLoss`) still applies on its own.
 - `GET /api/paper/valuation` returns the figure as `day`, and Portfolio shows it as **Today's marked P&L**.
+
+## Entry controls
+
+Optional limits that block new simulated buys. Sells, including protective exits, are never blocked. Each one that fires raises a `RISK_LIMIT_HIT` notification once per limit per day.
+
+| Control | Field | Blocks a buy when |
+| --- | --- | --- |
+| Risk per trade | `maxRiskPerTrade` (paise) | Order value × the instrument's automated stop-loss (basis points), plus the fee, is over the limit. Without a stop-loss (manual or pending orders), the whole order value plus fee counts as at risk. |
+| Order rate | `maxOrdersPerMinute` (1–600) | The account already has that many fills, buys or sells, in the last 60 seconds. |
+| Price band | `maxPriceDeviationBps` (1–5000) | The fill price is further than the band from a fresh (15-second) observed quote for the instrument. With no fresh quote, buys are refused. It catches fat-finger manual prices and fills far from the market. |
+| Circuit breaker | `maxConsecutiveLosses` (1–100) | That many trades closed today (IST) in a row at a loss. A winning close resets the count, and it starts again at zero each day. |
+
+Margin checks for paper trading are the existing cash check (`Insufficient virtual funds`). Live margin checks need the live broker adapter.
