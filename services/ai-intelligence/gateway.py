@@ -112,6 +112,40 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
     body_gate=asyncio.Semaphore(8)
+    # One model download at a time, in the background; progress is read from /v1/model-status.
+    pull_state={"model":None,"state":"IDLE","status":None,"completed":None,"total":None,"startedAt":None,"finishedAt":None,"error":None}
+
+    async def run_pull(model):
+        def finish(state, error=None):
+            pull_state.update(state=state, error=error, finishedAt=int(clock()))
+        try:
+            async with asyncio.timeout(2*60*60):
+                async with app.state.client.stream("POST","/api/pull",json={"model":model,"stream":True},timeout=httpx.Timeout(10,read=300)) as response:
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if len(line)>4096 or not line.strip():
+                            continue
+                        event=json.loads(line)
+                        if not isinstance(event,dict):
+                            continue
+                        if "error" in event:
+                            LOGGER.warning("Model download refused by model service")
+                            return finish("FAILED","Model service refused the download")
+                        status=event.get("status")
+                        if isinstance(status,str):
+                            pull_state["status"]=status[:80]
+                        for key in ("completed","total"):
+                            if type(event.get(key)) is int and event[key]>=0:
+                                pull_state[key]=event[key]
+                        if status=="success":
+                            return finish("SUCCEEDED")
+            finish("FAILED","Download ended without confirmation")
+        except TimeoutError:
+            finish("FAILED","Download exceeded the time limit")
+        except (httpx.HTTPError,ValueError):
+            LOGGER.warning("Model download failed: category=network_or_protocol")
+            finish("FAILED","Model service unavailable during download")
+
     @app.middleware("http")
     async def private_responses(request,call_next):
         response=await call_next(request)
@@ -294,17 +328,38 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
             if not isinstance(result.get("models"), list):
                 raise HTTPException(503, "Invalid model inventory")
             return [{"name": m["name"], "size": m.get("size"), "size_vram": m.get("size_vram")} for m in result["models"] if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"] in models]
-        return {"installed": inventory(tags), "running": inventory(running), "allowlist": sorted(models)}
+        return {"installed": inventory(tags), "running": inventory(running), "allowlist": sorted(models), "download": dict(pull_state)}
 
     @app.post("/v1/model-control")
     async def model_control(request: Request):
         try:
             data = json.loads(await authenticated(request))
-            if not isinstance(data, dict) or set(data) != {"model", "action"} or not isinstance(data["model"], str) or data["model"] not in models or data["action"] not in ["load", "unload", "benchmark"]:
+            if not isinstance(data, dict) or set(data) != {"model", "action"} or not isinstance(data["model"], str) or data["model"] not in models or data["action"] not in ["load", "unload", "benchmark", "pull", "remove"]:
                 raise ValueError()
         except (ValueError, TypeError):
             raise HTTPException(422, "Invalid model control request") from None
         model, action = data["model"], data["action"]
+        if action == "pull":
+            if pull_state["state"] == "RUNNING":
+                raise HTTPException(409, "Another model download is running")
+            pull_state.update(model=model, state="RUNNING", status="starting", completed=None, total=None, startedAt=int(clock()), finishedAt=None, error=None)
+            app.state.pull_task = asyncio.create_task(run_pull(model))
+            return {"model": model, "action": action, "started": True}
+        if action == "remove":
+            if pull_state["state"] == "RUNNING" and pull_state["model"] == model:
+                raise HTTPException(409, "Model download in progress")
+            if gate.locked():
+                raise HTTPException(429, "AI worker busy")
+            async with gate:
+                try:
+                    response = await app.state.client.request("DELETE", "/api/delete", json={"model": model})
+                except httpx.HTTPError:
+                    raise HTTPException(503, "Local model service unavailable") from None
+            if response.status_code == 404:
+                raise HTTPException(404, "Model not installed")
+            if response.status_code != 200:
+                raise HTTPException(503, "Model removal not confirmed")
+            return {"model": model, "action": action, "acknowledged": True}
         if action == "benchmark":
             started = time.monotonic()
             out = await upstream("POST", "/api/chat", {"model": model, "stream": False, "messages": [{"role": "user", "content": "Explain the difference between a historical simulation and an observed market price in two sentences."}], "options": {"num_ctx": 2048, "num_predict": 128}, "keep_alive": "30s"})

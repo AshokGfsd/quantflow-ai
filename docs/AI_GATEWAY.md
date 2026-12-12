@@ -20,3 +20,12 @@ Only mock Ollama transport has been tested. The gateway supports no order tools,
 The AI Workspace's **Remember this conversation** option, on by default, sends up to the last six exchanges that fit those limits. When it is off, or the chat is new, no `history` field is sent.
 
 **Update order:** update the AI server before Trading Core. An older gateway refuses requests that carry `history`.
+
+## Downloading and removing models
+
+`POST /v1/model-control` also accepts `pull` and `remove`, for allowlisted models only (`QF_AI_MODELS`):
+
+- **`pull`** starts a background download from the model service and returns at once. Only one download runs at a time; a second gets 409. `GET /v1/model-status` reports progress under `download` (`state` `RUNNING`, `SUCCEEDED` or `FAILED`; `status`, `completed` and `total` bytes; a generic `error`). A download is stopped after 2 hours. Model-service error text is not passed on.
+- **`remove`** deletes the model. It returns 404 if the model is not installed, and 409 while that model is downloading.
+
+The AI Workspace's **Model manager** lists every allowlisted model with Download, Load or Unload, Benchmark and Remove (removal asks for confirmation). It refreshes progress every 2 seconds while a download runs. The gateway cannot see the model volume's free space, so check the model's size against the AI server's disk (`df -h`) before downloading.
