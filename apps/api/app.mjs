@@ -183,13 +183,13 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/ai/strategy',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt}=fields(req.body,['model','prompt']);res.json(await aiConnection.strategy(model,prompt));});
  app.post('/api/ai/context-chat',async(req,res)=>{
   if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});
-  const v=fields(req.body,Object.hasOwn(req.body??{},'fallbackModel')?['model','prompt','contextScope','confirmation','fallbackModel']:['model','prompt','contextScope','confirmation']);
+  const v=fields(req.body,['model','prompt','contextScope','confirmation',...['fallbackModel','history'].filter(k=>Object.hasOwn(req.body??{},k))]);
   if(v.confirmation!=='SEND_PRIVATE_RESEARCH_CONTEXT'||typeof v.prompt!=='string'||!v.prompt.trim()||v.prompt.length>2000)throw Error('Invalid context chat approval or prompt');
   const context=await collectResearchContext(v.contextScope,{store,market,runner,backtests,clock});
-  const answer=await aiConnection.contextChat(v.model,v.prompt,context,v.fallbackModel);
+  const answer=await aiConnection.contextChat(v.model,v.prompt,context,v.fallbackModel,v.history);
   res.json({...answer,context});
  });
- app.post('/api/ai/chat',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt,fallbackModel}=fields(req.body,Object.hasOwn(req.body??{},'fallbackModel')?['model','prompt','fallbackModel']:['model','prompt']);res.json(await aiConnection.chat(model,prompt,fallbackModel));});
+ app.post('/api/ai/chat',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt,fallbackModel,history}=fields(req.body,['model','prompt',...['fallbackModel','history'].filter(k=>Object.hasOwn(req.body??{},k))]);res.json(await aiConnection.chat(model,prompt,fallbackModel,history));});
  app.get('/api/session',(req,res)=>res.json({authenticated:true,mode:'PAPER'}));
  app.post('/api/logout',async(req,res)=>{await sessionStore.revoke(req.sessionToken);res.clearCookie(cookieName,{httpOnly:true,secure,sameSite:'strict',path:'/'}).json({authenticated:false});});
  app.post('/api/paper/account',async(req,res)=>{

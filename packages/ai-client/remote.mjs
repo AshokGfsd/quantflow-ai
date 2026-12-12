@@ -31,6 +31,18 @@ function validateChatModel(r,model,fallbackModel){
  if(!used&&(r.fallbackUsed===true||r.requestedModel!==undefined&&r.requestedModel!==model))throw Error('Invalid AI response model');
  return {requestedModel:model,model:r.model,fallbackUsed:used};
 }
+// Earlier turns of one chat, oldest first. Mirrors the gateway's bounds.
+export function validateHistory(history){
+ if(history===undefined||history===null)return [];
+ if(!Array.isArray(history)||history.length>12)throw Error('Invalid chat history');
+ let bytes=0;
+ const turns=history.map(t=>{
+  if(!t||typeof t!=='object'||Array.isArray(t)||Object.keys(t).sort().join(',')!=='content,role'||!['user','assistant'].includes(t.role)||typeof t.content!=='string'||!t.content.length||t.content.length>4000)throw Error('Invalid chat history');
+  bytes+=Buffer.byteLength(t.content);return {role:t.role,content:t.content};
+ });
+ if(bytes>16000)throw Error('Invalid chat history: too long');
+ return turns;
+}
 export class AiRemote {
  constructor({origin,fetcher=fetch}){this.origin=validateOrigin(origin);this.fetcher=fetcher;}
  async request(path,method,body,key){
@@ -62,13 +74,14 @@ export class AiRemote {
  async modelStatus(key){const r=await this.request('/v1/model-status','GET',undefined,key);if(!Array.isArray(r.installed)||!Array.isArray(r.running)||!Array.isArray(r.allowlist))throw Error('Invalid inventory response');return r;}
  async control(key,model,action){if(typeof model!=='string'||!model.length||model.length>128||!['load','unload','benchmark'].includes(action))throw Error('Invalid model operation');return this.request('/v1/model-control','POST',{model,action},key);}
  async strategy(key,model,prompt){if(typeof model!=='string'||!model.length||model.length>128||typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)throw Error('Invalid strategy request');const r=await this.request('/v1/strategy','POST',{model,prompt},key);if(r.model!==model||r.scope!=='research-only')throw Error('Invalid strategy response');return {model,candidate:validateCandidate(r.candidate),scope:r.scope};}
- async contextChat(key,model,prompt,context,fallbackModel){
+ async contextChat(key,model,prompt,context,fallbackModel,history){
   if(typeof model!=='string'||!model.length||model.length>128||typeof prompt!=='string'||!prompt.trim()||prompt.length>2000||!context||context.executionAllowed!==false||Buffer.byteLength(JSON.stringify(context))>10000)throw Error('Invalid context chat');
-  const r=await this.request('/v1/context-chat','POST',{model,prompt,context,...fallbackFields(model,fallbackModel)},key);
+  const turns=validateHistory(history);
+  const r=await this.request('/v1/context-chat','POST',{model,prompt,context,...fallbackFields(model,fallbackModel),...(turns.length?{history:turns}:{})},key);
   if(r.scope!=='research-only'||r.verifiedMarketData!==false||r.contextUsed!==true||typeof r.text!=='string'||r.text.length>100000)throw Error('Invalid AI context response');
   return {text:r.text,...validateChatModel(r,model,fallbackModel),scope:r.scope,verifiedMarketData:false,contextUsed:true};
  }
- async chat(key,model,prompt,fallbackModel){if(typeof model!=='string'||!model.length||model.length>128||typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)throw Error('Invalid AI chat');const r=await this.request('/v1/chat','POST',{model,prompt,...fallbackFields(model,fallbackModel)},key);if(r.scope!=='research-only'||r.verifiedMarketData!==false||typeof r.text!=='string'||r.text.length>100000 )throw Error('Invalid AI response');return {text:r.text,...validateChatModel(r,model,fallbackModel),verifiedMarketData:false,scope:r.scope};}
+ async chat(key,model,prompt,fallbackModel,history){if(typeof model!=='string'||!model.length||model.length>128||typeof prompt!=='string'||!prompt.trim()||prompt.length>8000)throw Error('Invalid AI chat');const turns=validateHistory(history);const r=await this.request('/v1/chat','POST',{model,prompt,...fallbackFields(model,fallbackModel),...(turns.length?{history:turns}:{})},key);if(r.scope!=='research-only'||r.verifiedMarketData!==false||typeof r.text!=='string'||r.text.length>100000 )throw Error('Invalid AI response');return {text:r.text,...validateChatModel(r,model,fallbackModel),verifiedMarketData:false,scope:r.scope};}
 }
 export class AiConnection {
  #busy=false;
@@ -103,6 +116,6 @@ export class AiConnection {
  async modelStatus(){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.modelStatus(key);}
  async control(model,action){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.control(key,model,action);}
  async strategy(model,prompt){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.strategy(key,model,prompt);}
- async contextChat(model,prompt,context,fallbackModel){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.contextChat(key,model,prompt,context,fallbackModel);}
- async chat(model,prompt,fallbackModel){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.chat(key,model,prompt,fallbackModel);}
+ async contextChat(model,prompt,context,fallbackModel,history){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.contextChat(key,model,prompt,context,fallbackModel,history);}
+ async chat(model,prompt,fallbackModel,history){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.chat(key,model,prompt,fallbackModel,history);}
 }
