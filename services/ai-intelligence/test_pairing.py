@@ -60,3 +60,16 @@ class PairingTests(unittest.TestCase):
             self.assertEqual(client.get("/v1/models",headers=headers).status_code,409)
 
 from test_recovery import RecoveryTests
+
+
+class ModelSettingsStorageTest(unittest.TestCase):
+    def test_settings_persist_and_clear(self):
+        import tempfile, os
+        from pathlib import Path
+        from pairing import PairingState
+        with tempfile.TemporaryDirectory() as d:
+            os.chmod(d,0o700);path=Path(d)/"state.sqlite"
+            PairingState(path).set_model_settings("qwen3.5:4b",{"contextLength":8192,"maxTokens":None,"timeoutSeconds":40})
+            self.assertEqual(PairingState(path).model_settings(),{"qwen3.5:4b":{"contextLength":8192,"maxTokens":None,"timeoutSeconds":40}})
+            PairingState(path).set_model_settings("qwen3.5:4b",{"contextLength":None,"maxTokens":None,"timeoutSeconds":None})
+            self.assertEqual(PairingState(path).model_settings(),{})

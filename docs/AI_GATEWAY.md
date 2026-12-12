@@ -41,3 +41,11 @@ The local model has no tools and cannot place orders, so injected text cannot ac
 - **Unchanged:** answers render as plain text (no HTML or markdown links), strategy drafts are schema-validated, and Core accepts only the known warning codes.
 
 Detection is heuristic. It flags common patterns and is not proof that text is safe. Run any future source of outside text (news, filings) through `fenced` and `instruction_signals` before it reaches a model.
+
+## Model settings
+
+`POST /v1/model-settings` sets, for one allowlisted model, `contextLength` (1,024–32,768 tokens), `maxTokens` (64–2,048 reply tokens) and `timeoutSeconds` (10–60). `null` keeps the default; all three `null` clears the model's settings. They are stored in the gateway's SQLite state file, so they survive restarts and are included in AI backups. `GET /v1/model-status` returns them under `settings`.
+
+- **Defaults:** chat uses 2,048 tokens of context (4,096 with history), context chat 4,096 (8,192 with history), strategy drafts 4,096. A set `contextLength` replaces these for that model in every endpoint, and `maxTokens` replaces the reply limit.
+- **Timeouts:** Core waits at most 70 seconds for an answer, so with a fallback model the primary gets at most 30 seconds and the fallback at most 30.
+- **Where to set them:** AI Workspace → Model manager → Model settings. Larger contexts use more memory, so check the AI server's free RAM first.

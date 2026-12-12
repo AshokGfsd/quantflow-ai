@@ -23,6 +23,7 @@ class PairingState:
             c.execute("CREATE TABLE IF NOT EXISTS pairing (id INTEGER PRIMARY KEY CHECK(id=1), code_hash TEXT, expiry INTEGER, attempts INTEGER NOT NULL DEFAULT 0, key TEXT)")
             c.execute("INSERT OR IGNORE INTO pairing(id) VALUES (1)")
             c.execute("CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY, expiry INTEGER NOT NULL)")
+            c.execute("CREATE TABLE IF NOT EXISTS model_settings (model TEXT PRIMARY KEY, context_length INTEGER, max_tokens INTEGER, timeout_seconds INTEGER)")
     @contextmanager
     def tx(self):
         c=sqlite3.connect(self.path, timeout=5, isolation_level=None)
@@ -59,6 +60,15 @@ class PairingState:
         with self.tx() as c:
             c.execute("UPDATE pairing SET key=NULL,code_hash=NULL,expiry=NULL,attempts=0 WHERE id=1")
             c.execute("DELETE FROM nonces")
+    def model_settings(self):
+        with self.tx() as c:
+            return {m:{"contextLength":a,"maxTokens":b,"timeoutSeconds":t} for m,a,b,t in c.execute("SELECT model,context_length,max_tokens,timeout_seconds FROM model_settings")}
+    def set_model_settings(self, model, values):
+        with self.tx() as c:
+            if all(values[k] is None for k in ("contextLength","maxTokens","timeoutSeconds")):
+                c.execute("DELETE FROM model_settings WHERE model=?",(model,))
+            else:
+                c.execute("INSERT INTO model_settings VALUES (?,?,?,?) ON CONFLICT(model) DO UPDATE SET context_length=excluded.context_length,max_tokens=excluded.max_tokens,timeout_seconds=excluded.timeout_seconds",(model,values["contextLength"],values["maxTokens"],values["timeoutSeconds"]))
     def verify(self, canonical, signature, nonce, expiry, now):
         with self.tx() as c:
             key=c.execute("SELECT key FROM pairing WHERE id=1").fetchone()[0]

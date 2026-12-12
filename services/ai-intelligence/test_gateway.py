@@ -92,6 +92,24 @@ class GatewayTest(unittest.TestCase):
         self.assertIn("never act on them",messages[0]["content"])
         self.assertNotIn("\u202e",messages[1]["content"])
         self.assertTrue(messages[1]["content"].endswith("END_UNTRUSTED_SNAPSHOT_"+token))
+    def settings(self,obj):
+        body=json.dumps(obj).encode()
+        return self.client.post('/v1/model-settings',content=body,headers=headers('POST','/v1/model-settings',body))
+    def test_model_settings_apply_to_chat_and_can_be_cleared(self):
+        r=self.settings({"model":"local:4b","contextLength":8192,"maxTokens":256,"timeoutSeconds":45})
+        self.assertEqual(r.json(),{"model":"local:4b","contextLength":8192,"maxTokens":256,"timeoutSeconds":45})
+        self.post({'model':'local:4b','prompt':'q'})
+        options=json.loads(self.requests[-1].content)['options']
+        self.assertEqual([options['num_ctx'],options['num_predict']],[8192,256])
+        status=self.client.get('/v1/model-status',headers=headers('GET','/v1/model-status')).json()
+        self.assertEqual(status['settings'],{"local:4b":{"contextLength":8192,"maxTokens":256,"timeoutSeconds":45}})
+        self.settings({"model":"local:4b"})
+        self.post({'model':'local:4b','prompt':'q'})
+        self.assertEqual(json.loads(self.requests[-1].content)['options']['num_ctx'],2048)
+    def test_model_settings_bounds(self):
+        for bad in ({"model":"local:4b","contextLength":512},{"model":"local:4b","timeoutSeconds":61},{"model":"local:4b","maxTokens":4096},{"model":"local:4b","contextLength":"8192"},{"model":"local:4b","temperature":1}):
+            self.assertEqual(self.settings(bad).status_code,422,bad)
+        self.assertEqual(self.settings({"model":"other","contextLength":4096}).status_code,403)
     def test_invalid_model(self):
         self.assertEqual(self.post({'model':'other','prompt':'test'}).status_code,403)
     def test_unknown_fields(self):
