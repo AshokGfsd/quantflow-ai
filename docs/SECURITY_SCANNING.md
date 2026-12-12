@@ -6,9 +6,12 @@ The `security-scan` CI job runs on every push and pull request:
 | --- | --- |
 | `npm audit --omit=dev --audit-level=high` | Any high or critical advisory in production npm dependencies |
 | `scripts/security_audit.py` (pip-audit 2.10.1) | Any known advisory in `services/ai-intelligence`, `services/ml-engine` and `services/historical-archive` requirements, or in packages pinned inline in `infrastructure/Dockerfile.sentiment`, unless it is a documented exception that hasn't expired |
-| Trivy 0.76.2 (pinned image) on `node:22-bookworm-slim`, `python:3.13-slim`, `python:3.12-slim`, `mysql:8.4`, `redis:7.4-alpine` | A **fixable critical** vulnerability. Fixable high and critical findings are listed in the log for review |
+| Trivy 0.76.2 (pinned image) on the **Core** and **AI gateway** images built from this commit | A **fixable critical** vulnerability. Fixable high and critical findings are listed in the log for review |
+| Trivy on the upstream `python:3.12-slim` (research and sentiment base), `mysql:8.4` and `redis:7.4-alpine` images | Nothing: findings are listed so the tags can be bumped, since we can't patch those images ourselves |
 
 `ollama/ollama:latest` isn't scanned in CI because of its size. Scan it on the AI server with the same Trivy command before updating.
+
+The Core runtime image removes npm, npx and corepack, which the running service never uses. The base `node:22-bookworm-slim` image ships npm with its own bundled packages; in December 2026 one of them, `cross-spawn` 7.0.6, had a fixable critical advisory (CVE-2026-137199, command injection on Windows). It never applied to a Linux container, but removing npm from the image takes that whole class of findings away.
 
 ## Fixed in this change
 
@@ -25,5 +28,6 @@ Each advisory is listed in `ACCEPTED` in `scripts/security_audit.py` with the re
 ```bash
 npm audit --omit=dev --audit-level=high
 python -m pip install pip-audit==2.10.1 && python scripts/security_audit.py
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.76.2 image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed python:3.13-slim
+docker build -f infrastructure/Dockerfile.core -t quantflow-core-scan .
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.76.2 image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed quantflow-core-scan
 ```
