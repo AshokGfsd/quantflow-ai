@@ -226,3 +226,37 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest -v test_sentiment.py
+  security-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit production npm dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pip-audit==2.10.1
+      - name: Audit pinned Python dependencies
+        run: python scripts/security_audit.py
+      - name: Build the Core and AI gateway images
+        run: |
+          docker build -q -f infrastructure/Dockerfile.core -t quantflow-core-scan .
+          docker build -q -t quantflow-ai-gateway-scan services/ai-intelligence
+      - name: Scan images for vulnerabilities
+        run: |
+          # Trivy runs as a pinned image and lists HIGH and CRITICAL findings that have a fix.
+          # Images we build fail on a fixable CRITICAL finding; upstream service and base images
+          # are reported so their tags can be bumped.
+          trivy(){ docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/trivy" aquasec/trivy:0.76.2 image --quiet --scanners vuln --ignore-unfixed "$@"; }
+          for image in quantflow-core-scan quantflow-ai-gateway-scan; do
+            trivy --severity HIGH,CRITICAL --exit-code 0 "$image"
+            trivy --severity CRITICAL --exit-code 1 "$image"
+          done
+          for image in python:3.12-slim mysql:8.4 redis:7.4-alpine; do
+            docker pull -q "$image"
+            trivy --severity HIGH,CRITICAL --exit-code 0 "$image"
+          done
