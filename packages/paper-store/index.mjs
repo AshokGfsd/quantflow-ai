@@ -4,6 +4,7 @@ import {validatePending,pendingId,pendingView,pendingFillId,evaluatePending,obse
 import {reconcileAccount} from './accounting.mjs';
 import {validateRiskLimits,indiaDayBounds,checkEntryRisk} from '../decision-engine/risk.mjs';
 import {executePaper,paperFee} from '../paper-engine/index.ts';
+import {equityCharges,validateCostModel,chargesView} from '../paper-engine/charges.mjs';
 const MAX=18446744073709551615n;
 function identifier(v,max){if(typeof v!=='string'||!v.length||v.length>max||!/^[A-Za-z0-9_.:-]+$/.test(v))throw new Error('Invalid identifier');return v;}
 function amount(v,allowZero=false){if(typeof v!=='bigint'||v<(allowZero?0n:1n)||v>MAX)throw new Error('Invalid amount');return v.toString();}
@@ -15,7 +16,7 @@ function safeOrder(order){
  const feeBps=order.feeBps??0;if(!Number.isInteger(feeBps)||feeBps<0||feeBps>1000)throw Error('Invalid simulated fee');
  return {...order,feeBps};
 }
-function receipt(r,replayed=false){return {mode:'PAPER',orderId:r.order_id,instrument:r.instrument,side:r.side,quantity:String(r.quantity),price:String(r.price),cashAfter:String(r.cash_after),positionAfter:String(r.position_after),quoteTimestampMs:String(r.quote_timestamp_ms),executedAtMs:String(r.executed_at_ms),feeBps:Number(r.fee_bps??0),feePaise:String(r.fee_paise??0),dataSource:r.pending_id?'PENDING_OBSERVED_LTPC':r.auto_decision_id?'AUTOMATED_OBSERVED_LTPC':'MANUAL_SIMULATION',pendingOrderId:r.pending_id??null,replayed};}
+function receipt(r,replayed=false){return {mode:'PAPER',orderId:r.order_id,instrument:r.instrument,side:r.side,quantity:String(r.quantity),price:String(r.price),cashAfter:String(r.cash_after),positionAfter:String(r.position_after),quoteTimestampMs:String(r.quote_timestamp_ms),executedAtMs:String(r.executed_at_ms),feeBps:Number(r.fee_bps??0),feePaise:String(r.fee_paise??0),dataSource:r.pending_id?'PENDING_OBSERVED_LTPC':r.auto_decision_id?'AUTOMATED_OBSERVED_LTPC':'MANUAL_SIMULATION',pendingOrderId:r.pending_id??null,charges:r.charges==null?null:(()=>{const c=typeof r.charges==='string'?JSON.parse(r.charges):r.charges;const {model,...rest}=c;return rest;})(),replayed};}
 async function transaction(pool,fn){
  const c=await pool.getConnection();
  try{await c.beginTransaction();const result=await fn(c);await c.commit();return result;}
@@ -39,6 +40,16 @@ export class MysqlPaperStore {
   return transaction(this.pool,async c=>{await lockedAccount(c,id);await c.execute('UPDATE paper_accounts SET halted = ? WHERE id = ?',[halted?1:0,id]);});
  }
  // Blocks new buys while leaving sells, exits and pending cancellations available.
+ async getCostModel(id){
+  identifier(id,64);const [[r]]=await this.pool.execute('SELECT model FROM paper_cost_models WHERE account_id=?',[id]);
+  return r?(typeof r.model==='string'?JSON.parse(r.model):r.model):null;
+ }
+ // null returns paper fills to flat feeBps. Applies to fills recorded after the change only.
+ async setCostModel(id,model){
+  identifier(id,64);const m=model===null?null:validateCostModel(model);
+  await transaction(this.pool,async c=>{await lockedAccount(c,id);if(m)await c.execute('INSERT INTO paper_cost_models(account_id,model) VALUES (?,?) ON DUPLICATE KEY UPDATE model=?',[id,JSON.stringify(m),JSON.stringify(m)]);else await c.execute('DELETE FROM paper_cost_models WHERE account_id=?',[id]);});
+  return this.getCostModel(id);
+ }
  async setEntriesStopped(id,stopped){
   identifier(id,64);if(typeof stopped!=='boolean')throw new Error('Invalid entry stop flag');
   return transaction(this.pool,async c=>{await lockedAccount(c,id);if(stopped)await c.execute('INSERT IGNORE INTO paper_entry_stops(account_id) VALUES (?)',[id]);else await c.execute('DELETE FROM paper_entry_stops WHERE account_id=?',[id]);});
@@ -97,7 +108,7 @@ export class MysqlPaperStore {
   return transaction(this.pool,async c=>{
    await lockedAccount(c,id);
    const limit=all?20001:200;
-   const [rows]=await c.execute("SELECT f.*,d.id AS auto_decision_id,s.seq,k.fee_bps,k.fee_paise,p.pending_id FROM paper_fills f LEFT JOIN paper_pending_fills p ON f.account_id=p.account_id AND f.order_id=p.order_id LEFT JOIN paper_fill_costs k ON f.account_id=k.account_id AND f.order_id=k.order_id LEFT JOIN paper_auto_decisions d ON f.account_id='owner' AND f.order_id=d.id AND d.state='FILLED' LEFT JOIN paper_fill_sequence s ON f.account_id=s.account_id AND f.order_id=s.order_id WHERE f.account_id=? ORDER BY (s.seq IS NOT NULL) DESC,CASE WHEN s.seq IS NULL THEN f.executed_at_ms ELSE s.seq END DESC,f.order_id DESC LIMIT "+limit,[id]);
+   const [rows]=await c.execute("SELECT f.*,d.id AS auto_decision_id,s.seq,k.fee_bps,k.fee_paise,p.pending_id,ch.charges FROM paper_fills f LEFT JOIN paper_fill_charges ch ON ch.account_id=f.account_id AND ch.order_id=f.order_id LEFT JOIN paper_pending_fills p ON f.account_id=p.account_id AND f.order_id=p.order_id LEFT JOIN paper_fill_costs k ON f.account_id=k.account_id AND f.order_id=k.order_id LEFT JOIN paper_auto_decisions d ON f.account_id='owner' AND f.order_id=d.id AND d.state='FILLED' LEFT JOIN paper_fill_sequence s ON f.account_id=s.account_id AND f.order_id=s.order_id WHERE f.account_id=? ORDER BY (s.seq IS NOT NULL) DESC,CASE WHEN s.seq IS NULL THEN f.executed_at_ms ELSE s.seq END DESC,f.order_id DESC LIMIT "+limit,[id]);
    if(all&&rows.length>20000)throw Error('Invalid operation: ledger export exceeds 20,000 fill limit');
    return rows.map(r=>receipt(r));
   });
@@ -116,7 +127,12 @@ export class MysqlPaperStore {
    }
    if(!q)throw new Error('Quote required');
    amount(q.price);
-   const fee=paperFee(q.price*order.quantity,order.feeBps);amount(fee,true);q.feePaise=fee;
+   // With an account cost model, the fee is the statutory charge schedule; otherwise flat feeBps.
+   const [[costRow]]=await c.execute('SELECT model FROM paper_cost_models WHERE account_id=?',[id]);
+   const costModel=costRow?validateCostModel(typeof costRow.model==='string'?JSON.parse(costRow.model):costRow.model):null;
+   const breakdown=costModel?equityCharges({side:order.side,valuePaise:q.price*order.quantity,model:costModel}):null;
+   const fee=breakdown?breakdown.total:paperFee(q.price*order.quantity,order.feeBps);amount(fee,true);q.feePaise=fee;
+   if(fee>q.price*order.quantity)throw Error('Invalid operation: charges exceed order value; increase the quantity');
    const [positions]=await c.execute('SELECT quantity FROM paper_positions WHERE account_id = ? AND instrument = ?',[id,order.instrument]);
    const held=positions.length?BigInt(positions[0].quantity):0n;
    let now=this.clock();
@@ -179,13 +195,14 @@ export class MysqlPaperStore {
    await c.execute('INSERT INTO paper_fills (account_id,order_id,instrument,side,quantity,price,cash_after,position_after,quote_timestamp_ms,executed_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?)',[id,...Object.values(row)]);
    await c.execute('INSERT INTO paper_fill_sequence(account_id,order_id) VALUES (?,?)',[id,order.id]);
    await c.execute('INSERT INTO paper_fill_costs(account_id,order_id,fee_bps,fee_paise) VALUES (?,?,?,?)',[id,order.id,order.feeBps,String(fee)]);
+   if(breakdown)await c.execute('INSERT INTO paper_fill_charges(account_id,order_id,charges) VALUES (?,?,?)',[id,order.id,JSON.stringify({model:costModel,...chargesView(breakdown)})]);
    if(auto){
     if(order.side==='BUY')await c.execute('UPDATE paper_auto_protection SET entry_price=?,entry_executed_ms=?,peak_close=? WHERE config_id=1 AND instrument=?',[String(q.price),String(now),String(q.price),order.instrument]);
     else await c.execute('UPDATE paper_auto_protection SET entry_price=NULL,entry_executed_ms=NULL,peak_close=NULL,last_exit_candle_ms=? WHERE config_id=1 AND instrument=?',[String(auto.report.candleTimestamp),order.instrument]);
    }
    if(auto)await c.execute("INSERT INTO paper_auto_decisions(id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report) VALUES (?,?,?,?,?,?,'FILLED',?)",[order.id,auto.strategyId,auto.version,order.instrument,String(auto.report.candleTimestamp),auto.report.decision,JSON.stringify({...auto.report,simulatedFillRecorded:true})]);
    if(pending)await c.execute('INSERT INTO paper_pending_fills(account_id,order_id,pending_id) VALUES (?,?,?)',[id,order.id,pending.id]);
-   return receipt({...row,fee_bps:order.feeBps,fee_paise:String(fee),auto_decision_id:auto?order.id:null,pending_id:pending?.id});
+   return receipt({...row,fee_bps:order.feeBps,fee_paise:String(fee),charges:breakdown?chargesView(breakdown):null,auto_decision_id:auto?order.id:null,pending_id:pending?.id});
  }
  async createPending(id,input){
   identifier(id,64);const v=validatePending(input);

@@ -25,7 +25,7 @@ See [installation](docs/INSTALLATION.md), [secure AI pairing](docs/AI_PAIRING.md
 - FastAPI/Ollama pairing, signed requests, model inventory, load/unload, single-prompt benchmark, schema-validated AI strategy draft generation and explicit read-only research context and optional selected model fallback.
 - Offline LightGBM research with chronological train/validation/test partitions and artifact integrity checks.
 - Reconciled FIFO positions, configurable simulation fees and realized P&L, fresh-quote portfolio valuation, trade/decision journal and export.
-- Saved reproducible backtest reports, equity/drawdown charts and expanded performance metrics.
+- Saved reproducible backtest reports, equity/drawdown charts and expanded performance metrics, with optional [NSE statutory charges](docs/TRANSACTION_COSTS.md) (STT, exchange, SEBI, stamp duty, GST) plus your brokerage plan.
 - Explicitly armed, independent strategy assignments across up to five instruments, optional completed-close protection, and explicitly armed pending-order matching with completed-candle signals, fresh observed quotes and transaction-level risk gates; restart requires manual rearm.
 - Optional private research worker with DuckDB/Parquet, signed broker-history sync, durable LightGBM training, reviewed promotion and inference; optional separately provisioned FinBERT worker with consented automatic processing; Telegram notifications.
 - Daily paper activity reporting, in-app notifications, optional TOTP, persistent login throttling and readiness checks.

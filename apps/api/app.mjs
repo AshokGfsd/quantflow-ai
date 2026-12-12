@@ -213,6 +213,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.get('/api/paper/export',async(req,res)=>res.json({mode:'PAPER',exportedAt:new Date(clock()).toISOString(),fills:await store.history('owner',{all:true})}));
  if(brokerPool)app.get('/api/system/health',async(req,res)=>res.json(await systemHealth({pool:brokerPool,market,ai:aiConnection,runner,clock})));
  app.get('/api/paper/accounting',async(req,res)=>res.json(await store.accounting('owner')));
+ app.get('/api/paper/cost-model',async(req,res)=>res.json({costModel:await store.getCostModel('owner')}));
+ app.post('/api/paper/cost-model',async(req,res)=>res.json({costModel:await store.setCostModel('owner',fields(req.body,['costModel']).costModel)}));
  app.get('/api/paper/risk',async(req,res)=>res.json({limits:await store.getRisk('owner')}));
  app.post('/api/paper/risk',async(req,res)=>res.json({limits:await store.setRisk('owner',req.body)}));
  if(researchStore){
@@ -262,15 +264,16 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  }
  app.post('/api/research/portfolio-backtest',async(req,res)=>{
   if(backtestBusy)return res.status(429).json({error:'Research busy'});
-  const v=fields(req.body,['initialCapital','limits','series']);backtestBusy=true;
+  const v=fields(req.body,Object.hasOwn(req.body??{},'costModel')?['initialCapital','limits','series','costModel']:['initialCapital','limits','series']);backtestBusy=true;
   try{res.json({...portfolioBacktest({...v,initialCapital:Number(integer(v.initialCapital))}),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
  });
  app.post('/api/research/backtest',async(req,res)=>{
-  const v=fields(req.body,Object.hasOwn(req.body??{},'strategyRef')?['strategy','candles','initialCapital','strategyRef']:['strategy','candles','initialCapital']);
+  const keys=['strategy','candles','initialCapital',...['strategyRef','costModel'].filter(k=>Object.hasOwn(req.body??{},k))];
+  const v=fields(req.body,keys);
   if(!Array.isArray(v.candles)||v.candles.length>5000)throw Error('Invalid candle count (maximum 5000)');
   if(backtestBusy)return res.status(429).json({error:'Research busy'});
   backtestBusy=true;
-  try{const capital=Number(integer(v.initialCapital));res.json(backtests?await backtests.run({...v,initialCapital:capital}):{...backtest(v.strategy,v.candles,capital),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
+  try{const capital=Number(integer(v.initialCapital));res.json(backtests?await backtests.run({...v,initialCapital:capital}):{...backtest(v.strategy,v.candles,capital,v.costModel??null),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
  });
  app.use('/api',(req,res)=>res.status(404).json({error:'Endpoint unavailable'}));
  if(webDir)app.use(express.static(webDir,{index:'index.html',dotfiles:'deny',redirect:false}));
