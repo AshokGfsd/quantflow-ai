@@ -11,5 +11,6 @@ export const templates={
  'Supertrend crossover':cross(close,operand('supertrend',{period:10,multiplier:3})),
  'Bollinger mean reversion':{entry:condition(close,'crossAbove',operand('bollingerLower',{period:20,multiplier:2})),exit:condition(close,'crossAbove',period('sma',20))},
  'Volume expansion':{entry:{all:[condition(operand('volume'),'gt',period('volumeSma',20)),condition(close,'gt',period('ema',20))]},exit:condition(close,'crossBelow',period('ema',20))},
- 'Momentum':cross(period('momentum',10),constant(0))
+ 'Momentum':cross(period('momentum',10),constant(0)),
+ 'ADX trend filter':{entry:{all:[condition(period('adx',14),'gt',constant(25)),condition(period('plusDi',14),'crossAbove',period('minusDi',14))]},exit:condition(period('adx',14),'crossBelow',constant(20))}
 };

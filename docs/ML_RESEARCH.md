@@ -29,3 +29,17 @@ The approved research model can be copied to Trading Core, so scoring keeps work
 - **Evaluation:** `packages/ml/lightgbm.mjs` evaluates LightGBM v4 text models (binary objective, numerical splits) in JavaScript, and ports the seven research features. Its unit tests compare raw and calibrated probabilities with LightGBM 4.6.0 output on a fixture to within 1e-12. The ml-research CI job checks the committed fixture still matches the pinned LightGBM; if it fails, run `python services/ml-engine/export_fixture.py packages/ml/fixtures`.
 - **Scoring:** `POST /api/ml/core-predict` fetches authorized history through the broker on Core and scores the latest candle. It works only for the model's own provider, instrument and interval, on candles newer than its training data, and needs at least 21 candles.
 - **Limits:** the stored model text is re-hashed on load. A score is research output only (`executionAllowed: false`). Removing the approval on the AI server does not remove the Core copy; use **Remove from Core**.
+
+## XGBoost comparison
+
+Each training run also trains an XGBoost model (`xgboost-cpu` 3.4.1, CPU only) on exactly the same rows: the same training, validation and untouched test splits, and the same three walk-forward folds. Its settings mirror LightGBM's: depth 4 (about 15 leaves), learning rate 0.05, minimum leaf weight 20, up to 150 rounds with early stopping after 15 on the validation rows, 2 threads and a fixed seed, so results repeat.
+
+The report adds:
+
+- `xgboost`: XGBoost's test metrics and rounds used.
+- `walkForward.folds[].xgboost`: XGBoost's metrics for each fold.
+- `modelComparison`: which library had the lower log loss and Brier score on the holdout, the differences, and how many folds each won on log loss.
+
+The ML Research page shows this as a table for each finished run. Runs trained before this change show no table.
+
+**XGBoost is a comparison only.** Its model is never saved, approved or used for predictions. Approval still requires LightGBM to beat the constant and logistic baselines on every fold. If XGBoost keeps winning on your own archived data across many runs and instruments, that is a reason to consider making it a full model, but one holdout is not.

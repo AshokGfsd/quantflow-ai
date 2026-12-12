@@ -16,6 +16,9 @@ import AiWorkspace from './AiWorkspace.jsx';
 import Connections from './Connections.jsx';
 import RiskResearch from './RiskResearch.jsx';
 import MarketWatch from './MarketWatch.jsx';
+import TradingTerminal from './TradingTerminal.jsx';
+import Scanner from './Scanner.jsx';
+import AiOpportunities from './AiOpportunities.jsx';
 import SandboxNews from './SandboxNews.jsx';
 let sessionEpoch=0;
 async function requestApi(path,body){
@@ -48,6 +51,7 @@ function Workspace({theme,onTheme,onLogout}){
  const [account,setAccount]=useState(null),[loading,setLoading]=useState(true),[tab,setTab]=useState(new URLSearchParams(location.search).has('broker')?'Connections':'Portfolio'),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[result,setResult]=useState(null);
  const [backtestCapital,setBacktestCapital]=useState(''),[strategyRef,setStrategyRef]=useState(null),[candleDraft,setCandleDraft]=useState(''),[strategyDraft,setStrategyDraft]=useState(''),[history,setHistory]=useState([]);
  const [orderId,setOrderId]=useState(''),[receipt,setReceipt]=useState(null);
+ const [chartInstrument,setChartInstrument]=useState('');
  async function run(fn){setBusy(true);setMessage('');try{await fn();}catch(e){setMessage(e.message);}finally{setBusy(false);}}
  async function load(){try{setAccount(await api('paper/account'));}catch(e){if(e.message==='Unknown paper account')setAccount(null);else throw e;}finally{setLoading(false);}}
  useEffect(()=>{void run(load);},[]);
@@ -65,6 +69,9 @@ function Workspace({theme,onTheme,onLogout}){
  {tab==='Connections'&&<Connections api={api} onHistory={candles=>{setCandleDraft(JSON.stringify(candles));setTab('Backtesting');}}/>}
  {tab==='Risk & Research'&&<RiskResearch api={api} account={account}/>}
  {tab==='Market Watch'&&<MarketWatch api={api}/>}
+ {tab==='AI Opportunities'&&<AiOpportunities api={api} onNavigate={navigate} onChart={instrument=>{setChartInstrument(instrument);setTab('Trading Terminal');}}/>}
+ {tab==='Scanner'&&<Scanner api={api} onChart={instrument=>{setChartInstrument(instrument);setTab('Trading Terminal');}}/>}
+ {tab==='Trading Terminal'&&<TradingTerminal key={chartInstrument} api={api} initialInstrument={chartInstrument} onBacktest={candles=>{setCandleDraft(JSON.stringify(candles));setTab('Backtesting');}}/>}
  {(tab==='News'||tab==='Sandbox')&&<SandboxNews api={api} section={tab}/>}
  {tab==='Automation'&&<Automation api={api}/>}
  {tab==='System'&&<><SystemHealth api={api}/><section className="capability-panel"><h2>Capability status</h2><p>Authenticated paper trading and historical research are available when the local database is healthy.</p><table><tbody>{[['Real-money execution','Locked'],['Live market feed','Upstox LTPC monitoring'],['Upstox / Zerodha','Read-only connections'],['AI cluster','Check AI Workspace'],['Data sources','Manual, historical and authorized quote monitoring']].map(([k,v])=><tr key={k}><td>{k}</td><td>{v}</td></tr>)}</tbody></table></section></>}

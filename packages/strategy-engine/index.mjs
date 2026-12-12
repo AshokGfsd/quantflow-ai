@@ -1,3 +1,4 @@
+import {regimeReport} from './regime.mjs';
 import {validateOperand,indicatorSeries} from './indicators.mjs';
 import {reportMetrics} from './metrics.mjs';
 import {equityCharges,validateCostModel,emptyCharges,addCharges,chargesView,costModelAssumption} from '../paper-engine/charges.mjs';
@@ -80,5 +81,5 @@ export function backtest(raw, rows, initialCapital, costModel = null) {
   }
   const final=BigInt(equity.at(-1).value);
   const result={initialCapital:String(initialCapital),finalEquity:String(final),netPnl:String(final-BigInt(initialCapital)),realizedPnl:String(realized),cash:String(cash),openQuantity:String(held),fees:String(cost),maxDrawdown:drawdown,wins,losses,trades,equity,rejections,costModel:model,...(model?{charges:chargesView(charges)}:{}),assumptions:'Research only; next-bar open with slippage; no forced final liquidation; prior-bar volume cap is not an execution guarantee. '+(model?costModelAssumption(model,rows[0].timestamp)+' The strategy feeBps is not used.':'Flat feeBps per fill; no statutory charge schedule.')};
-  return {...result,metrics:reportMetrics(result,rows)};
+  return {...result,metrics:reportMetrics(result,rows),regimes:regimeReport(rows,trades)};
 }

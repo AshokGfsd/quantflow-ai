@@ -22,6 +22,7 @@ import {recordRiskLimit} from '../../packages/automation/events.mjs';
 import {HealthWatcher} from '../../packages/automation/watchers.mjs';
 import {EmergencyControl} from '../../packages/automation/emergency.mjs';
 import {CoreModelStore} from '../../packages/ml/core-model.mjs';
+import {Scanner} from '../../packages/scanner/index.mjs';
 import {MemorySessions} from './sessions.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -64,6 +65,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const emergency=new EmergencyControl({store,runner,pendingMatcher,market,event:automation?automation.event.bind(automation):null,clock});
  const watcher=automation?new HealthWatcher({broker,ai:aiConnection,market,store,event:automation.event.bind(automation),clock}):null;
  if(automationEnabled){automation?.start();runner?.start();pendingMatcher?.start();watcher?.start();}
+ const scanner=broker&&strategyStore?new Scanner({broker,strategies:strategyStore,market,clock}):null;if(automationEnabled)scanner?.start();
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
  let loginBusy=false,backtestBusy=false,archiveBusy=false;
  const withArchiveLock=async fn=>{if(archiveBusy)throw Error('Invalid operation: archive transfer busy');archiveBusy=true;try{return await fn();}finally{archiveBusy=false;}};
@@ -157,6 +159,10 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/market/option-chain',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','optionChain',fields(req.body,['underlying','expiry'])));});
  app.get('/api/market/calendar',(req,res)=>res.json(calendar?calendar.status():{...calendarSnapshot(nseCalendar,clock()),lastSyncError:null}));
  app.post('/api/market/calendar/sync',async(req,res)=>{fields(req.body,[]);if(!calendar||!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await calendar.sync());});
+ app.get('/api/scanner',(req,res)=>{if(!scanner)return res.status(503).json({error:'Scanner needs a broker connection'});res.json(scanner.snapshot());});
+ app.post('/api/scanner/config',(req,res)=>{if(!scanner)return res.status(503).json({error:'Scanner needs a broker connection'});res.json(scanner.configure(fields(req.body,['instruments','intervalMinutes','enabled'])));});
+ // A manual scan starts in the background and can take a minute or more; poll GET /api/scanner for progress.
+ app.post('/api/scanner/run',(req,res)=>{if(!scanner)return res.status(503).json({error:'Scanner needs a broker connection'});fields(req.body,[]);if(scanner.running)return res.status(409).json({error:'A scan is already running'});if(!scanner.config.instruments.length)return res.status(400).json({error:'Add instruments to the scanner first'});void scanner.run().catch(()=>{});res.status(202).json({...scanner.snapshot(),running:true});});
  app.get('/api/market/status',(req,res)=>res.json(market?market.snapshot():{state:'UNAVAILABLE',quotes:[],instruments:[],executionAllowed:false}));
  app.post('/api/market/start',(req,res)=>{if(!market)return res.status(503).json({error:'Broker connection unavailable'});res.json(market.start(fields(req.body,['instruments']).instruments));});
  app.post('/api/market/stop',async(req,res)=>{await pendingMatcher?.disarm();await runner?.disarm();res.json(market?market.stop():{state:'UNAVAILABLE',quotes:[],instruments:[]});});
@@ -196,17 +202,36 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  }
  app.get('/api/ai/archive-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.archiveStatus());});
  app.get('/api/ai/model-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.modelStatus());});
+ app.post('/api/ai/model-settings',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.modelSettings(fields(req.body,['model','contextLength','maxTokens','timeoutSeconds'])));});
  app.post('/api/ai/model-control',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,action}=fields(req.body,['model','action']);res.json(await aiConnection.control(model,action));});
  app.post('/api/ai/strategy',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt}=fields(req.body,['model','prompt']);res.json(await aiConnection.strategy(model,prompt));});
  app.post('/api/ai/context-chat',async(req,res)=>{
   if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});
-  const v=fields(req.body,Object.hasOwn(req.body??{},'fallbackModel')?['model','prompt','contextScope','confirmation','fallbackModel']:['model','prompt','contextScope','confirmation']);
+  const v=fields(req.body,['model','prompt','contextScope','confirmation',...['fallbackModel','history'].filter(k=>Object.hasOwn(req.body??{},k))]);
   if(v.confirmation!=='SEND_PRIVATE_RESEARCH_CONTEXT'||typeof v.prompt!=='string'||!v.prompt.trim()||v.prompt.length>2000)throw Error('Invalid context chat approval or prompt');
-  const context=await collectResearchContext(v.contextScope,{store,market,runner,backtests,clock});
-  const answer=await aiConnection.contextChat(v.model,v.prompt,context,v.fallbackModel);
+  const context=await collectResearchContext(v.contextScope,{store,market,runner,backtests,scanner,clock});
+  const answer=await aiConnection.contextChat(v.model,v.prompt,context,v.fallbackModel,v.history);
   res.json({...answer,context});
  });
- app.post('/api/ai/chat',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt,fallbackModel}=fields(req.body,Object.hasOwn(req.body??{},'fallbackModel')?['model','prompt','fallbackModel']:['model','prompt']);res.json(await aiConnection.chat(model,prompt,fallbackModel));});
+ app.post('/api/ai/chat-stream',async(req,res)=>{
+  if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});
+  const v=fields(req.body,['model','prompt',...['fallbackModel','history','contextScope','confirmation'].filter(k=>Object.hasOwn(req.body??{},k))]);
+  let context=null;
+  if(v.contextScope!==undefined){
+   if(v.confirmation!=='SEND_PRIVATE_RESEARCH_CONTEXT'||typeof v.prompt!=='string'||!v.prompt.trim()||v.prompt.length>2000)throw Error('Invalid context chat approval or prompt');
+   context=await collectResearchContext(v.contextScope,{store,market,runner,backtests,scanner,clock});
+  }else if(v.confirmation!==undefined)throw Error('Invalid context chat approval or prompt');
+  const abort=new AbortController();res.on('close',()=>abort.abort());
+  const events=aiConnection.chatStream({model:v.model,prompt:v.prompt,fallbackModel:v.fallbackModel??null,history:v.history??[],context,signal:abort.signal});
+  const first=await events.next();
+  res.status(200).set({'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});res.flushHeaders();
+  const write=e=>res.write(JSON.stringify(e)+'\n');
+  if(context)write({type:'context',context});
+  if(!first.done)write(first.value);
+  for await(const e of events){if(abort.signal.aborted)break;write(e);}
+  res.end();
+ });
+ app.post('/api/ai/chat',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt,fallbackModel,history}=fields(req.body,['model','prompt',...['fallbackModel','history'].filter(k=>Object.hasOwn(req.body??{},k))]);res.json(await aiConnection.chat(model,prompt,fallbackModel,history));});
  app.get('/api/session',(req,res)=>res.json({authenticated:true,mode:'PAPER'}));
  app.post('/api/logout',async(req,res)=>{await sessionStore.revoke(req.sessionToken);res.clearCookie(cookieName,{httpOnly:true,secure,sameSite:'strict',path:'/'}).json({authenticated:false});});
  app.post('/api/paper/account',async(req,res)=>{

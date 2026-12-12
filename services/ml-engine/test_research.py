@@ -36,6 +36,31 @@ class ResearchTest(unittest.TestCase):
             with (Path(root)/r["id"]/"model.txt").open("a") as f:f.write("tampered")
             with self.assertRaises(ValueError):inspect_run(root,r["id"])
 
+class XGBoostComparisonTest(unittest.TestCase):
+    def test_xgboost_compared_on_same_splits_and_never_saved(self):
+        rows=fixture()
+        with tempfile.TemporaryDirectory() as root:
+            r=save_run(rows,10,root)
+            m=r["xgboost"]["metrics"];self.assertEqual(r["xgboost"]["scope"],"COMPARISON_ONLY")
+            self.assertTrue(0<=m["brier"]<=1 and m["logLoss"]>0)
+            c=r["modelComparison"]
+            self.assertEqual(c["promotedLibrary"],"lightgbm");self.assertEqual(c["folds"],3)
+            self.assertEqual(sum(c["walkForwardLogLossWins"].values()),3)
+            self.assertAlmostEqual(c["holdout"]["logLossDifference"],m["logLoss"]-r["lightgbm"]["logLoss"])
+            self.assertIn(c["holdout"]["lowerLogLoss"],("lightgbm","xgboost","tie"))
+            for fold in r["walkForward"]["folds"]:
+                self.assertTrue({"lightgbm","constant","logistic","xgboost"}<=set(fold))
+            self.assertEqual(sorted(p.name for p in (Path(root)/r["id"]).iterdir()),["model.txt","report.json"],"only the LightGBM model is saved")
+            again=save_run(rows,10,root)
+            self.assertEqual(again["xgboost"],r["xgboost"],"XGBoost comparison is deterministic")
+    def test_compare_picks_lower_scores_and_ties(self):
+        from xgboost_compare import compare,summary
+        a={"logLoss":.69,"brier":.25};b={"logLoss":.68,"brier":.25}
+        self.assertEqual(compare(a,b)["lowerLogLoss"],"xgboost");self.assertEqual(compare(a,b)["lowerBrier"],"tie")
+        self.assertEqual(compare(b,a)["lowerLogLoss"],"lightgbm")
+        s=summary(compare(a,b),[{"lightgbm":a,"xgboost":b},{"lightgbm":b,"xgboost":a},{"lightgbm":a,"xgboost":a}])
+        self.assertEqual(s["walkForwardLogLossWins"],{"lightgbm":1,"xgboost":1,"tie":1})
+
 class HistoricalArchiveRegression(unittest.TestCase):
     def test_archive_suite_uses_real_duckdb_and_parquet(self):
         import subprocess
