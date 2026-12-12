@@ -213,6 +213,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.get('/api/paper/export',async(req,res)=>res.json({mode:'PAPER',exportedAt:new Date(clock()).toISOString(),fills:await store.history('owner',{all:true})}));
  if(brokerPool)app.get('/api/system/health',async(req,res)=>res.json(await systemHealth({pool:brokerPool,market,ai:aiConnection,runner,clock})));
  app.get('/api/paper/accounting',async(req,res)=>res.json(await store.accounting('owner')));
+ app.get('/api/paper/cost-model',async(req,res)=>res.json({costModel:await store.getCostModel('owner')}));
+ app.post('/api/paper/cost-model',async(req,res)=>res.json({costModel:await store.setCostModel('owner',fields(req.body,['costModel']).costModel)}));
  app.get('/api/paper/risk',async(req,res)=>res.json({limits:await store.getRisk('owner')}));
  app.post('/api/paper/risk',async(req,res)=>res.json({limits:await store.setRisk('owner',req.body)}));
  if(researchStore){

@@ -101,3 +101,20 @@ test('owner entry stop blocks buys only and survives a new store instance',async
  await store.setEntriesStopped(id,false);assert.equal((await store.snapshot(id)).entriesStopped,false);
  await store.execute(id,order('after-resume'),quote);
 });
+test('account cost model charges statutory fees on paper fills and reconciles',async()=>{
+ const id=await account(10000000n),s=new MysqlPaperStore(pool,{clock:()=>now}),q=price=>({instrument:'TEST',price,timestampMs:now});
+ const model={kind:'NSE_EQ_STATUTORY',product:'DELIVERY',brokerage:{bps:0,minPaise:2000,maxPaise:2000},dpSellPaise:2000};
+ await s.setRisk(id,{maxDailyOrders:20,maxOpenPositions:10,maxGrossCost:'100000000',maxDailyBuyValue:'100000000'});
+ assert.deepEqual(await s.setCostModel(id,model),model);
+ const buy=await s.execute(id,order('charged-buy',10n),q(10000n));
+ assert.deepEqual(buy.charges,{brokerage:'2000',stt:'100',exchange:'4',sebi:'1',stamp:'15',dp:'0',gst:'361',total:'2481'});
+ assert.equal(buy.feePaise,'2481');assert.equal(buy.cashAfter,String(10000000n-100000n-2481n));
+ const sell=await s.execute(id,order('charged-sell',10n,'SELL'),q(10000n));
+ assert.equal(sell.charges.dp,'2000');
+ const book=await s.accounting(id);assert.equal(book.totalFeesPaise,String(2481n+BigInt(sell.feePaise)));
+ assert.equal((await s.history(id)).find(f=>f.orderId==='charged-buy').charges.total,'2481');
+ await assert.rejects(s.execute(id,order('too-small',1n),q(100n)),/charges exceed order value/);
+ assert.equal(await s.setCostModel(id,null),null);
+ const flat=await s.execute(id,order('flat-buy',1n),q(100n));assert.equal(flat.charges,null);assert.equal(flat.feePaise,'0');
+ await assert.rejects(s.setCostModel(id,{kind:'FLAT'}),/Invalid cost model/);
+});

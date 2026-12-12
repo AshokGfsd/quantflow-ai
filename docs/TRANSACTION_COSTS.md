@@ -32,7 +32,16 @@ Single-instrument and portfolio backtests can charge each simulated fill with In
 - The run carries `charges` totals by component and the `costModel` it used. Saved runs store the cost model with the configuration, so they reproduce exactly.
 - Candles dated before 1 March 2026 use the same rates, and the report's assumptions say so. Earlier exchange charges and STT rates were different.
 
+## Paper trading
+
+Set the same cost model for the paper account on **Risk & Research → Paper trading charges**, or `POST /api/paper/cost-model` with `{"costModel": {...}}` (`null` returns to flat `feeBps`). It is stored in `paper_cost_models` (migration 026).
+
+- With a model set, every new paper fill (manual, automated and pending) is charged from the schedule instead of `feeBps`. The breakdown is stored per fill in `paper_fill_charges` and returned as `charges` in receipts and history.
+- A fill whose charges would exceed its own value, such as one ₹1 share against a ₹20 brokerage, is refused.
+- Earlier fills keep the fee they were recorded with, so the ledger still reconciles.
+- DP charges apply to each delivery sell. Brokers usually charge them once per scrip per day, so the simulation can overstate them when you sell the same stock several times a day.
+- Automated decision reports still estimate the fee from the strategy's `feeBps`. The ledger records the actual scheduled charge.
+
 ## Not covered yet
 
-- Paper fills (manual, automated and pending) still use flat `feeBps`. Applying this schedule to the paper ledger is a separate task.
 - Derivatives charges, clearing charges, and broker charges other than brokerage and DP.
