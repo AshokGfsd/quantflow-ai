@@ -91,7 +91,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByLabel('OHLCV candle array')).toHaveValue('');
  // Visit every workspace in the authenticated disposable deployment.
  await page.setViewportSize({width:1440,height:900});
- const routes=['Portfolio','Paper orders','Live Trading','Trade Journal','Trading Terminal','Scanner','Market Watch','Option Chain','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','AI Opportunities','Model Manager','ML Research','Automation','Connections','Cluster','Settings','Sandbox','System'];
+ const routes=['Portfolio','Paper orders','Orders','Live Trading','Trade Journal','Trading Terminal','Scanner','Market Watch','Option Chain','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','AI Opportunities','Model Manager','ML Research','Automation','Connections','Cluster','Settings','Sandbox','System'];
  for(const width of [1440,1024,390]){
   await page.setViewportSize({width,height:900});
   for(const route of routes){
@@ -254,6 +254,23 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(journal.getByRole('row',{name:/BUY 62\.3% model-abc Passed 812 ms FILLED/})).toBeVisible();
  await expect(journal.getByRole('row',{name:/BUY Model is for another series Blocked Risk per trade limit reached 640 ms BLOCKED_OR_UNCONFIRMED/})).toBeVisible();
  await expect(journal.getByRole('row',{name:/HOLD Not recorded Not recorded — RECORDED/})).toBeVisible();
+ // Orders: paper fill from the real deployment, mocked automated decisions, then mocked broker orders and trades.
+ await page.route('**/api/brokers',route=>route.fulfill({json:[{provider:'upstox',configured:true,authorized:true,expiresAt:'2026-12-13T00:00:00.000Z'},{provider:'zerodha',configured:false,authorized:false,expiresAt:null}]}));
+ await page.route('**/api/brokers/upstox/data/orders',route=>route.fulfill({json:{provider:'upstox',source:'BROKER_READ_ONLY',data:[{orderId:'231212000123',time:1765511405000,symbol:'RELIANCE',side:'BUY',quantity:5,filledQuantity:5,pricePaise:'251050',averagePricePaise:'251045',status:'complete',orderType:'LIMIT',statusMessage:null}]}}));
+ await page.route('**/api/brokers/upstox/data/trades',route=>route.fulfill({json:{provider:'upstox',source:'BROKER_READ_ONLY',data:[{tradeId:'T77',orderId:'231212000123',time:1765511406000,symbol:'RELIANCE',side:'BUY',quantity:5,pricePaise:'251045'}]}}));
+ await page.getByRole('button',{name:'Orders',exact:true}).click();
+ const orders=page.getByRole('table',{name:'Orders'});
+ await expect(orders.getByRole('row',{name:/Paper fill .* manual/}).first()).toBeVisible();
+ await expect(orders.getByRole('row',{name:/Paper decision NSE_EQ\|INE848E01016 BUY .* BLOCKED_OR_UNCONFIRMED Risk per trade limit reached/})).toBeVisible();
+ await page.getByRole('button',{name:'Load broker orders'}).click();
+ await expect(orders.getByRole('row',{name:/Broker order RELIANCE BUY 5 ₹2,510\.45 complete Upstox · LIMIT 5 filled/})).toBeVisible({timeout:10000});
+ await expect(orders.getByRole('row',{name:/Broker trade RELIANCE BUY 5 ₹2,510\.45 Traded Upstox · order 231212000123/})).toBeVisible();
+ await page.getByLabel('Broker order (1)').uncheck();
+ await expect(orders.getByRole('row',{name:/Broker order RELIANCE/})).toHaveCount(0);
+ await page.getByLabel('Filter by instrument, ID, status or detail').fill('T77');
+ await expect(orders.getByRole('row')).toHaveCount(2);
+ for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
+ await page.setViewportSize({width:1440,height:900});
  // Trading Terminal: authorized history and a live quote, both mocked here.
  const bars=Array.from({length:200},(_,i)=>({timestamp:Date.UTC(2026,11,11,3,45)+i*300000,open:250000+i*10,high:250025+i*10,low:249980+i*10,close:250005+i*10,volume:1000+i}));
  const historyRequests=[];
