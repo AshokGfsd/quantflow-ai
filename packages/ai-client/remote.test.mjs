@@ -35,3 +35,9 @@ test('the chat screen keeps the newest exchanges that fit the gateway limits',as
  assert.ok(fit[0].content.endsWith('1'));
  const {validateHistory}=await import('./remote.mjs');assert.doesNotThrow(()=>validateHistory(fit));
 });
+test('safety flags from the gateway are whitelisted',async()=>{
+ const {safetyFlags}=await import('./remote.mjs');
+ assert.deepEqual(safetyFlags({outputWarnings:['CLAIMS_TRADE_ACTION','<script>'],untrustedInstructionsDetected:2}),{outputWarnings:['CLAIMS_TRADE_ACTION'],untrustedInstructionsDetected:2});
+ assert.deepEqual(safetyFlags({untrustedInstructionsDetected:-1}),{outputWarnings:[],untrustedInstructionsDetected:0});
+ assert.deepEqual(safetyFlags({}),{outputWarnings:[],untrustedInstructionsDetected:0});
+});

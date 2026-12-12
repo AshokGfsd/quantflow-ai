@@ -29,3 +29,15 @@ The AI Workspace's **Remember this conversation** option, on by default, sends u
 - **`remove`** deletes the model. It returns 404 if the model is not installed, and 409 while that model is downloading.
 
 The AI Workspace's **Model manager** lists every allowlisted model with Download, Load or Unload, Benchmark and Remove (removal asks for confirmation). It refreshes progress every 2 seconds while a download runs. The gateway cannot see the model volume's free space, so check the model's size against the AI server's disk (`df -h`) before downloading.
+
+## Prompt-injection defences
+
+The local model has no tools and cannot place orders, so injected text cannot act directly. These layers keep data from being read as instructions, and surface it when it happens. The code is in `services/ai-intelligence/untrusted.py`.
+
+- **Fenced snapshot:** the read-only context snapshot is sent between `BEGIN_UNTRUSTED_SNAPSHOT_<token>` and `END_UNTRUSTED_SNAPSHOT_<token>`. The token is random per request and checked not to occur in the data, so the data cannot close the fence. The system instruction names the exact boundary and says everything inside is data.
+- **Cleaning:** control characters, zero-width characters and text-direction overrides are stripped from snapshot strings and from conversation history.
+- **Instruction detection:** snapshot strings that look like instructions ("ignore previous instructions", fake `<system>` tags, "place an order", "reveal the key" and similar) are counted. The model is told to treat them as data. The response carries `untrustedInstructionsDetected`, and the AI Workspace shows a notice.
+- **Answer check:** an answer claiming a trade was placed or executed gets `outputWarnings: ["CLAIMS_TRADE_ACTION"]`, and the AI Workspace warns that the AI cannot place orders.
+- **Unchanged:** answers render as plain text (no HTML or markdown links), strategy drafts are schema-validated, and Core accepts only the known warning codes.
+
+Detection is heuristic. It flags common patterns and is not proof that text is safe. Run any future source of outside text (news, filings) through `fenced` and `instruction_signals` before it reaches a model.
