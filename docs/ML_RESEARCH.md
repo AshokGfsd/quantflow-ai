@@ -20,3 +20,12 @@ python services/ml-engine/registry.py --root runtime/ml revoke
 ```
 
 The pointer binds the report and model hashes, but this is local artifact integrity, not independent provenance certification. A promoted research model cannot place orders. Synthetic CI data does not establish trading performance.
+
+## Scoring on Trading Core
+
+The approved research model can be copied to Trading Core, so scoring keeps working when the AI server is down. Use **ML Research → Model on Trading Core**, or `POST /api/ml/core-model/sync` with `{"confirmation": "INSTALL_APPROVED_RESEARCH_MODEL_ON_CORE"}`.
+
+- **Transfer:** Core fetches `GET /v1/ml/export` over the signed AI link. The research worker exports only the currently approved model, after re-checking its integrity. Core verifies the SHA-256 of the model text, the feature list and the model format, then stores it in `core_ml_models` (migration 027).
+- **Evaluation:** `packages/ml/lightgbm.mjs` evaluates LightGBM v4 text models (binary objective, numerical splits) in JavaScript, and ports the seven research features. Its unit tests compare raw and calibrated probabilities with LightGBM 4.6.0 output on a fixture to within 1e-12. The ml-research CI job checks the committed fixture still matches the pinned LightGBM; if it fails, run `python services/ml-engine/export_fixture.py packages/ml/fixtures`.
+- **Scoring:** `POST /api/ml/core-predict` fetches authorized history through the broker on Core and scores the latest candle. It works only for the model's own provider, instrument and interval, on candles newer than its training data, and needs at least 21 candles.
+- **Limits:** the stored model text is re-hashed on load. A score is research output only (`executionAllowed: false`). Removing the approval on the AI server does not remove the Core copy; use **Remove from Core**.

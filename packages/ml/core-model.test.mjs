@@ -1,0 +1,53 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {CoreModelStore, verifyExport} from './core-model.mjs';
+
+const text = readFileSync(new URL('./fixtures/model.txt', import.meta.url), 'utf8');
+const expected = JSON.parse(readFileSync(new URL('./fixtures/expected.json', import.meta.url), 'utf8'));
+const series = {provider: 'upstox', instrument: 'NSE_EQ|INE002A01018', interval: '1m'};
+const exported = (over = {}) => ({modelId: '6f1c0a52-3d5e-4b8a-9a5e-0d7c4b2b9f11', modelSha256: expected.modelSha256, modelText: text, features: expected.features, calibration: expected.calibration, series, trainingDatasetEndTimestamp: expected.candles[40].timestamp, reviewedAt: '2026-12-12T00:00:00+00:00', scope: 'APPROVED_RESEARCH_ONLY', eligibleForLive: false, executionAllowed: false, ...over});
+
+function memoryPool() {
+  let row = null;
+  const run = async (sql, args) => {
+    if (/^SELECT/.test(sql)) return [row ? [row] : []];
+    if (/^INSERT/.test(sql)) { row = {model_id: args[0], model_sha256: args[1], model_text: args[2], metadata: args[3], installed_at: new Date(0)}; return [{}]; }
+    if (/^DELETE/.test(sql)) { row = null; return [{}]; }
+    throw Error(sql);
+  };
+  return {query: run, execute: run, tamper: () => { row.model_text += ' '; }};
+}
+
+test('export verification: hash, features, scope and model format', () => {
+  assert.equal(verifyExport(exported()).modelSha256, expected.modelSha256);
+  assert.throws(() => verifyExport(exported({modelText: text + '\n'})), /integrity failed/);
+  assert.throws(() => verifyExport(exported({eligibleForLive: true})), /Invalid model export/);
+  assert.throws(() => verifyExport(exported({features: ['x']})), /incompatible model features/);
+  const bad = text.replace('objective=binary sigmoid:1', 'objective=regression');
+  assert.throws(() => verifyExport(exported({modelText: bad, modelSha256: createHash('sha256').update(bad).digest('hex')})), /Invalid operation: Unsupported LightGBM objective/);
+});
+
+test('installed model scores locally, matching LightGBM, with the AI server down', async () => {
+  const pool = memoryPool();
+  let aiUp = true;
+  const ai = {mlExport: async () => { if (!aiUp) throw Error('down'); return exported(); }};
+  const broker = {access: async (provider, op, input) => ({candles: expected.candles.slice(0, input.to === 'late' ? 80 : 30)})};
+  const store = new CoreModelStore({pool, ai, broker});
+  assert.equal((await store.status()).installed, false);
+  await assert.rejects(store.sync('YES'), /confirmation/);
+  const s = await store.sync('INSTALL_APPROVED_RESEARCH_MODEL_ON_CORE');
+  assert.deepEqual([s.installed, s.trees, s.runsOn], [true, 6, 'TRADING_CORE']);
+  aiUp = false;
+  const r = await store.predict({...series, from: '2026-12-01', to: 'late'});
+  const c = expected.cases.find(x => x.index === 79);
+  assert.ok(Math.abs(r.rawProbability - c.raw) < 1e-12 && Math.abs(r.calibratedProbability - c.calibrated) < 1e-12);
+  assert.equal(r.executionAllowed, false);
+  await assert.rejects(store.predict({...series, from: '2026-12-01', to: 'early'}), /newer than the training data/);
+  await assert.rejects(store.predict({...series, instrument: 'NSE_EQ|INE848E01016', from: '2026-12-01', to: 'late'}), /scoped to/);
+  pool.tamper(); store.cache = null;
+  await assert.rejects(store.status(), /stored model integrity failed/);
+  assert.equal((await store.remove()).installed, false);
+  await assert.rejects(store.predict({...series, from: 'a', to: 'late'}), /no model installed/);
+});

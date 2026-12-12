@@ -223,6 +223,10 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
     async def ml_monitor(request: Request):
         return await research_request(request,"POST","/ml/monitor")
 
+    @app.get("/v1/ml/export")
+    async def ml_export(request: Request):
+        return await research_request(request,"GET","/ml/export")
+
     @app.post("/v1/ml/predict")
     async def ml_predict(request: Request):
         return await research_request(request,"POST","/ml/predict")

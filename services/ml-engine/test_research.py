@@ -73,3 +73,17 @@ class CalibrationTests(unittest.TestCase):
         self.assertLess(float(np.mean((result-y)**2)),float(np.mean((p-y)**2)))
         with self.assertRaises(ValueError):fit_calibration(p,np.zeros(100))
         with self.assertRaises(ValueError):apply_calibration([1.1],fit)
+
+class CrossLanguageFixtureTest(unittest.TestCase):
+    def test_committed_core_fixture_matches_this_lightgbm(self):
+        """Core's JavaScript evaluator is tested against packages/ml/fixtures; regenerate it if this fails."""
+        import json
+        from export_fixture import main
+        committed=Path(__file__).resolve().parents[2]/"packages"/"ml"/"fixtures"/"expected.json"
+        with tempfile.TemporaryDirectory() as folder:
+            main(folder)
+            fresh=json.loads((Path(folder)/"expected.json").read_text())
+        old=json.loads(committed.read_text())
+        self.assertEqual(fresh["modelSha256"],old["modelSha256"],"Run: python services/ml-engine/export_fixture.py packages/ml/fixtures")
+        for a,b in zip(fresh["cases"],old["cases"]):
+            self.assertAlmostEqual(a["raw"],b["raw"],places=12)
