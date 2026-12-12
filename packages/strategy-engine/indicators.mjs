@@ -1,5 +1,6 @@
+import {adxSeries} from './regime.mjs';
 // Causal technical indicator series. All prices in paise; warm-up is null.
-export const PERIOD_KINDS=['sma','ema','rsi','atr','volumeSma','highestHigh','lowestLow','momentum','bollingerUpper','bollingerLower','supertrend','macd','macdSignal','macdHistogram'];
+export const PERIOD_KINDS=['sma','ema','rsi','atr','volumeSma','highestHigh','lowestLow','momentum','bollingerUpper','bollingerLower','supertrend','macd','macdSignal','macdHistogram','adx','plusDi','minusDi'];
 export const RAW_KINDS=['close','open','high','low','volume','vwap'];
 export const MACD_KINDS=['macd','macdSignal','macdHistogram'];
 export function validateOperand(v){
@@ -36,6 +37,7 @@ export function indicatorSeries(v,rows){
  if(v.kind==='vwap'){let session=null,weighted=0n,volume=0n;for(let i=0;i<n;i++){const c=rows[i],day=Math.floor((c.timestamp+19800000)/86400000);if(day!==session){session=day;weighted=0n;volume=0n;}weighted+=BigInt(c.high+c.low+c.close)*BigInt(c.volume);volume+=BigInt(c.volume);if(volume>0n)out[i]=Number(weighted)/Number(3n*volume);}return out;}
  if(MACD_KINDS.includes(v.kind)){const fast=average(close,v.fast,true),slow=average(close,v.slow,true),line=fast.map((x,i)=>x===null||slow[i]===null?null:x-slow[i]);if(v.kind==='macd')return line;const signal=average(line,v.signal,true);return v.kind==='macdSignal'?signal:line.map((x,i)=>signal[i]===null?null:x-signal[i]);}
  if(v.kind==='bollingerUpper'||v.kind==='bollingerLower'){let sum=0,squares=0;for(let i=0;i<n;i++){sum+=close[i];squares+=close[i]**2;if(i>=p){sum-=close[i-p];squares-=close[i-p]**2;}if(i>=p-1){const m=sum/p,variance=Math.max(0,squares/p-m*m);out[i]=m+(v.kind==='bollingerUpper'?1:-1)*v.multiplier*Math.sqrt(variance);}}return out;}
+ if(v.kind==='adx'||v.kind==='plusDi'||v.kind==='minusDi')return adxSeries(rows,p)[v.kind];
  // Wilder ATR uses first bar high-low, then true range versus previous close.
  const atr=Array(n).fill(null);let a=0;
  for(let i=0;i<n;i++){const c=rows[i],tr=i===0?c.high-c.low:Math.max(c.high-c.low,Math.abs(c.high-close[i-1]),Math.abs(c.low-close[i-1]));if(i<p)a+=tr/p;else a=(a*(p-1)+tr)/p;if(i>=p-1)atr[i]=a;}

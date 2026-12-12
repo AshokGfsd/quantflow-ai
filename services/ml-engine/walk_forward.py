@@ -2,6 +2,7 @@
 import numpy as np
 import lightgbm as lgb
 from research import prepare,metrics,FEATURES
+from xgboost_compare import fit_predict
 
 def logistic(train_x,train_y,test_x):
     mean=train_x.mean(axis=0);scale=train_x.std(axis=0)
@@ -30,5 +31,5 @@ def walk_forward(rows,cost_bps):
         model=lgb.train(params,train,num_boost_round=150,valid_sets=[val],callbacks=[lgb.early_stopping(15,verbose=False)])
         p=model.predict(x[te],num_iteration=model.best_iteration,num_threads=2)
         folds.append({"trainRows":len(y[tr]),"validationRows":len(y[va]),"testRows":len(y[te]),"trainEndTimestamp":rows[20+boundary-3+2]["timestamp"],"validationLabelEndTimestamp":rows[20+start-3+2]["timestamp"],"testStartTimestamp":rows[20+start]["timestamp"],"testEndTimestamp":rows[20+end-1]["timestamp"],
-                      "lightgbm":metrics(y[te],p,net[te]),"constant":metrics(y[te],np.full(len(y[te]),float(np.mean(y[tr]))),net[te]),"logistic":metrics(y[te],logistic(x[tr],y[tr],x[te]),net[te])})
+                      "lightgbm":metrics(y[te],p,net[te]),"constant":metrics(y[te],np.full(len(y[te]),float(np.mean(y[tr]))),net[te]),"logistic":metrics(y[te],logistic(x[tr],y[tr],x[te]),net[te]),"xgboost":metrics(y[te],fit_predict(FEATURES,x[tr],y[tr],x[va],y[va],x[te])[0],net[te])})
     return {"folds":folds,"testRows":sum(f["testRows"] for f in folds),"scope":"WALK_FORWARD_RESEARCH","executionAllowed":False}

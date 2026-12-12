@@ -3,6 +3,9 @@ import {paperFee} from '../paper-engine/index.ts';
 import {randomUUID,createHash} from 'node:crypto';
 import {compileStrategy,validateCandles,validateStrategy} from '../strategy-engine/index.mjs';
 import {indiaDayBounds} from '../decision-engine/risk.mjs';
+import {nseCalendar,istDate} from '../market-data/calendar.mjs';
+import {recordRiskLimit,riskLimitFrom} from './events.mjs';
+import {decisionColumns,riskOutcome} from '../decision-engine/record.mjs';
 const MIN=60000;
 const validInstrument=k=>typeof k==='string'&&/^NSE_EQ\|[A-Z0-9]{12}$/.test(k);
 export function validateBasket(instruments){
@@ -25,13 +28,13 @@ export function normalizeAssignments(v){
  return rows.map(x=>({...x,...(x.protection===undefined?{}:{protection:validateProtection(x.protection)})}));
 }
 const localDate=t=>new Date(t+19800000).toISOString().slice(0,10);
-export function sessionGuard(timing,now){
+export function sessionGuard(timing,now,calendar=nseCalendar){
  const [day,endDay]=indiaDayBounds(now),weekday=new Date(day+19800000).getUTCDay();
- if(weekday===0||weekday===6||!timing||!Number.isSafeInteger(timing.start)||!Number.isSafeInteger(timing.end)||timing.start!==day+555*MIN||timing.end<day+900*MIN||timing.end>endDay||now<timing.start+2*MIN||now>=Math.min(timing.end,day+900*MIN))throw Error('Invalid operation: regular continuous paper session unavailable');
+ if(weekday===0||weekday===6||!calendar.isTradingDay(istDate(now))||!timing||!Number.isSafeInteger(timing.start)||!Number.isSafeInteger(timing.end)||timing.start!==day+555*MIN||timing.end<day+900*MIN||timing.end>endDay||now<timing.start+2*MIN||now>=Math.min(timing.end,day+900*MIN))throw Error('Invalid operation: regular continuous paper session unavailable');
  return {start:timing.start,end:Math.min(timing.end,day+900*MIN)};
 }
-export function completedCandles(rows,timing,now){
- const session=sessionGuard(timing,now),expected=Math.floor(now/MIN)*MIN-MIN;
+export function completedCandles(rows,timing,now,calendar=nseCalendar){
+ const session=sessionGuard(timing,now,calendar),expected=Math.floor(now/MIN)*MIN-MIN;
  if(!Array.isArray(rows)||rows.length>500)throw Error('Invalid intraday candles');
  // Exclude pre-open and incomplete candle. Missing intervals are never invented.
  const candles=rows.filter(c=>c.timestamp>=session.start&&c.timestamp<=expected);
@@ -64,7 +67,7 @@ export function decidePaper({strategy,candles,held,quote,now,protection={exitRea
 export function decisionId(strategyId,version,instrument,timestamp){return 'auto-'+createHash('sha256').update(JSON.stringify([strategyId,version,instrument,timestamp])).digest('hex').slice(0,59);}
 async function tx(pool,fn){const c=await pool.getConnection();try{await c.beginTransaction();const r=await fn(c);await c.commit();return r;}catch(e){try{await c.rollback();}catch{c.destroy();}throw e;}finally{c.release();}}
 export class PaperRunner {
- constructor({pool,store,strategies,broker,market,event,clock=Date.now}){Object.assign(this,{pool,store,strategies,broker,market,event,clock});this.activeGeneration=null;this.busy=false;this.timer=null;this.lastPoll=new Map();this.cursor=0;this.controlEpoch=0;this.lastError=null;}
+ constructor({pool,store,strategies,broker,market,event,model=null,clock=Date.now,calendar=nseCalendar}){Object.assign(this,{pool,store,strategies,broker,market,event,model,clock,calendar});this.activeGeneration=null;this.busy=false;this.timer=null;this.lastPoll=new Map();this.cursor=0;this.controlEpoch=0;this.lastError=null;}
  async row(){const [rows]=await this.pool.query('SELECT c.*,i.instrument AS member,a.strategy_id AS assigned_strategy,a.version AS assigned_version,p.stop_loss_bps,p.target_profit_bps,p.trailing_stop_bps,p.cooldown_bars FROM paper_auto_config c LEFT JOIN paper_auto_instruments i ON i.config_id=c.id LEFT JOIN paper_auto_assignments a ON a.config_id=i.config_id AND a.instrument=i.instrument LEFT JOIN paper_auto_protection p ON p.config_id=i.config_id AND p.instrument=i.instrument WHERE c.id=1 ORDER BY i.ordinal');if(!rows.length)return null;const assignments=rows.map(r=>({instrument:r.member??r.instrument,strategyId:r.assigned_strategy??r.strategy_id,version:Number(r.assigned_version??r.version),protection:{stopLossBps:r.stop_loss_bps==null?null:Number(r.stop_loss_bps),targetProfitBps:r.target_profit_bps==null?null:Number(r.target_profit_bps),trailingStopBps:r.trailing_stop_bps==null?null:Number(r.trailing_stop_bps),cooldownBars:Number(r.cooldown_bars??0)}}));return {...rows[0],instruments:assignments.map(x=>x.instrument),assignments};}
  async status(){const r=await this.row();return {available:true,enabled:Boolean(r?.enabled&&r.generation===this.activeGeneration),requiresRearm:Boolean(r?.enabled&&r.generation!==this.activeGeneration),strategyId:r?.strategy_id??null,version:r?Number(r.version):null,instrument:r?.instrument??null,instruments:r?.instruments??[],assignments:r?.assignments??[],lastError:this.lastError,mode:'PAPER',liveExecution:false};}
  async arm(input){
@@ -104,8 +107,22 @@ export class PaperRunner {
   return this.status();
  }
  async disarm(){this.controlEpoch++;this.activeGeneration=null;await this.pool.execute('UPDATE paper_auto_config SET enabled=FALSE WHERE id=1');return this.status();}
- async list(){const [r]=await this.pool.query('SELECT id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report FROM paper_auto_decisions ORDER BY created_at DESC,id LIMIT 200');return r.map(x=>({id:x.id,strategyId:x.strategy_id,version:Number(x.version),instrument:x.instrument,candleTimestamp:Number(x.candle_timestamp_ms),decision:x.decision,state:x.state,report:typeof x.report==='string'?JSON.parse(x.report):x.report}));}
- async record(id,config,decision,state,report){await this.pool.execute('INSERT IGNORE INTO paper_auto_decisions(id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report) VALUES (?,?,?,?,?,?,?,?)',[id,config.strategy_id,config.version,config.instrument,String(report.candleTimestamp),decision,state,JSON.stringify(report)]);}
+ async list(){const [r]=await this.pool.query('SELECT id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report,model_id,probability,risk_result,processing_ms FROM paper_auto_decisions ORDER BY created_at DESC,id LIMIT 200');return r.map(x=>({id:x.id,strategyId:x.strategy_id,version:Number(x.version),instrument:x.instrument,candleTimestamp:Number(x.candle_timestamp_ms),decision:x.decision,state:x.state,modelId:x.model_id??null,probability:x.probability==null?null:Number(x.probability),riskResult:x.risk_result??null,processingMs:x.processing_ms==null?null:Number(x.processing_ms),report:typeof x.report==='string'?JSON.parse(x.report):x.report}));}
+ async record(id,config,decision,state,report){await this.pool.execute('INSERT IGNORE INTO paper_auto_decisions(id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report,model_id,probability,risk_result,processing_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',[id,config.strategy_id,config.version,config.instrument,String(report.candleTimestamp),decision,state,JSON.stringify(report),...decisionColumns(report)]);}
+ // The approved Core model's probability for this candle, when it was trained on this instrument's 1-minute series.
+ // Advisory only: it is recorded with the decision and never changes it.
+ async modelScore(instrument,candles){
+  if(!this.model)return {status:'NOT_CONFIGURED',modelId:null};
+  let m=null;
+  try{
+   m=await this.model.load();if(!m)return {status:'NO_MODEL',modelId:null};
+   const s=m.metadata.series;
+   if(s.provider!=='upstox'||s.instrument!==instrument||s.interval!=='1m')return {status:'OTHER_SERIES',modelId:m.modelId,series:s};
+   if(candles.length<21)return {status:'NOT_ENOUGH_CANDLES',modelId:m.modelId};
+   const r=this.model.score(m,candles,{provider:'upstox',instrument,interval:'1m'});
+   return {status:'SCORED',modelId:r.modelId,rawProbability:r.rawProbability,calibratedProbability:r.calibratedProbability,advisory:true};
+  }catch(e){return {status:'ERROR',modelId:m?.modelId??null,error:String(e.message).replace(/^Invalid operation: /,'').slice(0,120)};}
+ }
  async protectiveState(config,candles,held){
   return tx(this.pool,async c=>{
    const [[account]]=await c.execute("SELECT halted FROM paper_accounts WHERE id='owner' FOR UPDATE");
@@ -129,6 +146,8 @@ export class PaperRunner {
    if(!row?.enabled||row.generation!==this.activeGeneration){this.activeGeneration=null;return;}
    const [day]=indiaDayBounds(start);
    if(start<day+557*MIN||start>=day+900*MIN)return;
+   const today=this.calendar.day(istDate(start));
+   if(today.status!=='TRADING'){this.lastError=today.status==='UNVERIFIED'?today.description+'; sync the Upstox holiday calendar':'NSE closed for regular trading today: '+today.description;return;}
    const keys=validateBasket(row.instruments);
    let instrument=null;
    // One attempt per instrument per minute, serially. Rotate even when a quote is stale.
@@ -139,8 +158,9 @@ export class PaperRunner {
    const config={...row,instrument,strategy_id:assignment.strategyId,version:assignment.version};
    freshQuote(this.market.snapshot(),instrument,start);
    const context=await this.broker.access('upstox','paperContext',{instrument:config.instrument,date:localDate(start)});
+   const dataReady=this.clock();
    const now=this.clock();if(Math.floor(now/MIN)!==minute)throw Error('Invalid operation: intraday request exceeded signal minute');
-   const candles=completedCandles(context.candles,context.timing,now);
+   const candles=completedCandles(context.candles,context.timing,now,this.calendar);
    if(config.generation!==this.activeGeneration)return;
    const candleTimestamp=candles.at(-1).timestamp;
    if(candleTimestamp+MIN<=Number(config.armed_at_ms))return; // no historical pre-arm signal
@@ -154,18 +174,20 @@ export class PaperRunner {
    if(config.generation!==this.activeGeneration)return;
    const decisionTime=this.clock();if(Math.floor(decisionTime/MIN)!==minute)throw Error('Invalid operation: paper signal expired during preparation');
    const q=freshQuote(this.market.snapshot(),config.instrument,decisionTime),d=decidePaper({strategy:strategy.config,candles,held,quote:q,now:decisionTime,protection});
+   const model=await this.modelScore(config.instrument,candles);
    if(this.clock()>=d.expiresAt||config.generation!==this.activeGeneration)return;
-   const report={...d,order:undefined,protection,mode:'PAPER',dataSource:'AUTHORIZED_COMPLETED_CANDLES_AND_OBSERVED_LTPC',strategyId:strategy.id,version:strategy.version,modelId:null,processingMs:this.clock()-start,feesIncluded:true,executionAllowed:false};
-   if(!d.order){await this.record(id,config,d.decision,'RECORDED',report);this.lastError=null;return;}
+   const decided=this.clock(),timing={dataMs:dataReady-start,decisionMs:decided-dataReady,processingMs:decided-start};
+   const report={...d,order:undefined,protection,mode:'PAPER',dataSource:'AUTHORIZED_COMPLETED_CANDLES_AND_OBSERVED_LTPC',strategyId:strategy.id,version:strategy.version,modelId:model.modelId,model,risk:riskOutcome({order:d.order}),timing,processingMs:timing.processingMs,feesIncluded:true,executionAllowed:false};
+   if(!d.order){await this.record(id,config,d.decision,'RECORDED',report);if(d.decision==='REJECT')await this.event?.('ORDER_REJECTED','Automated paper order rejected: '+d.reason+'.','rejected:'+id).catch(()=>{});this.lastError=null;return;}
    const quote={instrument:config.instrument,price:d.order.price,timestampMs:q.lastTradeAt};
    try{
     const fill=await this.store.execute('owner',{id,instrument:config.instrument,side:d.order.side,quantity:d.order.quantity,feeBps:d.order.feeBps,mode:'PAPER'},quote,{generation:config.generation,strategyId:config.strategy_id,version:Number(config.version),expectedHeld:held,report,check:()=>{
      const current=this.clock();if(this.activeGeneration!==config.generation||current>=d.expiresAt||current-q.lastTradeAt>10000)throw Error('Invalid operation: paper signal expired or disarmed');
-     sessionGuard(context.timing,current);const latest=freshQuote(this.market.snapshot(),config.instrument,current);if(latest.lastTradeAt!==q.lastTradeAt||latest.pricePaise!==q.pricePaise)throw Error('Invalid operation: observed trade changed; wait for new signal');
+     sessionGuard(context.timing,current,this.calendar);const latest=freshQuote(this.market.snapshot(),config.instrument,current);if(latest.lastTradeAt!==q.lastTradeAt||latest.pricePaise!==q.pricePaise)throw Error('Invalid operation: observed trade changed; wait for new signal');
     }});
     if(!fill.replayed)await this.event?.('PAPER_FILL','Automated simulated fill recorded.','paper:'+id);
     this.lastError=null;
-   }catch(e){await this.record(id,config,d.decision,'BLOCKED_OR_UNCONFIRMED',{...report,reason:'Execution blocked or commit not confirmed; inspect paper ledger'});this.lastError='Paper execution blocked or unconfirmed';}
+   }catch(e){const risk=riskOutcome({order:d.order,error:e,limit:riskLimitFrom(e)});await this.record(id,config,d.decision,'BLOCKED_OR_UNCONFIRMED',{...report,risk,timing:{...timing,executionMs:this.clock()-decided},reason:risk.result==='BLOCKED'?'Blocked by paper risk: '+risk.reason:'Execution blocked or commit not confirmed; inspect paper ledger'});this.lastError='Paper execution blocked or unconfirmed';if(!await recordRiskLimit(this.event,e,istDate(decisionTime)))await this.event?.('ORDER_REJECTED','Automated paper order blocked or unconfirmed; inspect the decision and paper ledger.','rejected:'+id).catch(()=>{});}
   }catch{this.lastError='Waiting for valid authorized data, regular session, and complete candles';}
   finally{this.busy=false;}
  }

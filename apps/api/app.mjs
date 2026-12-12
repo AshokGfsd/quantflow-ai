@@ -6,7 +6,7 @@ import {portfolioBacktest} from '../../packages/strategy-engine/portfolio.mjs';
 import {PendingMatcher} from '../../packages/automation/pending-matcher.mjs';
 import {collectResearchContext} from '../../packages/ai-client/context.mjs';
 import {WatchlistStore} from '../../packages/market-data/watchlists.mjs';
-import {markPortfolio} from '../../packages/paper-store/valuation.mjs';
+import {markPortfolio,markDay} from '../../packages/paper-store/valuation.mjs';
 import {systemHealth} from '../../packages/security/health.mjs';
 import {BacktestStore} from '../../packages/strategy-engine/store.mjs';
 import {decodeTotpSecret,matchedStep} from '../../packages/security/totp.mjs';
@@ -16,6 +16,13 @@ import {SandboxService} from '../../packages/broker-adapters/sandbox.mjs';
 import {NewsStore} from '../../packages/news/index.mjs';
 import express from 'express';
 import {MarketFeed} from '../../packages/market-data/upstox-feed.mjs';
+import {CalendarStore} from '../../packages/market-data/calendar-store.mjs';
+import {nseCalendar,calendarSnapshot,istDate} from '../../packages/market-data/calendar.mjs';
+import {recordRiskLimit} from '../../packages/automation/events.mjs';
+import {HealthWatcher} from '../../packages/automation/watchers.mjs';
+import {EmergencyControl} from '../../packages/automation/emergency.mjs';
+import {CoreModelStore} from '../../packages/ml/core-model.mjs';
+import {Scanner} from '../../packages/scanner/index.mjs';
 import {MemorySessions} from './sessions.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -48,11 +55,17 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const news=brokerPool&&broker?new NewsStore(brokerPool,broker):null;
  const sentimentRunner=news&&aiConnection?new SentimentRunner({news,ai:aiConnection,clock}):null;if(automationEnabled)sentimentRunner?.start();
  const market=broker?new MarketFeed({authorize:()=>broker.marketFeedAuthorization()}):null;
+ const calendar=brokerPool?new CalendarStore({pool:brokerPool,broker,clock}):null;
+ if(calendar){if(automationEnabled)calendar.start();else void calendar.load().catch(()=>{});}
  store.bindMarketSnapshot?.(()=>market?.snapshot()??null);
  const automation=brokerPool?new AutomationControl({pool:brokerPool,store,strategies:strategyStore,broker,ai:aiConnection,market,notifier,clock}):null;
- const runner=brokerPool&&broker&&market&&strategyStore?new PaperRunner({pool:brokerPool,store,strategies:strategyStore,broker,market,event:automation?.event.bind(automation),clock}):null;
+ const coreModel=brokerPool?new CoreModelStore({pool:brokerPool,ai:aiConnection,broker,clock}):null;
+ const runner=brokerPool&&broker&&market&&strategyStore?new PaperRunner({pool:brokerPool,store,strategies:strategyStore,broker,market,event:automation?.event.bind(automation),model:coreModel,clock}):null;
  const pendingMatcher=market?new PendingMatcher({store,market,event:automation?.event.bind(automation),clock}):null;
- if(automationEnabled){automation?.start();runner?.start();pendingMatcher?.start();}
+ const emergency=new EmergencyControl({store,runner,pendingMatcher,market,event:automation?automation.event.bind(automation):null,clock});
+ const watcher=automation?new HealthWatcher({broker,ai:aiConnection,market,store,event:automation.event.bind(automation),clock}):null;
+ if(automationEnabled){automation?.start();runner?.start();pendingMatcher?.start();watcher?.start();}
+ const scanner=broker&&strategyStore?new Scanner({broker,strategies:strategyStore,market,clock}):null;if(automationEnabled)scanner?.start();
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
  let loginBusy=false,backtestBusy=false,archiveBusy=false;
  const withArchiveLock=async fn=>{if(archiveBusy)throw Error('Invalid operation: archive transfer busy');archiveBusy=true;try{return await fn();}finally{archiveBusy=false;}};
@@ -144,6 +157,12 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/market/search',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','searchInstruments',fields(req.body,['query','page'])));});
  app.post('/api/market/depth',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','depth',fields(req.body,['instrument'])));});
  app.post('/api/market/option-chain',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','optionChain',fields(req.body,['underlying','expiry'])));});
+ app.get('/api/market/calendar',(req,res)=>res.json(calendar?calendar.status():{...calendarSnapshot(nseCalendar,clock()),lastSyncError:null}));
+ app.post('/api/market/calendar/sync',async(req,res)=>{fields(req.body,[]);if(!calendar||!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await calendar.sync());});
+ app.get('/api/scanner',(req,res)=>{if(!scanner)return res.status(503).json({error:'Scanner needs a broker connection'});res.json(scanner.snapshot());});
+ app.post('/api/scanner/config',(req,res)=>{if(!scanner)return res.status(503).json({error:'Scanner needs a broker connection'});res.json(scanner.configure(fields(req.body,['instruments','intervalMinutes','enabled'])));});
+ // A manual scan starts in the background and can take a minute or more; poll GET /api/scanner for progress.
+ app.post('/api/scanner/run',(req,res)=>{if(!scanner)return res.status(503).json({error:'Scanner needs a broker connection'});fields(req.body,[]);if(scanner.running)return res.status(409).json({error:'A scan is already running'});if(!scanner.config.instruments.length)return res.status(400).json({error:'Add instruments to the scanner first'});void scanner.run().catch(()=>{});res.status(202).json({...scanner.snapshot(),running:true});});
  app.get('/api/market/status',(req,res)=>res.json(market?market.snapshot():{state:'UNAVAILABLE',quotes:[],instruments:[],executionAllowed:false}));
  app.post('/api/market/start',(req,res)=>{if(!market)return res.status(503).json({error:'Broker connection unavailable'});res.json(market.start(fields(req.body,['instruments']).instruments));});
  app.post('/api/market/stop',async(req,res)=>{await pendingMatcher?.disarm();await runner?.disarm();res.json(market?market.stop():{state:'UNAVAILABLE',quotes:[],instruments:[]});});
@@ -169,6 +188,10 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.get('/api/ai/status',async(req,res)=>res.json(aiConnection?await aiConnection.status():{configured:false,paired:false,reachable:false,models:[]}));
  app.post('/api/ai/pair',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {code}=fields(req.body,['code']);candidateRunner?.disable();sentimentRunner?.disable();archiveScheduler?.disable();res.json(await aiConnection.pair(code));});
  app.post('/api/ai/disconnect',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});candidateRunner?.disable();sentimentRunner?.disable();archiveScheduler?.disable();res.json(await aiConnection.disconnect());});
+ app.get('/api/ml/core-model',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.status());});
+ app.post('/api/ml/core-model/sync',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.sync(fields(req.body,['confirmation']).confirmation));});
+ app.post('/api/ml/core-model/remove',async(req,res)=>{fields(req.body,[]);if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.remove());});
+ app.post('/api/ml/core-predict',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.predict(fields(req.body,['provider','instrument','interval','from','to'])));});
  app.get('/api/ai/ml/candidate-status',async(req,res)=>res.json(candidateRunner?.status()??{available:false,enabled:false,policy:null,busy:false,last:null,executionAllowed:false}));
  app.post('/api/ai/ml/candidate-arm',async(req,res)=>{if(!candidateRunner)return res.status(503).json({error:'Candidate runner unavailable'});res.json(candidateRunner.arm(fields(req.body,['provider','instrument','interval','windowRows','minNewRows','costBps','confirmation'])));});
  app.post('/api/ai/ml/candidate-stop',async(req,res)=>{fields(req.body,[]);res.json(candidateRunner?.disable()??{enabled:false,executionAllowed:false});});
@@ -179,17 +202,36 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  }
  app.get('/api/ai/archive-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.archiveStatus());});
  app.get('/api/ai/model-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.modelStatus());});
+ app.post('/api/ai/model-settings',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.modelSettings(fields(req.body,['model','contextLength','maxTokens','timeoutSeconds'])));});
  app.post('/api/ai/model-control',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,action}=fields(req.body,['model','action']);res.json(await aiConnection.control(model,action));});
  app.post('/api/ai/strategy',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt}=fields(req.body,['model','prompt']);res.json(await aiConnection.strategy(model,prompt));});
  app.post('/api/ai/context-chat',async(req,res)=>{
   if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});
-  const v=fields(req.body,Object.hasOwn(req.body??{},'fallbackModel')?['model','prompt','contextScope','confirmation','fallbackModel']:['model','prompt','contextScope','confirmation']);
+  const v=fields(req.body,['model','prompt','contextScope','confirmation',...['fallbackModel','history'].filter(k=>Object.hasOwn(req.body??{},k))]);
   if(v.confirmation!=='SEND_PRIVATE_RESEARCH_CONTEXT'||typeof v.prompt!=='string'||!v.prompt.trim()||v.prompt.length>2000)throw Error('Invalid context chat approval or prompt');
-  const context=await collectResearchContext(v.contextScope,{store,market,runner,backtests,clock});
-  const answer=await aiConnection.contextChat(v.model,v.prompt,context,v.fallbackModel);
+  const context=await collectResearchContext(v.contextScope,{store,market,runner,backtests,scanner,clock});
+  const answer=await aiConnection.contextChat(v.model,v.prompt,context,v.fallbackModel,v.history);
   res.json({...answer,context});
  });
- app.post('/api/ai/chat',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt,fallbackModel}=fields(req.body,Object.hasOwn(req.body??{},'fallbackModel')?['model','prompt','fallbackModel']:['model','prompt']);res.json(await aiConnection.chat(model,prompt,fallbackModel));});
+ app.post('/api/ai/chat-stream',async(req,res)=>{
+  if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});
+  const v=fields(req.body,['model','prompt',...['fallbackModel','history','contextScope','confirmation'].filter(k=>Object.hasOwn(req.body??{},k))]);
+  let context=null;
+  if(v.contextScope!==undefined){
+   if(v.confirmation!=='SEND_PRIVATE_RESEARCH_CONTEXT'||typeof v.prompt!=='string'||!v.prompt.trim()||v.prompt.length>2000)throw Error('Invalid context chat approval or prompt');
+   context=await collectResearchContext(v.contextScope,{store,market,runner,backtests,scanner,clock});
+  }else if(v.confirmation!==undefined)throw Error('Invalid context chat approval or prompt');
+  const abort=new AbortController();res.on('close',()=>abort.abort());
+  const events=aiConnection.chatStream({model:v.model,prompt:v.prompt,fallbackModel:v.fallbackModel??null,history:v.history??[],context,signal:abort.signal});
+  const first=await events.next();
+  res.status(200).set({'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});res.flushHeaders();
+  const write=e=>res.write(JSON.stringify(e)+'\n');
+  if(context)write({type:'context',context});
+  if(!first.done)write(first.value);
+  for await(const e of events){if(abort.signal.aborted)break;write(e);}
+  res.end();
+ });
+ app.post('/api/ai/chat',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt,fallbackModel,history}=fields(req.body,['model','prompt',...['fallbackModel','history'].filter(k=>Object.hasOwn(req.body??{},k))]);res.json(await aiConnection.chat(model,prompt,fallbackModel,history));});
  app.get('/api/session',(req,res)=>res.json({authenticated:true,mode:'PAPER'}));
  app.post('/api/logout',async(req,res)=>{await sessionStore.revoke(req.sessionToken);res.clearCookie(cookieName,{httpOnly:true,secure,sameSite:'strict',path:'/'}).json({authenticated:false});});
  app.post('/api/paper/account',async(req,res)=>{
@@ -198,10 +240,12 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   res.status(201).json(await store.snapshot('owner'));
  });
  app.get('/api/paper/account',async(req,res)=>res.json(await store.snapshot('owner')));
- app.get('/api/paper/valuation',async(req,res)=>res.json(markPortfolio(await store.accounting('owner'),market?.snapshot(),clock())));
+ app.get('/api/paper/valuation',async(req,res)=>{const book=await store.accounting('owner'),feed=market?.snapshot(),now=clock();res.json({...markPortfolio(book,feed,now),day:markDay(book,feed,now)});});
  app.get('/api/paper/export',async(req,res)=>res.json({mode:'PAPER',exportedAt:new Date(clock()).toISOString(),fills:await store.history('owner',{all:true})}));
  if(brokerPool)app.get('/api/system/health',async(req,res)=>res.json(await systemHealth({pool:brokerPool,market,ai:aiConnection,runner,clock})));
  app.get('/api/paper/accounting',async(req,res)=>res.json(await store.accounting('owner')));
+ app.get('/api/paper/cost-model',async(req,res)=>res.json({costModel:await store.getCostModel('owner')}));
+ app.post('/api/paper/cost-model',async(req,res)=>res.json({costModel:await store.setCostModel('owner',fields(req.body,['costModel']).costModel)}));
  app.get('/api/paper/risk',async(req,res)=>res.json({limits:await store.getRisk('owner')}));
  app.post('/api/paper/risk',async(req,res)=>res.json({limits:await store.setRisk('owner',req.body)}));
  if(researchStore){
@@ -230,6 +274,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.post('/api/strategies/:id/publish',async(req,res)=>{const v=fields(req.body,['expectedVersion']);res.json(await strategyStore.publish(req.params.id,v.expectedVersion));});
   app.post('/api/strategies/:id/archive',async(req,res)=>{const v=fields(req.body,['expectedVersion','archived']);res.json(await strategyStore.setArchived(req.params.id,v.expectedVersion,v.archived));});
  }
+ app.post('/api/paper/emergency',async(req,res)=>res.json(await emergency.run(req.body)));
  app.post('/api/paper/halt',async(req,res)=>{
   const {halted}=fields(req.body,['halted']);if(halted===true){await pendingMatcher?.disarm();await runner?.disarm();}await store.setHalted('owner',halted);await automation?.event(halted?'EMERGENCY_STOP':'PAPER_RESUME',halted?'Paper execution paused.':'Paper execution resumed.').catch(()=>{});res.json(await store.snapshot('owner'));
  });
@@ -237,7 +282,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   const v=fields(req.body,Object.hasOwn(req.body??{},'feeBps')?['id','instrument','side','quantity','manualPrice','mode','feeBps']:['id','instrument','side','quantity','manualPrice','mode']);
   if(v.mode!=='PAPER')throw Error('Live execution unavailable');
   if(!/^[A-Za-z0-9_.:|-]{1,128}$/.test(v.instrument)||!['BUY','SELL'].includes(v.side))throw Error('Invalid order');
-  const result=await store.execute('owner',{id:v.id,instrument:v.instrument,side:v.side,quantity:integer(v.quantity),feeBps:v.feeBps??0,mode:'PAPER'},{instrument:v.instrument,price:integer(v.manualPrice),timestampMs:clock()});
+  let result;try{result=await store.execute('owner',{id:v.id,instrument:v.instrument,side:v.side,quantity:integer(v.quantity),feeBps:v.feeBps??0,mode:'PAPER'},{instrument:v.instrument,price:integer(v.manualPrice),timestampMs:clock()});}
+  catch(e){if(automation)await recordRiskLimit(automation.event.bind(automation),e,istDate(clock()));throw e;}
   if(!result.replayed)await automation?.event('PAPER_FILL','Simulated order filled. See paper history.','paper:'+result.orderId).catch(()=>{});
   res.json({...result,dataSource:'MANUAL_SIMULATION'});
  });
@@ -249,15 +295,16 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  }
  app.post('/api/research/portfolio-backtest',async(req,res)=>{
   if(backtestBusy)return res.status(429).json({error:'Research busy'});
-  const v=fields(req.body,['initialCapital','limits','series']);backtestBusy=true;
+  const v=fields(req.body,Object.hasOwn(req.body??{},'costModel')?['initialCapital','limits','series','costModel']:['initialCapital','limits','series']);backtestBusy=true;
   try{res.json({...portfolioBacktest({...v,initialCapital:Number(integer(v.initialCapital))}),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
  });
  app.post('/api/research/backtest',async(req,res)=>{
-  const v=fields(req.body,Object.hasOwn(req.body??{},'strategyRef')?['strategy','candles','initialCapital','strategyRef']:['strategy','candles','initialCapital']);
+  const keys=['strategy','candles','initialCapital',...['strategyRef','costModel'].filter(k=>Object.hasOwn(req.body??{},k))];
+  const v=fields(req.body,keys);
   if(!Array.isArray(v.candles)||v.candles.length>5000)throw Error('Invalid candle count (maximum 5000)');
   if(backtestBusy)return res.status(429).json({error:'Research busy'});
   backtestBusy=true;
-  try{const capital=Number(integer(v.initialCapital));res.json(backtests?await backtests.run({...v,initialCapital:capital}):{...backtest(v.strategy,v.candles,capital),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
+  try{const capital=Number(integer(v.initialCapital));res.json(backtests?await backtests.run({...v,initialCapital:capital}):{...backtest(v.strategy,v.candles,capital,v.costModel??null),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
  });
  app.use('/api',(req,res)=>res.status(404).json({error:'Endpoint unavailable'}));
  if(webDir)app.use(express.static(webDir,{index:'index.html',dotfiles:'deny',redirect:false}));
@@ -271,6 +318,6 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   if(safeError(err))return res.status(400).json({error:err.message});
   res.status(503).json({error:'Operation unavailable; verify current state before retry'});
  });
- app.locals.shutdown=()=>{candidateRunner?.stop();archiveScheduler?.stop();sentimentRunner?.stop();pendingMatcher?.stop();runner?.stop();automation?.stop();market?.stop();};
+ app.locals.shutdown=()=>{watcher?.stop();calendar?.stop();candidateRunner?.stop();archiveScheduler?.stop();sentimentRunner?.stop();pendingMatcher?.stop();runner?.stop();automation?.stop();market?.stop();};
  return app;
 }

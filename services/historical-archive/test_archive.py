@@ -107,6 +107,20 @@ class TrainingWorkerTest(unittest.TestCase):
             self.assertFalse(trained["report"]["eligibleForLive"])
             self.assertFalse((worker.training.runs/"active-research.json").exists())
             self.assertEqual(worker.dispatch("POST","/ml/candidate",policy)[1]["state"],"WAIT_NEW_DATA")
+            with self.assertRaises(ValueError):worker.dispatch("GET","/ml/export")
+            import hashlib,json as _json
+            from unittest import mock
+            model_bytes=(worker.training.runs/saved["runId"]/"model.txt").read_bytes()
+            pointer={"id":saved["runId"],"modelSha256":hashlib.sha256(model_bytes).hexdigest(),"reviewedAt":"2026-12-12T00:00:00+00:00"}
+            (worker.training.runs/"active-research.json").write_text(_json.dumps(pointer))
+            with mock.patch("training.active",return_value=pointer):
+                exported=worker.dispatch("GET","/ml/export")[1]
+                self.assertEqual(exported["modelText"].encode("utf8"),model_bytes)
+                self.assertEqual(exported["series"],{"provider":"upstox","instrument":KEY,"interval":"1m"})
+                self.assertFalse(exported["executionAllowed"]);self.assertFalse(exported["eligibleForLive"])
+                self.assertLess(len(_json.dumps(exported)),2*1024*1024)
+            with mock.patch("training.active",return_value={**pointer,"modelSha256":"0"*64}):
+                with self.assertRaises(ValueError):worker.dispatch("GET","/ml/export")
             with self.assertRaises(ValueError):worker.dispatch("POST","/ml/train",{**request,"costBps":20})
             with self.assertRaises(ValueError):worker.dispatch("POST","/ml/promote",{"jobId":job["id"],"minTestRows":100,"maxBrier":.2,"confirmation":"LIVE"})
 

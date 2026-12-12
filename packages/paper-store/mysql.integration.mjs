@@ -58,3 +58,63 @@ test('portfolio concentration and mark-dependent entry guards persist and fail c
  await store.execute(id,order('exit',2n,'SELL'),quote);assert.equal((await s.snapshot(id)).cash,'10000');
  await s.setRisk(id,{...limits,maxOpenUnrealizedLoss:null,maxInstrumentCost:null});assert.equal((await s.getRisk(id)).maxOpenUnrealizedLoss,null);
 });
+test('daily marked loss limit counts overnight positions from the previous close and fails closed without it',async()=>{
+ let t=Date.parse('2026-12-08T10:00:00+05:30'),feed=null;const s=new MysqlPaperStore(pool,{clock:()=>t,marketSnapshot:()=>feed}),id=await account(),q=price=>({instrument:'TEST',price,timestampMs:t});
+ const limits={maxDailyOrders:20,maxOpenPositions:10,maxGrossCost:'100000',maxDailyBuyValue:'100000'};
+ await s.setRisk(id,limits);await s.execute(id,order('overnight',10n),q(100n));
+ t=Date.parse('2026-12-09T10:00:00+05:30');
+ await s.setRisk(id,{...limits,maxDailyMarkedLoss:'50'});assert.equal((await s.getRisk(id)).maxDailyMarkedLoss,'50');
+ const quote=(ltp,close)=>({state:'CONNECTED',quotes:[{instrument:'TEST',pricePaise:ltp,previousClosePaise:close,lastTradeAt:t,receivedAt:t,stale:false}]});
+ feed=quote('97','100');await s.execute(id,order('within-limit'),q(97n));
+ feed=quote('94','100');await assert.rejects(s.execute(id,order('over-limit'),q(94n)),/daily marked loss limit reached/);
+ feed=quote('94',null);await assert.rejects(s.execute(id,order('no-close'),q(94n)),/needs fresh prices and previous closes for TEST/);
+ await s.execute(id,order('exit',11n,'SELL'),q(94n));
+ await s.setRisk(id,{...limits,maxDailyMarkedLoss:null});assert.equal((await s.getRisk(id)).maxDailyMarkedLoss,null);
+ await s.execute(id,order('after-removal'),q(94n));
+});
+test('entry controls: risk per trade, order rate, price band and losing-streak circuit breaker block buys only',async()=>{
+ let t=Date.parse('2026-12-09T10:00:00+05:30'),feed=null;const s=new MysqlPaperStore(pool,{clock:()=>t,marketSnapshot:()=>feed}),id=await account(100000n),q=price=>({instrument:'TEST',price,timestampMs:t}),next=()=>{t+=61000;};
+ const live=ltp=>({state:'CONNECTED',quotes:[{instrument:'TEST',pricePaise:ltp,lastTradeAt:t,receivedAt:t,stale:false}]});
+ const limits={maxDailyOrders:100,maxOpenPositions:10,maxGrossCost:'1000000',maxDailyBuyValue:'1000000'};
+ await s.setRisk(id,{...limits,maxRiskPerTrade:'500'});assert.equal((await s.getRisk(id)).maxRiskPerTrade,'500');
+ await assert.rejects(s.execute(id,order('too-risky',6n),q(100n)),/risk per trade limit reached/);
+ await s.execute(id,order('within-risk',5n),q(100n));next();
+ await s.setRisk(id,{...limits,maxRiskPerTrade:null,maxOrdersPerMinute:2});
+ await s.execute(id,order('rate-1'),q(100n));await s.execute(id,order('rate-2'),q(100n));await assert.rejects(s.execute(id,order('rate-3'),q(100n)),/order rate limit reached/);
+ await s.execute(id,order('rate-exit',1n,'SELL'),q(100n));next();
+ await s.setRisk(id,{...limits,maxOrdersPerMinute:null,maxPriceDeviationBps:100});
+ await assert.rejects(s.execute(id,order('no-quote'),q(100n)),/needs a fresh observed quote/);
+ feed=live('100');await assert.rejects(s.execute(id,order('fat-finger'),q(102n)),/price deviation limit reached/);
+ await s.execute(id,order('in-band'),q(101n));next();
+ await s.setRisk(id,{...limits,maxPriceDeviationBps:null,maxConsecutiveLosses:2});
+ for(const [n,price] of [[1,95n],[2,94n]]){await s.execute(id,order('loss-buy-'+n),q(100n));next();await s.execute(id,order('loss-sell-'+n,1n,'SELL'),q(price));next();}
+ await assert.rejects(s.execute(id,order('after-streak'),q(100n)),/circuit breaker tripped after 2 consecutive losing trades today/);
+ await s.execute(id,order('exit-allowed',1n,'SELL'),q(90n));
+ t=Date.parse('2026-12-10T10:00:00+05:30');await s.execute(id,order('next-day'),q(100n));
+ await s.setRisk(id,{...limits,maxConsecutiveLosses:null});const r=await s.getRisk(id);assert.deepEqual([r.maxRiskPerTrade,r.maxOrdersPerMinute,r.maxPriceDeviationBps,r.maxConsecutiveLosses],[null,null,null,null]);
+});
+test('owner entry stop blocks buys only and survives a new store instance',async()=>{
+ const id=await account();await store.execute(id,order('before-stop',2n),quote);
+ await store.setEntriesStopped(id,true);assert.equal((await new MysqlPaperStore(pool,{clock:()=>now}).snapshot(id)).entriesStopped,true);
+ await assert.rejects(store.execute(id,order('during-stop'),quote),/new entries stopped by owner/);
+ await store.execute(id,order('exit-during-stop',1n,'SELL'),quote);
+ await store.setEntriesStopped(id,false);assert.equal((await store.snapshot(id)).entriesStopped,false);
+ await store.execute(id,order('after-resume'),quote);
+});
+test('account cost model charges statutory fees on paper fills and reconciles',async()=>{
+ const id=await account(10000000n),s=new MysqlPaperStore(pool,{clock:()=>now}),q=price=>({instrument:'TEST',price,timestampMs:now});
+ const model={kind:'NSE_EQ_STATUTORY',product:'DELIVERY',brokerage:{bps:0,minPaise:2000,maxPaise:2000},dpSellPaise:2000};
+ await s.setRisk(id,{maxDailyOrders:20,maxOpenPositions:10,maxGrossCost:'100000000',maxDailyBuyValue:'100000000'});
+ assert.deepEqual(await s.setCostModel(id,model),model);
+ const buy=await s.execute(id,order('charged-buy',10n),q(10000n));
+ assert.deepEqual(buy.charges,{brokerage:'2000',stt:'100',exchange:'4',sebi:'1',stamp:'15',dp:'0',gst:'361',total:'2481'});
+ assert.equal(buy.feePaise,'2481');assert.equal(buy.cashAfter,String(10000000n-100000n-2481n));
+ const sell=await s.execute(id,order('charged-sell',10n,'SELL'),q(10000n));
+ assert.equal(sell.charges.dp,'2000');
+ const book=await s.accounting(id);assert.equal(book.totalFeesPaise,String(2481n+BigInt(sell.feePaise)));
+ assert.equal((await s.history(id)).find(f=>f.orderId==='charged-buy').charges.total,'2481');
+ await assert.rejects(s.execute(id,order('too-small',1n),q(100n)),/charges exceed order value/);
+ assert.equal(await s.setCostModel(id,null),null);
+ const flat=await s.execute(id,order('flat-buy',1n),q(100n));assert.equal(flat.charges,null);assert.equal(flat.feePaise,'0');
+ await assert.rejects(s.setCostModel(id,{kind:'FLAT'}),/Invalid cost model/);
+});

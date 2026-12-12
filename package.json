@@ -6,8 +6,10 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test packages/*/*.test.mjs",
+    "test": "node --experimental-strip-types --test packages/*/*.test.mjs apps/web/src/*.test.mjs",
     "test:mysql": "node --experimental-strip-types --test packages/paper-store/mysql.integration.mjs",
+    "test:calendar": "node --experimental-strip-types --test packages/market-data/calendar.integration.mjs",
+    "test:core-model": "node --test packages/ml/core-model.integration.mjs",
     "build": "vite build apps/web",
     "start": "node --experimental-strip-types apps/api/server.mjs",
     "test:api": "node --experimental-strip-types --test apps/api/api.integration.mjs",

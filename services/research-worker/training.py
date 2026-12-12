@@ -1,4 +1,5 @@
 """Bounded, durable local research jobs. Explicit operator initiation; never trading."""
+import hashlib
 import json
 import math
 import os
@@ -160,6 +161,22 @@ class TrainingJobs:
             if rows[-1]["timestamp"]<=job["datasetEndTimestamp"]:
                 raise ValueError("Prediction requires newer archived candles than training dataset")
             return {**predict(self.runs,pointer["id"],rows),"series":s,"trainingDatasetEndTimestamp":job["datasetEndTimestamp"],"provenance":"OWNER_IMPORTED_UNVERIFIED","executionAllowed":False}
+
+    def export(self):
+        """The approved model for Trading Core's local inference; integrity checked before it leaves."""
+        with self.lock:
+            if self.running is not None:raise ValueError("Research training busy")
+            if not (self.runs/"active-research.json").exists():raise ValueError("No approved research model")
+            pointer=active(self.runs)
+            report=inspect_run(self.runs,pointer["id"])
+            job=next((j for j in self.status()["jobs"] if j.get("runId")==pointer["id"] and j["state"]=="SUCCEEDED"),None)
+            if not job:raise ValueError("Approved model has no completed training job")
+            raw=(self.runs/pointer["id"]/"model.txt").read_bytes()
+            if len(raw)>1500000 or hashlib.sha256(raw).hexdigest()!=pointer["modelSha256"]:raise ValueError("Approved model too large or changed")
+            series={k:job["series"][k] for k in ("provider","instrument","interval")}
+            return {"modelId":pointer["id"],"modelSha256":pointer["modelSha256"],"modelText":raw.decode("utf8"),"features":report["features"],
+                    "calibration":report.get("calibration"),"series":series,"trainingDatasetEndTimestamp":job["datasetEndTimestamp"],
+                    "reviewedAt":pointer["reviewedAt"],"libraryVersion":report.get("libraryVersion"),"scope":"APPROVED_RESEARCH_ONLY","eligibleForLive":False,"executionAllowed":False}
 
     def monitor(self,body):
         if not isinstance(body,dict) or set(body)!={"series","maxBrier","maxMeanShift"}:raise ValueError("Invalid monitoring request")
