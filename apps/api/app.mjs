@@ -27,7 +27,7 @@ import {ClusterMonitor} from '../../packages/cluster/index.mjs';
 import {liveReadiness} from '../../packages/live/readiness.mjs';
 import {ComplianceStore} from '../../packages/compliance/index.mjs';
 import {taxReport,taxCsv,financialYear} from '../../packages/paper-store/tax-export.mjs';
-import {currentMode} from '../../packages/automation/modes.mjs';
+import {currentMode,inRegularSession} from '../../packages/automation/modes.mjs';
 import {UpstoxTokenAutomation} from '../../packages/broker-adapters/token-request.mjs';
 import {fetchHistory} from '../../packages/market-data/history.mjs';
 import {exportStrategy} from '../../packages/strategy-store/files.mjs';
@@ -82,7 +82,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
  let loginBusy=false,backtestBusy=false,archiveBusy=false;
  const withArchiveLock=async fn=>{if(archiveBusy)throw Error('Invalid operation: archive transfer busy');archiveBusy=true;try{return await fn();}finally{archiveBusy=false;}};
- const candidateRunner=aiConnection?new CandidateRunner({ai:aiConnection,clock}):null;if(automationEnabled)candidateRunner?.start();
+ const candidateRunner=aiConnection?new CandidateRunner({ai:aiConnection,clock,inSession:()=>inRegularSession(clock())}):null;if(automationEnabled)candidateRunner?.start();
  const archiveScheduler=brokerPool&&broker&&aiConnection?new ArchiveScheduler({pool:brokerPool,broker,ai:aiConnection,withArchiveLock,clock}):null;
  if(automationEnabled)archiveScheduler?.start();
  const audit=brokerPool?new AuditLog({pool:brokerPool,clock}):null;
@@ -245,7 +245,13 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/ai/ml/candidate-check',async(req,res)=>{fields(req.body,[]);if(!candidateRunner?.status().enabled)throw Error('Invalid operation: arm candidate runner first');await candidateRunner.tick();res.json(candidateRunner.status());});
  app.get('/api/ai/ml/status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.ml('status'));});
  for(const [action,keys] of Object.entries({train:['id','series','costBps'],promote:['jobId','minTestRows','maxBrier','confirmation'],revoke:[],monitor:['series','maxBrier','maxMeanShift'],predict:['provider','instrument','interval','from','to']})){
-  app.post('/api/ai/ml/'+action,async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.ml(action,fields(req.body,keys)));});
+  app.post('/api/ai/ml/'+action,async(req,res)=>{
+   if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});
+   // Training runs outside the NSE session by default, so the AI server stays free while the market is open.
+   let body=req.body;
+   if(action==='train'){const {duringMarketHours,...rest}=body??{};if(duringMarketHours!==undefined&&typeof duringMarketHours!=='boolean')throw Error('Invalid training override');if(inRegularSession(clock())&&duringMarketHours!==true)throw Error('Invalid operation: training waits until the market closes (09:15–15:30 IST on trading days). Choose "Train during market hours" to run it now.');body=rest;}
+   res.json(await aiConnection.ml(action,fields(body,keys)));
+  });
  }
  app.get('/api/ai/archive-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.archiveStatus());});
  app.get('/api/ai/model-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.modelStatus());});
