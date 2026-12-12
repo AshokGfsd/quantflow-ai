@@ -146,9 +146,10 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByRole('row',{name:/qwen3.5:4b Downloaded/})).toBeVisible();
  await page.getByRole('row',{name:/qwen3.5:2b Not downloaded/}).getByRole('button',{name:'Download'}).click();
  expect(modelControls[0]).toEqual({model:'qwen3.5:2b',action:'pull'});
- await page.locator('summary',{hasText:'Model settings'}).click();
- await page.getByLabel('Context length (tokens, 1,024–32,768)').fill('8192');
- await page.getByRole('button',{name:'Save qwen3.5:4b settings'}).click();
+ const manager=page.getByRole('region',{name:'Model manager'});
+ await manager.locator('summary',{hasText:'Model settings'}).click();
+ await manager.getByLabel('Context length (tokens, 1,024–32,768)').fill('8192');
+ await manager.getByRole('button',{name:'Save qwen3.5:4b settings'}).click();
  await expect.poll(()=>settingsSaved[0]).toEqual({model:'qwen3.5:4b',contextLength:8192,maxTokens:null,timeoutSeconds:null});
  await expect(page.getByText(/Download qwen3.5:2b: downloading · 0.47 GiB of 1.86 GiB \(25%\)/)).toBeVisible();
  await page.getByRole('button',{name:'Research chat',exact:true}).click();
