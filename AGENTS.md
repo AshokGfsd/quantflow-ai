@@ -43,7 +43,7 @@ python3 -m unittest discover -s scripts -p 'test_*.py'                     # scr
 
 Gateway tests: `cd services/ai-intelligence && pip install -r requirements.txt && python -m unittest -v test_gateway.py test_pairing.py test_untrusted.py test_jobqueue.py`.
 
-MySQL, Redis, Docker image, deployment and browser suites need services that CI starts; see `.github/workflows/ci.yml`. Every pull request must pass all CI jobs, including `security-scan` (npm audit, pip-audit through `scripts/security_audit.py`, Trivy on base images).
+MySQL, Redis, Docker image, deployment and browser suites need services that CI starts; see `.github/workflows/ci.yml`. Every pull request must pass all CI jobs, including `security-scan` (npm audit, pip-audit through `scripts/security_audit.py`, and Trivy on the Core and AI gateway images built from the commit).
 
 ## Conventions
 
