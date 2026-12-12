@@ -1,5 +1,6 @@
 import {test} from '@playwright/test';
 import {expect} from '@playwright/test';
+import {readFileSync} from 'node:fs';
 const base=process.env.QF_BROWSER_ORIGIN||'http://127.0.0.1:4000';
 test('real deployed dashboard: login, paper fill, persistence, pause, strategy and mobile viewport',async({page})=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -271,6 +272,16 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(journal.getByRole('row',{name:/BUY 62\.3% model-abc Passed 812 ms FILLED/})).toBeVisible();
  await expect(journal.getByRole('row',{name:/BUY Model is for another series Blocked Risk per trade limit reached 640 ms BLOCKED_OR_UNCONFIRMED/})).toBeVisible();
  await expect(journal.getByRole('row',{name:/HOLD Not recorded Not recorded — RECORDED/})).toBeVisible();
+ // Tax export from the real ledger of this run (paper fills made earlier in the test).
+ const tax=page.getByRole('region',{name:'Tax and accounting export'});
+ await expect(tax.getByRole('table',{name:/Paper P&L summary/})).toContainText('Intraday (bought and sold the same day)');
+ const download=page.waitForEvent('download');
+ await tax.getByRole('button',{name:'Download CSV'}).click();
+ const csvFile=await download;
+ expect(csvFile.suggestedFilename()).toMatch(/^quantflow-paper-tax-\d{4}-\d{2}\.csv$/);
+ const csvText=readFileSync(await csvFile.path(),'utf8');
+ expect(csvText.split('\n')[0]).toContain('Simulated paper trades');
+ expect(csvText).toContain('Financial year,Category,Instrument,Quantity');
  // Orders: paper fill from the real deployment, mocked automated decisions, then mocked broker orders and trades.
  await page.route('**/api/brokers',route=>route.fulfill({json:[{provider:'upstox',configured:true,authorized:true,expiresAt:'2026-12-13T00:00:00.000Z'},{provider:'zerodha',configured:false,authorized:false,expiresAt:null}]}));
  await page.route('**/api/brokers/upstox/data/orders',route=>route.fulfill({json:{provider:'upstox',source:'BROKER_READ_ONLY',data:[{orderId:'231212000123',time:1765511405000,symbol:'RELIANCE',side:'BUY',quantity:5,filledQuantity:5,pricePaise:'251050',averagePricePaise:'251045',status:'complete',orderType:'LIMIT',statusMessage:null}]}}));
