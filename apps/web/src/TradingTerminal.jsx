@@ -15,9 +15,9 @@ const rupees = p => typeof p === 'number' && Number.isFinite(p) ? '₹' + (p / 1
 const signed = (p, pct) => (p >= 0 ? '+' : '−') + rupees(Math.abs(p)).slice(0) + ` (${(p >= 0 ? '+' : '−') + Math.abs(pct * 100).toFixed(2)}%)`;
 
 // Candlestick research chart from authorized broker history, with overlays and the live price when the feed carries it.
-export default function TradingTerminal({api, onBacktest}) {
+export default function TradingTerminal({api, onBacktest, initialInstrument = ''}) {
   const today = istToday();
-  const [form, setForm] = useState({instrument: '', interval: '5m', ...defaultRange('5m', today)});
+  const [form, setForm] = useState({instrument: initialInstrument, interval: '5m', ...defaultRange('5m', today)});
   const [data, setData] = useState(null), [win, setWin] = useState(null), [cursor, setCursor] = useState(null);
   const [overlays, setOverlays] = useState(['sma20']), [suggestions, setSuggestions] = useState([]), [live, setLive] = useState(null);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
@@ -56,8 +56,11 @@ export default function TradingTerminal({api, onBacktest}) {
   function update(field, value) {
     setForm(f => field === 'interval' ? {...f, interval: value, ...defaultRange(value, today)} : {...f, [field]: value});
   }
-  async function load(e) {
-    e.preventDefault(); setError('');
+  // Opened from the scanner: chart that instrument straight away.
+  useEffect(() => { if (initialInstrument) void fetchChart(form); }, []);
+  function load(e) { e.preventDefault(); void fetchChart(form); }
+  async function fetchChart(form) {
+    setError('');
     const instrument = form.instrument.trim().toUpperCase();
     if (!INSTRUMENT.test(instrument)) return setError('Use an Upstox NSE equity key such as NSE_EQ|INE002A01018. Search for it in Market Watch.');
     setBusy(true);
