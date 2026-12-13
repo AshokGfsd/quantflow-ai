@@ -51,3 +51,7 @@ Each entry is a symptom the code produces, what it means and what to check. Serv
 ## Backups
 
 Restore drills are in `BACKUP_RESTORE.md`, `AI_RECOVERY.md` and `RESEARCH_RECOVERY.md`. A backup you have not restored is not a backup you know works.
+| ML Research shows "Not enabled (configuration)" | The optional research worker is not running on the AI server. Run `./deploy.sh research-enable` there. This is a setting, not an outage. |
+| ML Research shows "Unreachable (outage or network)" | Core could not connect to the AI server (network error or timeout). Check the AI server is up and its HTTPS address works. |
+| ML Research shows "Pairing problem" | The AI server rejected Core's signed request (HTTP 401 or 403). Pair again in AI Workspace. |
+| "Operation unavailable; verify current state before retry" | Older Core builds show this for any AI server failure. Current builds name the cause. Update Core. |
