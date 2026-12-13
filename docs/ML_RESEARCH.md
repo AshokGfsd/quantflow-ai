@@ -64,7 +64,7 @@ Each model installed on the Trading Core is recorded in `core_ml_model_registry`
 
 A model copied from the AI server is scored next to paper trading before it can be made active. While under check it never changes a paper decision. Only the active model feeds strategy model filters.
 
-- **Scoring:** each time the paper runner evaluates a strategy on a 1-minute instrument, Core also scores every model in Active or Paper check status whose series is that instrument (Upstox, 1 minute). Scoring uses the newest candle when it is newer than the model's training data. The probability is calibrated if the model has a calibration. Predictions are stored in `core_ml_paper_predictions` (migration 045).
+- **Scoring:** each time the armed paper runner evaluates a strategy (once per completed candle), Core also scores every model in Active or Paper check status whose series is that instrument (Upstox, 1 minute). Scoring uses the newest candle when it is newer than the model's training data. The probability is calibrated if the model has a calibration. Predictions are stored in `core_ml_paper_predictions` (migration 045).
 - **Outcome:** it uses the same label as training. After candle *i* closes, enter at the next open and exit at the open after that; the outcome is positive when that return beats the model's round-trip cost (`costBps` from the export, or 0). A prediction is resolved once both outcome candles have been seen.
 - **Pass rules:**
   - at least 100 resolved predictions on at least 2 IST trading days;
