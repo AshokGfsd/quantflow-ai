@@ -16,6 +16,7 @@
     "test:outage": "node --experimental-strip-types --test apps/api/outage.integration.mjs",
     "hash:password": "node scripts/hash-password.mjs",
     "test:redis": "node --test apps/api/redis.integration.mjs",
+    "test:redis-outage": "node --experimental-strip-types --test apps/api/redis-outage.integration.mjs",
     "test:browser": "playwright test tests/browser.spec.mjs --workers=1",
     "test:sandbox": "node --test packages/broker-adapters/sandbox.integration.mjs",
     "test:news": "node --test packages/news/sentiment.integration.mjs",
