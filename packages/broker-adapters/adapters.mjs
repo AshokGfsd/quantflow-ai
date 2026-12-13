@@ -14,11 +14,8 @@ export function expiryCutoff(provider,now){
  let target=Date.UTC(local.getUTCFullYear(),local.getUTCMonth(),local.getUTCDate(),h,m)-offset;
  if(target<=now)target+=86400000;return target;
 }
-export function credentials(raw,provider){
+export function credentials(raw){
  if(!raw||typeof raw.apiKey!=='string'||typeof raw.apiSecret!=='string'||!/^[A-Za-z0-9_.-]{1,256}$/.test(raw.apiKey)||raw.apiSecret.length<1||raw.apiSecret.length>1024||/[\u0000-\u001f]/.test(raw.apiSecret))throw Error('Invalid broker API credentials');
- // An Upstox app key is a 36-character UUID. A login token pasted here has the key charset but is hundreds of characters long, and Upstox then answers UDAPI100068.
- if(provider==='upstox'&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw.apiKey))throw Error('Invalid Upstox API key: it must be the 36-character key shown for your app in the Upstox developer console (like 1a2b3c4d-1234-5678-9abc-0123456789ab), not an access token');
- if(provider==='upstox'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw.apiSecret))throw Error('Invalid Upstox API secret: this looks like an app key; the key and secret may be swapped');
  return {apiKey:raw.apiKey,apiSecret:raw.apiSecret};
 }
 export function authUrl(provider,config,redirect,state){
@@ -80,6 +77,16 @@ export class BrokerAdapter {
   const token=up?response.access_token:response.status==='success'?response.data?.access_token:null;
   if(typeof token!=='string'||!token.length||token.length>4096||/[\u0000-\u0020]/.test(token))throw Error('Invalid broker token response');
   return token;
+ }
+ // Asks Upstox's authorization endpoint whether it accepts this client_id and redirect_uri before the browser is sent there.
+ // Only an explicit UDAPI100068 answer counts as a rejection; anything else (a login page, a network error) lets the login go ahead.
+ async preflight(url){
+  try{
+   const r=await this.fetcher(url,{method:'GET',headers:{Accept:'text/html,application/json'},redirect:'manual',signal:AbortSignal.timeout(8000)});
+   if(r.status!==401&&r.status!==400){await r.body?.cancel?.();return null;}
+   const text=(await r.text()).slice(0,4096),m=/UDAPI\d{6}/.exec(text);
+   return m?{code:m[0]}:null;
+  }catch{return null;}
  }
  headers(config,token){return this.provider==='upstox'?{Authorization:'Bearer '+token}:{'X-Kite-Version':'3',Authorization:'token '+config.apiKey+':'+token};}
  async read(config,token,resource){

@@ -25,7 +25,7 @@ export class BrokerService {
   return PROVIDERS.map(provider=>{const r=rows.find(x=>x.provider===provider),authorized=Boolean(r?.has_token)&&Number(r.token_expiry_ms)>this.clock();return {provider,configured:Boolean(r)||(provider==='upstox'&&analytics.configured),authorized,dataAuthorized:authorized||(provider==='upstox'&&analytics.valid),...(provider==='upstox'?{analytics}:{}),expiresAt:r?.token_expiry_ms?new Date(Number(r.token_expiry_ms)).toISOString():null,callbackUrl:this.callback(provider),liveExecution:false};});
  }
  async setup(provider,raw){
-  providerCheck(provider);const config=credentials(raw,provider),id=randomUUID(),sealed=seal(config,this.key,provider+':config:'+id);
+  providerCheck(provider);const config=credentials(raw),id=randomUUID(),sealed=seal(config,this.key,provider+':config:'+id);
   await tx(this.pool,async c=>{
    await c.execute('INSERT INTO broker_connections (provider,config_id,encrypted_config) VALUES (?,?,?) ON DUPLICATE KEY UPDATE config_id=?,encrypted_config=?,encrypted_token=NULL,token_expiry_ms=NULL,flow_hash=NULL',[provider,id,sealed,id,sealed]);
    await c.execute('DELETE FROM broker_oauth WHERE provider=?',[provider]);
@@ -35,7 +35,7 @@ export class BrokerService {
  async start(provider,sessionHash){
   providerCheck(provider);if(!stateFormat(sessionHash)||!await this.sessionStore.valid(sessionHash))throw Error('Invalid session');
   const state=randomBytes(32).toString('hex'),stateHash=hash(state);
-  return tx(this.pool,async c=>{
+  const started=await tx(this.pool,async c=>{
    const [[r]]=await c.execute('SELECT * FROM broker_connections WHERE provider=? FOR UPDATE',[provider]);
    if(!r)throw Error('Invalid operation: configure broker first');
    const config=unseal(r.encrypted_config,this.key,provider+':config:'+r.config_id);
@@ -44,6 +44,10 @@ export class BrokerService {
    await c.execute('UPDATE broker_connections SET flow_hash=? WHERE provider=?',[stateHash,provider]);
    return {state,url:authUrl(provider,config,this.callback(provider),state)};
   });
+  const adapter=provider==='upstox'?this.adapterFactory(provider):null;
+  const refused=adapter?.preflight?await adapter.preflight(started.url):null;
+  if(refused?.code==='UDAPI100068')throw Error('Invalid operation: Upstox does not accept this API key with this redirect URL (UDAPI100068). In the Upstox developer console, open the app that owns this API key and register exactly this redirect URL: '+this.callback(provider));
+  return started;
  }
  async finish(provider,state,cookie,code){
   providerCheck(provider);if(!equal(state,cookie))throw Error('Invalid OAuth state');

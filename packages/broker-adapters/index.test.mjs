@@ -11,14 +11,12 @@ test('cutoffs use India time and encryption binds associated data',()=>{assert.e
 
 test('instrument search is authorized, bounded, NSE-only and does not expose raw provider records',async()=>{let calls=0;const a=new BrokerAdapter('upstox',async(url,opts)=>{calls++;const u=new URL(url);assert.equal(u.pathname,'/v2/instruments/search');assert.equal(u.searchParams.get('query'),'RELIANCE');assert.equal(u.searchParams.get('exchanges'),'NSE');assert.equal(u.searchParams.get('segments'),'EQ');assert.equal(u.searchParams.get('records'),'20');assert.equal(opts.headers.Authorization,'Bearer token');return Response.json({status:'success',data:[{segment:'NSE_EQ',instrument_key:'NSE_EQ|INE002A01018',trading_symbol:'RELIANCE',name:'Reliance',secret:'not-returned'},{segment:'NSE_FO',instrument_key:'NSE_FO|123',trading_symbol:'RELIANCE'},{segment:'NSE_EQ',instrument_key:'bad',trading_symbol:'BAD'}],meta_data:{page:{total_pages:2}}});});const r=await a.searchInstruments(config,'token',{query:'RELIANCE',page:1});assert.deepEqual(r.items,[{instrument:'NSE_EQ|INE002A01018',symbol:'RELIANCE',name:'Reliance'}]);assert.equal(r.hasNext,true);await assert.rejects(a.searchInstruments(config,'token',{query:'x',page:1}),/Invalid/);await assert.rejects(a.searchInstruments(config,'token',{query:'RELIANCE',page:101}),/Invalid/);assert.equal(calls,1);});
 
-test('Upstox credentials: a token in the key field and a swapped key and secret are refused with a clear reason', async () => {
-  const {credentials} = await import('./adapters.mjs');
-  const key = '1a2b3c4d-1234-5678-9abc-0123456789ab';
-  assert.deepEqual(credentials({apiKey: key, apiSecret: 'shortsecret'}, 'upstox'), {apiKey: key, apiSecret: 'shortsecret'});
-  const jwt = 'eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.' + 'a'.repeat(200);
-  assert.throws(() => credentials({apiKey: jwt, apiSecret: 'shortsecret'}, 'upstox'), /Invalid Upstox API key.*not an access token/);
-  assert.throws(() => credentials({apiKey: 'rtmps', apiSecret: 'x'}, 'upstox'), /Invalid Upstox API key/);
-  assert.throws(() => credentials({apiKey: key, apiSecret: key}, 'upstox'), /swapped/);
-  // Zerodha keys have their own shape and are not affected.
-  assert.deepEqual(credentials({apiKey: 'abcd1234efgh5678', apiSecret: 's'}, 'zerodha').apiKey, 'abcd1234efgh5678');
+test('Upstox preflight reports only an explicit UDAPI rejection and never throws', async () => {
+  const mk = f => new BrokerAdapter('upstox', f);
+  const reply = (status, body) => async () => ({status, body: {cancel: async () => {}}, text: async () => body});
+  assert.deepEqual(await mk(reply(401, '{"status":"error","errors":[{"errorCode":"UDAPI100068"}]}')).preflight('https://x/'), {code: 'UDAPI100068'});
+  assert.equal(await mk(reply(302, '')).preflight('https://x/'), null, 'a redirect to the login page is fine');
+  assert.equal(await mk(reply(200, '<html>login</html>')).preflight('https://x/'), null);
+  assert.equal(await mk(reply(401, 'something else')).preflight('https://x/'), null, 'no code, no verdict');
+  assert.equal(await mk(async () => { throw new Error('network'); }).preflight('https://x/'), null, 'a network failure never blocks the login');
 });
