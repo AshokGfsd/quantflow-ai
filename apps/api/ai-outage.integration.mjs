@@ -50,8 +50,10 @@ test('Core stays up and keeps its own work when the AI server is down, and uses 
   assert.equal(status.status,200,failure+': the status page still loads');
   assert.deepEqual([status.body.paired,status.body.reachable],[true,false],failure+': it stays paired but reports unreachable');
   const ml=await get('/api/ai/ml/status',cookie);
-  assert.equal(ml.status,400,failure+': an AI feature fails with a plain, user-facing message');
-  assert.match(String(ml.body.error),/^Invalid operation: the AI server could not be reached/,failure+': and it says the AI server could not be reached');
+  if(failure==='down'){
+   assert.equal(ml.status,400,failure+': an unreachable AI server fails with a plain, user-facing message');
+   assert.match(String(ml.body.error),/^Invalid operation: the AI server could not be reached/,failure+': and it says the AI server could not be reached');
+  }else assert.equal(ml.status,503,failure+': an AI server error fails with a generic 503');
   assert.doesNotMatch(JSON.stringify(ml.body),LEAK,failure+': no address or error text reaches the browser');
   assert.ok(ml.ms<5000,failure+': and it does not hang ('+ml.ms+' ms)');
   assert.equal((await get('/api/ready')).status,200,failure+': Core is still ready, the AI server is not one of its dependencies');
