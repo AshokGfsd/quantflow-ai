@@ -27,7 +27,7 @@ export class NewsStore {
   return this.list();
  }
  async exportSentiment(){
-  const rows=await this.list();return rows.filter(r=>!r.sentiment).slice(0,100).map(({id,heading,summary})=>({id,heading,summary,contentHash:contentHash(heading,summary)}));
+  const rows=await this.list();return rows.filter(r=>!r.sentiment&&r.language==='en').slice(0,100).map(({id,heading,summary})=>({id,heading,summary,contentHash:contentHash(heading,summary)}));
  }
  async importSentiment(report,provenance='OWNER_IMPORTED_UNVERIFIED'){
   if(!['OWNER_IMPORTED_UNVERIFIED','PAIRED_AI_CLASSIFIER_UNVERIFIED'].includes(provenance))throw Error('Invalid sentiment provenance');
@@ -45,6 +45,6 @@ export class NewsStore {
  }
  async list(){
   const [rows]=await this.pool.execute('SELECT n.*,s.content_hash,s.label,s.scores,s.model,s.analyzed_at,s.provenance FROM news_articles n LEFT JOIN news_sentiment s ON s.article_id=n.id WHERE n.published_ms>=? ORDER BY n.published_ms DESC,n.id LIMIT 200',[String(this.clock()-7*86400000)]);
-  return rows.map(r=>({id:r.id,instrument:r.instrument,heading:r.heading,summary:r.summary,url:r.url,publishedAt:Number(r.published_ms),retrievedAt:Number(r.retrieved_ms),source:'UPSTOX',sentiment:r.content_hash===contentHash(r.heading,r.summary)?{label:r.label,scores:typeof r.scores==='string'?JSON.parse(r.scores):r.scores,model:r.model,analyzedAt:r.analyzed_at,provenance:r.provenance,executionAllowed:false}:null}));
+  return rows.map(r=>({id:r.id,instrument:r.instrument,heading:r.heading,summary:r.summary,url:r.url,publishedAt:Number(r.published_ms),retrievedAt:Number(r.retrieved_ms),source:r.source??'UPSTOX',feedId:r.feed_id??null,language:r.language??'en',relevance:r.relevance==null?null:Number(r.relevance),matchedInstrument:r.matched_instrument??null,matchReason:r.match_reason??null,sentiment:r.content_hash===contentHash(r.heading,r.summary)?{label:r.label,scores:typeof r.scores==='string'?JSON.parse(r.scores):r.scores,model:r.model,analyzedAt:r.analyzed_at,provenance:r.provenance,executionAllowed:false}:null}));
  }
 }
