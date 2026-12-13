@@ -15,7 +15,7 @@ This page lists which restart and outage cases have an automated test, where it 
 | Paper balances and retries | `packages/paper-store/mysql.integration.mjs` | Yes | Exact balances, durable fills, and a retried order does not fill twice. |
 | Market feed lost during a session | `packages/automation/watchers.test.mjs` | Yes | A feed failure alerts only in session with subscriptions, and a reconnecting feed gets a minute to recover. |
 | Scheduled jobs across market close | `packages/automation/schedule.test.mjs` | Yes | Close reconciles and summarises, and the morning job restarts the feed. |
-| AI server restore from backup | `services/ai-intelligence/test_recovery.py` | Yes | Backup validation rejects path escapes and tampered archives. |
+| AI server restore from backup | `services/ai-intelligence/test_recovery.py` | Yes | A restore clears the pairing key, code and nonces and keeps the configuration, and it refuses archives with extra members, path escapes or symlinks. |
 | Core backup and restore, TLS rotation | `scripts/ci-deployment-smoke.sh` and the deployment-smoke job | Yes | A backup drill and a certificate rotation on a real Docker deployment. |
 
 ## Gaps
