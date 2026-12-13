@@ -1,4 +1,5 @@
 import React, {useEffect, useState} from 'react';
+import {InstrumentName, useInstrumentNames} from './InstrumentPicker.jsx';
 import {SOURCES, brokerRows, decisionRows, filterRows, mergeRows, paperFillRows, pendingRows, sandboxRows} from './order-rows.mjs';
 
 const rupees = p => { try { const n = BigInt(p); return '₹' + (n / 100n).toLocaleString('en-IN') + '.' + String(n % 100n).padStart(2, '0'); } catch { return '—'; } };
@@ -10,6 +11,7 @@ const pause = ms => new Promise(r => setTimeout(r, ms));
 export default function Orders({api, onNavigate}) {
   const [rows, setRows] = useState([]), [notes, setNotes] = useState([]), [sources, setSources] = useState(Object.keys(SOURCES)), [text, setText] = useState('');
   const [busy, setBusy] = useState(false), [loadedAt, setLoadedAt] = useState(null);
+  const names = useInstrumentNames(api, rows.map(r => r.instrument));
 
   async function load(includeBroker) {
     setBusy(true);
@@ -50,7 +52,7 @@ export default function Orders({api, onNavigate}) {
       {!shown.length ? <div className="empty-state"><strong>No orders to show</strong><p>{rows.length ? 'Nothing matches the filter.' : 'Orders appear here after paper trading, sandbox commands or loading broker orders.'}</p></div> :
         <div className="table-scroll"><table aria-label="Orders">
           <thead><tr><th>Time (IST)</th><th>Source</th><th>Instrument</th><th>Side</th><th>Quantity</th><th>Price</th><th>Status</th><th>Detail</th><th>ID</th></tr></thead>
-          <tbody>{shown.map(r => <tr key={r.key}><td>{time(r.time)}</td><td>{SOURCES[r.source]}</td><td>{r.instrument ?? '—'}</td><td>{r.side ?? '—'}</td><td>{r.quantity ?? '—'}</td><td>{r.pricePaise ? rupees(r.pricePaise) : '—'}</td><td>{r.status}</td><td>{r.detail}</td><td><code>{String(r.id ?? '').slice(0, 24)}</code></td></tr>)}</tbody>
+          <tbody>{shown.map(r => <tr key={r.key}><td>{time(r.time)}</td><td>{SOURCES[r.source]}</td><td>{typeof r.instrument === 'string' && r.instrument.startsWith('NSE_EQ|') ? <InstrumentName names={names} instrument={r.instrument}/> : r.instrument ?? '—'}</td><td>{r.side ?? '—'}</td><td>{r.quantity ?? '—'}</td><td>{r.pricePaise ? rupees(r.pricePaise) : '—'}</td><td>{r.status}</td><td>{r.detail}</td><td><code>{String(r.id ?? '').slice(0, 24)}</code></td></tr>)}</tbody>
         </table></div>}
       {loadedAt && <p><small>Loaded {time(loadedAt)}. Paper fills show the latest 200.</small></p>}
     </section>
