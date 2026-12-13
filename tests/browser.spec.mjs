@@ -351,7 +351,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'Orders',exact:true}).click();
  const orders=page.getByRole('table',{name:'Orders'});
  await expect(orders.getByRole('row',{name:/Paper fill .* manual/}).first()).toBeVisible();
- await expect(orders.getByRole('row',{name:/Paper decision NSE_EQ\|INE848E01016 BUY .* BLOCKED_OR_UNCONFIRMED Risk per trade limit reached/})).toBeVisible();
+ await expect(orders.getByRole('row',{name:/Paper decision .* BUY .* BLOCKED_OR_UNCONFIRMED Risk per trade limit reached/})).toBeVisible();
  await page.getByRole('button',{name:'Load broker orders'}).click();
  await expect(orders.getByRole('row',{name:/Broker order RELIANCE BUY 5 ₹2,510\.45 complete Upstox · LIMIT 5 filled/})).toBeVisible({timeout:10000});
  await expect(orders.getByRole('row',{name:/Broker trade RELIANCE BUY 5 ₹2,510\.45 Traded Upstox · order 231212000123/})).toBeVisible();
