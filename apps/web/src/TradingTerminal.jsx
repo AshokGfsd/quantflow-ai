@@ -1,3 +1,5 @@
+import {InstrumentKeyPicker} from './InstrumentPicker.jsx';
+import LiquidTabs from './glass/LiquidTabs.jsx';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {indicatorSeries} from '../../../packages/strategy-engine/indicators.mjs';
 import {regimeSeries} from '../../../packages/strategy-engine/regime.mjs';
@@ -19,19 +21,10 @@ export default function TradingTerminal({api, onBacktest, initialInstrument = ''
   const today = istToday();
   const [form, setForm] = useState({instrument: initialInstrument, interval: '5m', ...defaultRange('5m', today)});
   const [data, setData] = useState(null), [win, setWin] = useState(null), [cursor, setCursor] = useState(null);
-  const [overlays, setOverlays] = useState(['sma20']), [suggestions, setSuggestions] = useState([]), [live, setLive] = useState(null);
+  const [overlays, setOverlays] = useState(['sma20']), [live, setLive] = useState(null);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const svg = useRef(null);
 
-  useEffect(() => {
-    let alive = true;
-    Promise.allSettled([api('market/watchlists'), api('market/status')]).then(([w, s]) => {
-      if (!alive) return;
-      const keys = new Set([...(w.value ?? []).flatMap(l => l.instruments), ...(s.value?.instruments ?? [])]);
-      setSuggestions([...keys].filter(k => INSTRUMENT.test(k)).sort());
-    });
-    return () => { alive = false; };
-  }, []);
 
   // Live price for the charted instrument, only when the Market Watch feed is subscribed to it.
   useEffect(() => {
@@ -62,7 +55,7 @@ export default function TradingTerminal({api, onBacktest, initialInstrument = ''
   async function fetchChart(form) {
     setError('');
     const instrument = form.instrument.trim().toUpperCase();
-    if (!INSTRUMENT.test(instrument)) return setError('Use an Upstox NSE equity key such as NSE_EQ|INE002A01018. Search for it in Market Watch.');
+    if (!INSTRUMENT.test(instrument)) return setError('Search for a company and pick it from the list first.');
     setBusy(true);
     try {
       const r = await api('brokers/upstox/history', {instrument, from: form.from, to: form.to, interval: form.interval});
@@ -93,9 +86,8 @@ export default function TradingTerminal({api, onBacktest, initialInstrument = ''
       <p>Authorized Upstox history, read-only: 1-minute to weekly candles. Long ranges are fetched in several requests (minute data from January 2022, daily and weekly from 2000). Times are IST. Nothing on this page places an order.</p>
       {error && <p className="alert" role="alert">{error}</p>}
       <form className="terminal-form" onSubmit={load}>
-        <label>Instrument key<input name="instrument" list="terminal-instruments" placeholder="NSE_EQ|INE002A01018" value={form.instrument} onChange={e => update('instrument', e.target.value)} required/></label>
-        <datalist id="terminal-instruments">{suggestions.map(k => <option key={k} value={k}/>)}</datalist>
-        <label>Interval<select name="interval" value={form.interval} onChange={e => update('interval', e.target.value)}>{Object.entries(INTERVALS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></label>
+        <InstrumentKeyPicker api={api} label="Stock" value={form.instrument} onChange={k => update('instrument', k)}/>
+        <LiquidTabs label="Interval" value={form.interval} onChange={v => update('interval', v)} options={Object.entries(INTERVALS).map(([k, v]) => ({value: k, label: v.label}))}/>
         <label>From<input type="date" name="from" value={form.from} max={form.to} onChange={e => update('from', e.target.value)} required/></label>
         <label>To<input type="date" name="to" value={form.to} max={today} onChange={e => update('to', e.target.value)} required/></label>
         <button disabled={busy}>{busy ? 'Loading…' : 'Load chart'}</button>

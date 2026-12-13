@@ -80,3 +80,7 @@ Draft → **Validated** → Published for paper ⇄ **Paused**, plus Archived.
 - **Publish for paper** works from Draft or Validated, so the revision history shows which published revisions were backtested first.
 - **Pause** takes a published revision out of paper automation: an armed runner disarms on its next check with "Strategy paused", and it cannot be armed again until **Resume**. A paused revision is resumed, not republished.
 - Every change is recorded in the strategy audit trail (migration 037 adds the states and the `VALIDATED`, `PAUSED` and `RESUMED` actions).
+
+## Corporate actions
+
+No corporate-action feed is connected. Upstox adjusts its historical candles itself, after the event, so candles archived earlier can still be unadjusted. A backtest warns (in `warnings`) when the candles contain an overnight jump beyond about 22% down or 28% up, names the date and says if it matches a common split or bonus ratio. This is a heuristic that never edits prices. Re-fetch that instrument's candles before trusting results across the date. See [DECISIONS.md](DECISIONS.md).

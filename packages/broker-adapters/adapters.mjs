@@ -78,6 +78,16 @@ export class BrokerAdapter {
   if(typeof token!=='string'||!token.length||token.length>4096||/[\u0000-\u0020]/.test(token))throw Error('Invalid broker token response');
   return token;
  }
+ // Asks Upstox's authorization endpoint whether it accepts this client_id and redirect_uri before the browser is sent there.
+ // Only an explicit UDAPI100068 answer counts as a rejection; anything else (a login page, a network error) lets the login go ahead.
+ async preflight(url){
+  try{
+   const r=await this.fetcher(url,{method:'GET',headers:{Accept:'text/html,application/json'},redirect:'manual',signal:AbortSignal.timeout(8000)});
+   if(r.status!==401&&r.status!==400){await r.body?.cancel?.();return null;}
+   const text=(await r.text()).slice(0,4096),m=/UDAPI\d{6}/.exec(text);
+   return m?{code:m[0]}:null;
+  }catch{return null;}
+ }
  headers(config,token){return this.provider==='upstox'?{Authorization:'Bearer '+token}:{'X-Kite-Version':'3',Authorization:'token '+config.apiKey+':'+token};}
  async read(config,token,resource){
   if(!Object.hasOwn(paths[this.provider],resource))throw Error('Invalid broker resource');

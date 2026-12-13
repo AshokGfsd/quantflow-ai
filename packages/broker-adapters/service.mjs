@@ -35,7 +35,7 @@ export class BrokerService {
  async start(provider,sessionHash){
   providerCheck(provider);if(!stateFormat(sessionHash)||!await this.sessionStore.valid(sessionHash))throw Error('Invalid session');
   const state=randomBytes(32).toString('hex'),stateHash=hash(state);
-  return tx(this.pool,async c=>{
+  const started=await tx(this.pool,async c=>{
    const [[r]]=await c.execute('SELECT * FROM broker_connections WHERE provider=? FOR UPDATE',[provider]);
    if(!r)throw Error('Invalid operation: configure broker first');
    const config=unseal(r.encrypted_config,this.key,provider+':config:'+r.config_id);
@@ -44,6 +44,10 @@ export class BrokerService {
    await c.execute('UPDATE broker_connections SET flow_hash=? WHERE provider=?',[stateHash,provider]);
    return {state,url:authUrl(provider,config,this.callback(provider),state)};
   });
+  const adapter=provider==='upstox'?this.adapterFactory(provider):null;
+  const refused=adapter?.preflight?await adapter.preflight(started.url):null;
+  if(refused?.code==='UDAPI100068')throw Error('Invalid operation: Upstox does not accept this API key with this redirect URL (UDAPI100068). In the Upstox developer console, open the app that owns this API key and register exactly this redirect URL: '+this.callback(provider));
+  return started;
  }
  async finish(provider,state,cookie,code){
   providerCheck(provider);if(!equal(state,cookie))throw Error('Invalid OAuth state');
@@ -92,6 +96,24 @@ export class BrokerService {
   if(e?.brokerStatus!==401)return;
   if(c.kind==='login')await this.pool.execute('UPDATE broker_connections SET encrypted_token=NULL,token_expiry_ms=NULL WHERE provider=? AND config_id=? AND encrypted_token=?',[c.row.provider,c.row.config_id,c.row.encrypted_token]);
   else await this.pool.execute("UPDATE broker_analytics_tokens SET expires_ms=0,last_error='Upstox rejected the analytics token; generate a new one' WHERE provider='upstox' AND token_id=?",[c.row.token_id]);
+ }
+ // Owner-provided Upstox access token, a fallback beside the OAuth login and the approved token request. Upstox documents no console page that
+ // issues one, so it must come from one of those logins. It is checked against the profile endpoint, never trusted for longer than Upstox's
+ // documented 03:30 IST expiry, and sealed exactly like a token from the OAuth callback. Needs the app key and secret to be saved first.
+ async setAccessToken(token){
+  if(typeof token!=='string'||token.length<20||token.length>4096||/[\u0000-\u0020]/.test(token))throw Error('Invalid access token');
+  const [[r]]=await this.pool.execute("SELECT config_id,encrypted_config FROM broker_connections WHERE provider='upstox'");
+  if(!r)throw Error('Invalid operation: save the Upstox API key and secret first');
+  const config=unseal(r.encrypted_config,this.key,'upstox:config:'+r.config_id),adapter=this.adapterFactory('upstox');
+  let profile;
+  try{profile=await adapter.read(config,token,'profile');}
+  catch{throw Error('Invalid operation: Upstox did not accept this access token (it must be a login token that is still valid today, not an analytics or sandbox token)');}
+  const expiry=expiryCutoff('upstox',this.clock()),sealed=seal(token,this.key,'upstox:token:'+r.config_id);
+  const [u]=await this.pool.execute("UPDATE broker_connections SET encrypted_token=?,token_expiry_ms=?,flow_hash=NULL WHERE provider='upstox' AND config_id=?",[sealed,String(expiry),r.config_id]);
+  if(u.affectedRows!==1)throw Error('Invalid operation: the Upstox app changed while saving; try again');
+  await this.pool.execute("DELETE FROM broker_oauth WHERE provider='upstox'");
+  try{await this.onAuthorized?.('upstox',profile);}catch{/* recording the user is best effort */}
+  return this.status();
  }
  // Owner-provided Upstox analytics token: read-only, valid for a year. Checked against a market-data endpoint before it is stored.
  async setAnalyticsToken(token,expiresOn){

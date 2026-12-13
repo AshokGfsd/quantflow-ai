@@ -37,6 +37,10 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByText(/MANUAL_SIMULATION/)).toBeVisible();
  await page.getByRole('button',{name:'Portfolio',exact:true}).click();
  await expect(page.getByText('₹980.00',{exact:true})).toBeVisible();
+ // Glass metric cards follow the pointer through CSS variables, not React state.
+ const metric=page.locator('.metrics .glass-surface').first();
+ await metric.hover();
+ await expect.poll(()=>metric.evaluate(el=>el.style.getPropertyValue('--gx'))).toMatch(/px$/);
  await expect(page.getByText('BROWSER_TEST',{exact:true})).toBeVisible();
  await page.reload();
  await expect(page.getByText('₹980.00',{exact:true})).toBeVisible();
@@ -307,6 +311,11 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(riskTable.getByRole('row',{name:'Price deviation from last trade 150 bps (1.50%)'})).toBeVisible();
  await expect(riskTable.getByRole('row',{name:'Marked loss per day Not set'})).toBeVisible();
  await expect(page.getByRole('table',{name:'Installation'}).getByRole('row',{name:'Live trading Locked'})).toBeVisible();
+ await page.getByLabel('Appearance').last().selectOption('glass');
+ await expect(page.locator('html')).toHaveAttribute('data-theme','glass');
+ // The glass theme keeps panels opaque enough to read and does not make the page scroll sideways.
+ const glass=await page.evaluate(()=>({fill:getComputedStyle(document.querySelector('main section')).backgroundColor,wide:document.documentElement.scrollWidth>document.documentElement.clientWidth}));
+ expect(glass.fill).toMatch(/^rgba?\(/);expect(glass.wide).toBe(false);
  await page.getByLabel('Appearance').last().selectOption('graphite');
  await expect(page.locator('html')).toHaveAttribute('data-theme','graphite');
  // Security events and audit log from this run's real actions (sign-in, paper account, strategies, compliance...).
@@ -351,7 +360,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'Orders',exact:true}).click();
  const orders=page.getByRole('table',{name:'Orders'});
  await expect(orders.getByRole('row',{name:/Paper fill .* manual/}).first()).toBeVisible();
- await expect(orders.getByRole('row',{name:/Paper decision NSE_EQ\|INE848E01016 BUY .* BLOCKED_OR_UNCONFIRMED Risk per trade limit reached/})).toBeVisible();
+ await expect(orders.getByRole('row',{name:/Paper decision .* BUY .* BLOCKED_OR_UNCONFIRMED Risk per trade limit reached/})).toBeVisible();
  await page.getByRole('button',{name:'Load broker orders'}).click();
  await expect(orders.getByRole('row',{name:/Broker order RELIANCE BUY 5 ₹2,510\.45 complete Upstox · LIMIT 5 filled/})).toBeVisible({timeout:10000});
  await expect(orders.getByRole('row',{name:/Broker trade RELIANCE BUY 5 ₹2,510\.45 Traded Upstox · order 231212000123/})).toBeVisible();
@@ -395,7 +404,22 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.route('**/api/market/status',route=>route.fulfill({json:{state:'CONNECTED',marketStatus:'NORMAL_OPEN',instruments:['NSE_EQ|INE002A01018'],quotes:[{instrument:'NSE_EQ|INE002A01018',pricePaise:'252100',receivedAt:1765526400000}],executionAllowed:false}}));
  await page.setViewportSize({width:1440,height:900});
  await page.getByRole('button',{name:'Trading Terminal',exact:true}).click();
- await page.getByLabel('Instrument key').fill('nse_eq|ine002a01018');
+ await page.route('**/api/market/search',route=>route.fulfill({json:{items:[{instrument:'NSE_EQ|INE002A01018',symbol:'RELIANCE',name:'Reliance Industries Limited'},{instrument:'NSE_EQ|INE467B01029',symbol:'TCS',name:'Tata Consultancy Services Limited'}],page:1,hasNext:false}}));
+ await page.route('**/api/instruments/names*',route=>route.fulfill({json:{'NSE_EQ|INE002A01018':{symbol:'RELIANCE',name:'Reliance Industries Limited'},'NSE_EQ|INE467B01029':{symbol:'TCS',name:'Tata Consultancy Services Limited'}}}));
+ await page.getByRole('combobox',{name:'Stock'}).fill('reliance');
+ await page.getByRole('option',{name:'Reliance Industries Limited (RELIANCE)'}).click();
+ await expect(page.getByText('Selected:')).toContainText('Reliance Industries Limited');
+ // Interval tabs: radio group, one indicator that ends up under the chosen tab, keyboard support.
+ const tabs=page.getByRole('radiogroup',{name:'Interval'});
+ await expect(tabs.getByRole('radio',{name:'5 minutes',exact:true})).toBeChecked();
+ await tabs.getByRole('radio',{name:'15 minutes',exact:true}).click();
+ await expect(tabs.getByRole('radio',{name:'15 minutes',exact:true})).toBeChecked();
+ await page.keyboard.press('ArrowRight');
+ await expect(tabs.getByRole('radio',{name:'30 minutes',exact:true})).toBeChecked();
+ await page.keyboard.press('Home');
+ await expect(tabs.getByRole('radio',{name:'1 minute',exact:true})).toBeChecked();
+ await tabs.getByRole('radio',{name:'5 minutes',exact:true}).click();
+ await expect.poll(()=>tabs.evaluate(el=>{const i=el.querySelector('.liquid-tabs-indicator').getBoundingClientRect(),r=el.querySelector('[aria-checked=true]').getBoundingClientRect();return Math.abs(i.left-r.left)<2&&Math.abs(i.width-r.width)<2;})).toBeTruthy();
  await page.getByRole('button',{name:'Load chart'}).click();
  expect(historyRequests[0]).toMatchObject({instrument:'NSE_EQ|INE002A01018',interval:'5m'});
  const terminal=page.getByRole('region',{name:'NSE_EQ|INE002A01018 · 5 minutes'});
@@ -426,7 +450,11 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
   {rank:1,instrument:'NSE_EQ|INE002A01018',score:82.5,close:252000,changeFromPriorClose:.0123,regime:{trend:'TREND_UP',volatility:'NORMAL',adx:31.2},rsi:61.4,relativeVolume:1.8,signals:[{id:'s1',name:'EMA crossover',version:2}],livePricePaise:'252100',candleTimestamp:1765526100000,candles:400,components:[comp('Trend',21.7,30,'TREND_UP, ADX 31.2'),comp('Momentum',18.3,25,'1.40% over 20 candles'),comp('RSI',15,15,'61.4'),comp('Relative volume',12.5,15,'1.80×'),comp('Strategy signals',15,15,'1 of 3')]},
   {rank:2,instrument:'NSE_EQ|INE467B01029',score:20,close:410000,changeFromPriorClose:-.004,regime:{trend:'RANGE',volatility:null,adx:14},rsi:44,relativeVolume:.7,signals:[],livePricePaise:null,candleTimestamp:1765526100000,candles:400,components:[]}]};return route.fulfill({status:202,json:{...scanState,running:true}});});
  await page.getByRole('button',{name:'Scanner',exact:true}).click();
- await page.getByLabel('Instrument keys (one per line)').fill('nse_eq|ine002a01018\nNSE_EQ|INE467B01029, NSE_EQ|INE002A01018');
+ await page.getByRole('combobox',{name:'Add a stock to the scan'}).fill('reliance');
+ await page.getByRole('option',{name:'Reliance Industries Limited (RELIANCE)'}).click();
+ await page.getByRole('combobox',{name:'Add a stock to the scan'}).fill('tata');
+ await page.getByRole('option',{name:'Tata Consultancy Services Limited (TCS)'}).click();
+ await expect(page.getByRole('list',{name:'Selected stocks'})).toContainText('Reliance Industries Limited');
  await page.getByLabel('Scan automatically during market hours').check();
  await page.getByRole('button',{name:'Save scanner settings'}).click();
  await expect.poll(()=>scanConfigs[0]).toEqual({instruments:['NSE_EQ|INE002A01018','NSE_EQ|INE467B01029'],intervalMinutes:15,enabled:true});
@@ -441,11 +469,11 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  const before=historyRequests.length;
  await ranking.getByRole('row').nth(1).getByRole('button',{name:'Chart'}).click();
  await expect(page.locator('main h1')).toHaveText('Trading Terminal');
- await expect(page.getByLabel('Instrument key')).toHaveValue('NSE_EQ|INE002A01018');
+ await expect(page.getByText('Selected:')).toContainText('Reliance Industries Limited');
  await expect.poll(()=>historyRequests.length).toBe(before+1);
  // AI Opportunities: scanner results with an AI explanation that sees only the ranking snapshot.
  await page.getByRole('button',{name:'AI Opportunities',exact:true}).click();
- const card=page.getByRole('article',{name:'NSE_EQ|INE002A01018'});
+ const card=page.getByRole('article').filter({hasText:'#1 of'}).first();
  await expect(card).toContainText('Regimetrend up, normal volatility');
  await expect(card).toContainText('Momentum: 18.3 of 25');
  await expect(card.getByRole('button',{name:'Explain with AI'})).toBeDisabled();
