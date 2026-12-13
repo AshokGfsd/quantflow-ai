@@ -31,6 +31,10 @@ import {ComplianceStore} from '../../packages/compliance/index.mjs';
 import {taxReport,taxCsv,financialYear} from '../../packages/paper-store/tax-export.mjs';
 import {resetPaperAccount,listResets,isArchiveId} from '../../packages/paper-store/reset.mjs';
 import {ConversationStore} from '../../packages/ai-conversations/index.mjs';
+import {Retention} from '../../packages/automation/retention.mjs';
+import {ClusterStore} from '../../packages/cluster/store.mjs';
+import {InstrumentStore} from '../../packages/market-data/instruments.mjs';
+import {UserStore} from '../../packages/users/index.mjs';
 import {currentMode,inRegularSession} from '../../packages/automation/modes.mjs';
 import {UpstoxTokenAutomation} from '../../packages/broker-adapters/token-request.mjs';
 import {fetchHistory} from '../../packages/market-data/history.mjs';
@@ -82,7 +86,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const watcher=automation?new HealthWatcher({broker,ai:aiConnection,market,store,event:automation.event.bind(automation),clock}):null;
  if(automationEnabled){automation?.start();runner?.start();pendingMatcher?.start();watcher?.start();}
  const scanner=broker&&strategyStore?new Scanner({broker,strategies:strategyStore,market,clock}):null;if(automationEnabled)scanner?.start();
- const cluster=new ClusterMonitor({ai:aiConnection??null,clock});if(automationEnabled)cluster.start();
+ const cluster=new ClusterMonitor({ai:aiConnection??null,clock,store:brokerPool?new ClusterStore(brokerPool,{clock}):null});if(automationEnabled)cluster.start();
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
  let loginBusy=false,backtestBusy=false,archiveBusy=false;
  const withArchiveLock=async fn=>{if(archiveBusy)throw Error('Invalid operation: archive transfer busy');archiveBusy=true;try{return await fn();}finally{archiveBusy=false;}};
@@ -90,6 +94,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const archiveScheduler=brokerPool&&broker&&aiConnection?new ArchiveScheduler({pool:brokerPool,broker,ai:aiConnection,withArchiveLock,clock}):null;
  if(automationEnabled)archiveScheduler?.start();
  const audit=brokerPool?new AuditLog({pool:brokerPool,clock}):null;
+ const users=brokerPool?new UserStore(brokerPool,{clock}):null;
  if(automationEnabled&&audit){void audit.prune().catch(()=>{});setInterval(()=>void audit.prune().catch(()=>{}),86400000).unref?.();}
  app.disable('x-powered-by');
  // Upstox token request: the notifier webhook is called by Upstox's servers, so it is registered before the
@@ -111,6 +116,9 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  }
  const schedule=center?new DailySchedule({pool:brokerPool,clock,linked:linkedJobs,handlers:scheduleHandlers({center,broker,store,runner,market,pendingMatcher,candidateRunner,ai:aiConnection,event:automation.event.bind(automation),clock})}):null;
  if(automationEnabled)void schedule?.start().catch(()=>{});
+ // Retention and database storage (§12): daily prune of operational records only.
+ const retention=brokerPool?new Retention({pool:brokerPool,clock,event:automation?automation.event.bind(automation):null}):null;
+ if(automationEnabled)retention?.start();
  app.post('/api/brokers/upstox/token-webhook/:secret',express.json({limit:'8kb',strict:true}),async(req,res)=>{
   res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
   if(!tokens)return res.status(404).json({status:'error'});
@@ -145,6 +153,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
    await sessionStore.clearFailures();const token=randomBytes(32).toString('hex');
    await sessionStore.replace(sessionDigest(token),cookieOptions.maxAge/1000);
    void audit?.security('LOGIN_SUCCEEDED',req);
+   void users?.signedIn().catch(()=>{});
    res.cookie(cookieName,token,cookieOptions).json({authenticated:true});
   }finally{loginBusy=false;}
  });
@@ -163,6 +172,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   req.sessionToken=token;next();
  });
  if(audit)app.use('/api',auditMiddleware(audit));
+ app.get('/api/user',async(req,res)=>{if(!users)return res.status(503).json({error:'Database unavailable'});res.json({...await users.profile(),settings:await users.settings()});});
+ app.post('/api/user/settings',async(req,res)=>{if(!users)return res.status(503).json({error:'Database unavailable'});res.json(await users.update(req.body));});
  app.get('/api/security/events',async(req,res)=>{if(!audit)return res.status(503).json({error:'Database unavailable'});res.json(await audit.securityEvents(200));});
  app.get('/api/audit-log',async(req,res)=>{if(!audit)return res.status(503).json({error:'Database unavailable'});res.json(await audit.entries(200));});
  if(automation){
@@ -192,6 +203,9 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.post('/api/automation/center/start',async(req,res)=>res.json(await center.startAll(fields(req.body,['operations','confirmation']))));
   app.post('/api/automation/center/stop',async(req,res)=>{fields(req.body,[]);res.json(await center.stopAll());});
   // Daily schedule (§29): configurable times on NSE trading days, with run history.
+  app.get('/api/storage',async(req,res)=>res.json(await retention.status()));
+  app.post('/api/storage/retention',async(req,res)=>res.json(await retention.configure(fields(req.body,['rules','quotaGiB']))));
+  app.post('/api/storage/prune',async(req,res)=>{fields(req.body,[]);await retention.prune();res.json(await retention.status());});
   app.get('/api/automation/jobs',async(req,res)=>res.json(await schedule.status()));
   app.post('/api/automation/jobs',async(req,res)=>res.json(await schedule.configure(fields(req.body,['jobs']).jobs)));
   app.post('/api/automation/jobs/run',async(req,res)=>res.json(await schedule.runNow(fields(req.body,['key']).key)));
@@ -217,7 +231,17 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.post('/api/market/watchlists',async(req,res)=>res.json(await watchlists.save(fields(req.body,['id','revision','name','instruments']))));
   app.post('/api/market/watchlists/:id/remove',async(req,res)=>res.json(await watchlists.remove(req.params.id,fields(req.body,['revision']).revision)));
  }
- app.post('/api/market/search',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','searchInstruments',fields(req.body,['query','page'])));});
+ // Broker search first; every result is remembered. When the broker can't answer, the local copy is searched instead.
+ const instruments=brokerPool?new InstrumentStore(brokerPool,{clock}):null;
+ app.post('/api/market/search',async(req,res)=>{
+  const v=fields(req.body,['query','page']);
+  if(broker){
+   try{const r=await broker.access('upstox','searchInstruments',v);await instruments?.remember(r.items).catch(()=>{});return res.json(r);}
+   catch(e){if(!instruments||/^Invalid instrument search/.test(e.message))throw e;}
+  }else if(!instruments)return res.status(503).json({error:'Broker connection unavailable'});
+  res.json({items:await instruments.search(v.query),page:1,hasNext:false,source:'LOCAL_INSTRUMENT_CACHE',note:'The broker search is unavailable, so these come from instruments found in earlier searches.'});
+ });
+ app.get('/api/instruments/names',async(req,res)=>{if(!instruments)return res.json({});const keys=typeof req.query.keys==='string'?req.query.keys.split(',').slice(0,200):[];res.json(await instruments.names(keys));});
  app.post('/api/market/depth',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','depth',fields(req.body,['instrument'])));});
  app.post('/api/market/option-chain',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','optionChain',fields(req.body,['underlying','expiry'])));});
  app.get('/api/market/calendar',(req,res)=>res.json(calendar?calendar.status():{...calendarSnapshot(nseCalendar,clock()),lastSyncError:null}));
@@ -274,6 +298,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.get('/api/ai/pairing-audit',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.pairingAudit());});
  app.get('/api/ml/core-model',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.status());});
  app.post('/api/ml/core-model/sync',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.sync(fields(req.body,['confirmation']).confirmation));});
+ app.get('/api/ml/core-model/registry',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.registry());});
+ app.post('/api/ml/core-model/activate',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});const v=fields(req.body,['id','confirmation']);res.json(await coreModel.activate(v.id,v.confirmation));});
  app.post('/api/ml/core-model/remove',async(req,res)=>{fields(req.body,[]);if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.remove());});
  app.post('/api/ml/core-predict',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.predict(fields(req.body,['provider','instrument','interval','from','to'])));});
  app.get('/api/ai/ml/candidate-status',async(req,res)=>res.json(candidateRunner?.status()??{available:false,enabled:false,policy:null,busy:false,last:null,executionAllowed:false}));

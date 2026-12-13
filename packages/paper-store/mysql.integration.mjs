@@ -13,6 +13,9 @@ import {DailySchedule} from '../automation/schedule.mjs';
 import {TelegramService,TEST_MESSAGE} from '../automation/telegram-setup.mjs';
 import {ConversationStore} from '../ai-conversations/index.mjs';
 import {AiConnection} from '../ai-client/remote.mjs';
+import {Retention} from '../automation/retention.mjs';
+import {ClusterStore} from '../cluster/store.mjs';
+import {InstrumentStore} from '../market-data/instruments.mjs';
 import {TradingCalendar} from '../market-data/calendar.mjs';
 const pool=createPaperPool();
 const limits={maxOrderValue:100000n,maxPositionQuantity:100n,maxQuoteAgeMs:100};
@@ -336,4 +339,57 @@ test('AI key rotation saves the new key before confirming and survives a failed 
  await ai.disconnect();
  assert.equal((await ai.pairingAudit()).paired,false);
  await assert.rejects(ai.rotate(),/AI not paired/);
+});
+test('retention prunes old operational records only and warns near the quota',async()=>{
+ await pool.query('DELETE FROM data_retention');
+ const now=Date.now(),events=[];
+ const retention=new Retention({pool,clock:()=>now,event:async(kind,message,id)=>events.push([kind,id])});
+ const old='rt-old-'+randomUUID(),fresh='rt-new-'+randomUUID();
+ await pool.execute("INSERT INTO automation_events (event_id,kind,message,created_at) VALUES (?,?,?,CURRENT_TIMESTAMP(3) - INTERVAL 200 DAY),(?,?,?,CURRENT_TIMESTAMP(3))",[old,'PAPER_FILL','old',fresh,'PAPER_FILL','new']);
+ await pool.execute("INSERT INTO telegram_delivery (event_id,state) VALUES (?, 'SENT')",[old]);
+ await pool.execute('INSERT INTO news_articles (id,instrument,heading,summary,url,published_ms,retrieved_ms) VALUES (?,?,?,?,?,?,?),(?,?,?,?,?,?,?)',['a'.repeat(64),'NSE_EQ|X','h','s','https://e.x',String(now-100*86400000),String(now),'b'.repeat(64),'NSE_EQ|X','h','s','https://e.x',String(now-86400000),String(now)]);
+ const first=await retention.prune();
+ assert.ok(first.removed.automation_events>=1&&first.removed.news>=1);
+ const [[ev]]=await pool.query('SELECT COUNT(*) AS n FROM automation_events WHERE event_id IN (?,?)',[old,fresh]);assert.equal(Number(ev.n),1,'the 200-day-old notification is gone, the new one stays');
+ const [[nw]]=await pool.query("SELECT COUNT(*) AS n FROM news_articles WHERE id IN (?,?)",['a'.repeat(64),'b'.repeat(64)]);assert.equal(Number(nw.n),1);
+ await assert.rejects(retention.configure({rules:[{key:'news',days:2}],quotaGiB:null}),/7 to 3650 days/);
+ const set=await retention.configure({rules:[{key:'news',days:365}],quotaGiB:1});
+ assert.equal(set.rules.find(r=>r.key==='news').days,365);assert.equal(set.quotaGiB,1);
+ assert.ok(set.usage.totalBytes>0&&set.usage.tables.length>0);
+ await pool.execute("UPDATE data_retention SET days=1 WHERE setting_key='quota_gib'");
+ const [[{bytes}]]=await pool.query('SELECT SUM(DATA_LENGTH+INDEX_LENGTH) AS bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()');
+ if(Number(bytes)>=0.8*1024**3){await retention.prune();assert.equal(events[0][0],'DATABASE_QUOTA_NEAR');}
+ await pool.query('DELETE FROM data_retention');
+});
+test('node health and backup records persist with availability over time',async()=>{
+ await pool.query('DELETE FROM service_health');await pool.query('DELETE FROM server_nodes');await pool.query('DELETE FROM backup_records');
+ let t=Date.parse('2026-12-14T10:00:00Z');const store=new ClusterStore(pool,{clock:()=>t});
+ for(let i=0;i<10;i++){await store.record('ai',{at:t-i*30000,ok:i!==3,latencyMs:i!==3?40+i:null,state:i!==3?'HEALTHY':'DEGRADED',detail:i===3?'timeout':null,status:{version:{gatewayCommit:'x'},cpu:{percent:5}}});}
+ await store.record('core',{at:t,ok:true,state:'HEALTHY',status:{version:{coreCommit:'y'}}});
+ const a=await store.availability('ai');
+ assert.deepEqual([a.day.checks,a.day.availability],[10,0.9]);
+ assert.equal(a.day.p50LatencyMs,45);
+ const nodes=await store.nodes();
+ assert.deepEqual(nodes.map(n=>[n.node,n.state]),[['ai','HEALTHY'],['core','HEALTHY']]);
+ assert.equal(nodes[0].lastSeenAt,t);assert.equal(nodes[0].info.cpu.percent,5);
+ await store.record('ai',{at:t+30000,ok:false,state:'UNREACHABLE',detail:'down'});
+ assert.equal((await store.nodes())[0].lastSeenAt,t,'a failed heartbeat keeps the last time it was seen');
+ let b=await store.backups();assert.deepEqual([b.records.length,b.overdue],[0,true]);
+ await pool.execute("INSERT INTO backup_records (kind,action,file_name,size_bytes,sha256,created_at) VALUES ('CORE','BACKUP','q.age',100,?,FROM_UNIXTIME(?))",['a'.repeat(64),Math.floor(t/1000)-86400]);
+ b=await store.backups();assert.deepEqual([b.records[0].fileName,b.overdue],['q.age',false]);
+ t+=8*86400000;store.prunedAt=0;await store.record('core',{at:t,ok:true,state:'HEALTHY'});
+ assert.equal((await store.availability('ai')).week.checks,0,'heartbeats older than 7 days are removed');
+ assert.equal((await store.backups()).overdue,true,'no backup for over a week');
+});
+test('instruments seen in broker searches are kept and searchable locally',async()=>{
+ await pool.query('DELETE FROM instruments');
+ let t=1000;const store=new InstrumentStore(pool,{clock:()=>t});
+ await store.remember([{instrument:'NSE_EQ|INE002A01018',symbol:'RELIANCE',name:'Reliance Industries Limited'},{instrument:'bad',symbol:'X'},{instrument:'NSE_EQ|INE467B01029',symbol:'TCS',name:'Tata Consultancy Services Limited'}]);
+ t=2000;await store.remember([{instrument:'NSE_EQ|INE002A01018',symbol:'RELIANCE',name:'Reliance Industries Ltd'}]);
+ assert.equal(await store.count(),2);
+ assert.deepEqual((await store.search('rel')).map(r=>[r.symbol,r.name,r.lastSeenAt]),[['RELIANCE','Reliance Industries Ltd',2000]]);
+ assert.deepEqual((await store.search('consultancy')).map(r=>r.symbol),['TCS'],'matches a word in the name');
+ assert.deepEqual(await store.search('%_'),[],'wildcards are literal');
+ await assert.rejects(store.search('a'),/Invalid instrument search/);
+ assert.deepEqual(await store.names(['NSE_EQ|INE467B01029','junk']),{'NSE_EQ|INE467B01029':{symbol:'TCS',name:'Tata Consultancy Services Limited'}});
 });

@@ -42,13 +42,49 @@ export class CoreModelStore {
     if (confirmation !== 'INSTALL_APPROVED_RESEARCH_MODEL_ON_CORE') throw Error('Invalid model install confirmation');
     if (!this.ai) throw Error('Invalid operation: AI server not configured');
     const v = verifyExport(await this.ai.mlExport());
-    await this.pool.execute('INSERT INTO core_ml_models(id, model_id, model_sha256, model_text, metadata) VALUES (1,?,?,?,?) ON DUPLICATE KEY UPDATE model_id=VALUES(model_id), model_sha256=VALUES(model_sha256), model_text=VALUES(model_text), metadata=VALUES(metadata), installed_at=CURRENT_TIMESTAMP(3)', [v.modelId, v.modelSha256, v.modelText, JSON.stringify(v.metadata)]);
+    await this.install(v);
+    return this.status();
+  }
+
+  // Installs a verified model as the active one and records it in the registry. Earlier models
+  // stay in the registry (the newest 10) so one can be made active again without the AI server.
+  async install(v) {
+    const c = await this.pool.getConnection();
+    try {
+      await c.beginTransaction();
+      await c.execute('INSERT INTO core_ml_models(id, model_id, model_sha256, model_text, metadata) VALUES (1,?,?,?,?) ON DUPLICATE KEY UPDATE model_id=VALUES(model_id), model_sha256=VALUES(model_sha256), model_text=VALUES(model_text), metadata=VALUES(metadata), installed_at=CURRENT_TIMESTAMP(3)', [v.modelId, v.modelSha256, v.modelText, JSON.stringify(v.metadata)]);
+      await c.execute("UPDATE core_ml_model_registry SET status='REPLACED' WHERE status='ACTIVE' AND model_sha256<>?", [v.modelSha256]);
+      await c.execute("INSERT INTO core_ml_model_registry (model_id, model_sha256, model_text, metadata, status) VALUES (?,?,?,?,'ACTIVE') ON DUPLICATE KEY UPDATE status='ACTIVE'", [v.modelId, v.modelSha256, v.modelText, JSON.stringify(v.metadata)]);
+      await c.execute("DELETE FROM core_ml_model_registry WHERE status<>'ACTIVE' AND id NOT IN (SELECT id FROM (SELECT id FROM core_ml_model_registry WHERE status<>'ACTIVE' ORDER BY id DESC LIMIT 10) keep)");
+      await c.commit();
+    } catch (e) { await c.rollback(); throw e; } finally { c.release(); }
     this.cache = null;
+  }
+
+  async registry() {
+    const [rows] = await this.pool.query('SELECT id, model_id, model_sha256, metadata, status, installed_at, changed_at FROM core_ml_model_registry ORDER BY id DESC');
+    return rows.map(r => {
+      const m = parse(r.metadata);
+      return {id: Number(r.id), modelId: r.model_id, modelSha256: r.model_sha256, status: r.status, installedAt: new Date(r.installed_at).toISOString(), changedAt: new Date(r.changed_at).toISOString(),
+        series: m.series ?? null, trainingDatasetEndTimestamp: m.trainingDatasetEndTimestamp ?? null, metrics: m.metrics ?? m.test ?? null};
+    });
+  }
+
+  // Makes an earlier registry entry active again, after checking its hash and that it parses.
+  async activate(id, confirmation) {
+    if (confirmation !== 'INSTALL_APPROVED_RESEARCH_MODEL_ON_CORE') throw Error('Invalid model install confirmation');
+    if (!Number.isSafeInteger(id) || id < 1) throw Error('Invalid model registry entry');
+    const [[r]] = await this.pool.query('SELECT model_id, model_sha256, model_text, metadata FROM core_ml_model_registry WHERE id=?', [id]);
+    if (!r) throw Error('Invalid model registry entry');
+    if (createHash('sha256').update(r.model_text).digest('hex') !== r.model_sha256) throw Error('Invalid operation: stored model integrity failed');
+    parseLightGBM(r.model_text, RESEARCH_FEATURES);
+    await this.install({modelId: r.model_id, modelSha256: r.model_sha256, modelText: r.model_text, metadata: parse(r.metadata)});
     return this.status();
   }
 
   async remove() {
     await this.pool.execute('DELETE FROM core_ml_models WHERE id=1');
+    await this.pool.execute("UPDATE core_ml_model_registry SET status='REMOVED' WHERE status='ACTIVE'");
     this.cache = null;
     return this.status();
   }

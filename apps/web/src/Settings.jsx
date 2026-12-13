@@ -1,3 +1,4 @@
+import StorageSettings from './StorageSettings.jsx';
 import TelegramSetup from './TelegramSetup.jsx';
 import React, {useEffect, useState} from 'react';
 import {ThemePicker} from './TerminalShell.jsx';
@@ -20,11 +21,11 @@ export function riskValue(v, kind) {
 
 // One place for preferences and a summary of how the account is configured, with links to where each is changed.
 export default function Settings({api, theme, onTheme, account, onNavigate, onAccountChanged}) {
-  const [health, setHealth] = useState(null), [risk, setRisk] = useState(undefined), [cluster, setCluster] = useState(null);
+  const [user, setUser] = useState(null), [health, setHealth] = useState(null), [risk, setRisk] = useState(undefined), [cluster, setCluster] = useState(null);
   useEffect(() => {
     let alive = true;
     const set = (fn, path) => api(path).then(v => alive && fn(v)).catch(() => alive && fn(false));
-    set(setHealth, 'health'); set(setCluster, 'cluster');
+    set(setHealth, 'health'); set(setUser, 'user'); set(setCluster, 'cluster');
     if (account) set(v => setRisk(v ? v.limits : false), 'paper/risk');
     return () => { alive = false; };
   }, [account]);
@@ -53,8 +54,10 @@ export default function Settings({api, theme, onTheme, account, onNavigate, onAc
       <TelegramSetup api={api}/>
       {go('Automation')}
     </section>
+    <StorageSettings api={api}/>
     <section aria-labelledby="settings-security"><h2 id="settings-security">Sign-in and security</h2>
       <div className="table-scroll"><table aria-label="Security settings"><tbody>
+        <tr><td>Owner account</td><td>{user ? `Created ${new Date(user.createdAt).toLocaleDateString('en-IN', {timeZone: 'Asia/Kolkata'})}; last sign-in ${user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short'}) + ' IST' : 'not recorded yet'}` : '…'}</td></tr>
         <tr><td>Authenticator code at sign-in</td><td>{health === null ? '…' : health?.totpRequired ? 'Required' : 'Not required'}</td></tr>
         <tr><td>Password</td><td>Set at install as a hash (<code>QF_PASSWORD_HASH</code>); change it on the Core server and restart.</td></tr>
         <tr><td>Session</td><td>Ends when you sign out or it expires; signing in again does not change paper state.</td></tr>

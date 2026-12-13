@@ -168,3 +168,11 @@ test('saved AI conversations stay on Core and can be deleted',async()=>{
  assert.equal((await request('/api/ai/conversations/'+turn.body.conversationId+'/remove','POST',{})).status,200);
  assert.deepEqual((await request('/api/ai/conversations')).body,[]);
 });
+test('the owner account and its interface settings are kept on Core',async()=>{
+ const login=await request('/api/login','POST',{password},null);cookie=login.cookie.split(';')[0];
+ const user=(await request('/api/user')).body;
+ assert.equal(user.id,'owner');assert.ok(user.lastLoginAt>0,'sign-in time recorded');
+ assert.deepEqual((await request('/api/user/settings','POST',{theme:'light',saveConversations:true})).body,{saveConversations:true,theme:'light'});
+ assert.equal((await request('/api/user/settings','POST',{passwordHash:'x'})).status,400);
+ assert.deepEqual((await request('/api/user')).body.settings,{saveConversations:true,theme:'light'});
+});
