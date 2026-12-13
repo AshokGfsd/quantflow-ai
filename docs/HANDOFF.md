@@ -13,12 +13,14 @@ Everything through the RangeMap signals (#63) and the Redis restart test (#64) i
 | #65 | Redis outage through the whole API: readiness 503, sessions refused, recovery without restart | all jobs passed |
 | #66 | Clear 503 when the research or sentiment worker is not running, with the command to enable it | all jobs passed |
 | #67 | AI-server outage, broker outage, MySQL lost mid-order, and Core/MySQL container crash tests (stacked on #65) | all jobs passed after the crash test was fixed to kill the process directly |
+| #69 | Upstox audit against the official docs, plus a check at Authorize that reports `UDAPI100068` with the exact redirect URL to register | see the PR |
 | #68 | Corporate-action jump warning in backtests, Upstox MCP card text, `DECISIONS.md` | see the PR |
 
 Merge #65 before #67.
 
 ## What needs the owner
 
+0. **Upstox login (`UDAPI100068`):** the saved key is now a 36-character value and our request matches the official documentation, but Upstox still refuses the key and redirect URL as a pair (reproduced from the server). In the Upstox developer console, open the app that owns the saved key (starts `6b0e`) and register exactly `https://4000-agrf3ejdynnfk2agjd45ouh65y.instabox.tech/api/brokers/upstox/callback`. Details in [UPSTOX_AUDIT.md](UPSTOX_AUDIT.md) (on PR #69).
 1. On the AI server run `./deploy.sh research-enable` so ML Research stops answering 503 (the worker is an opt-in profile). It cannot be confirmed from here.
 2. Revoke the Instabox key that was pasted into an earlier chat.
 3. Turn on the sign-in authenticator code, connect Upstox, set up Telegram.

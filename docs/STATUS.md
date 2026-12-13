@@ -101,6 +101,10 @@ The user's actual AI host failed after updating to 96b5230 with `PermissionError
 
 [RECOVERY_TESTS.md](RECOVERY_TESTS.md) lists what is tested and what is not. Merged: Redis restart at the session layer (#64). Open for approval: Redis through the whole API (#65), AI-server and broker outage, mid-order MySQL loss and container crash recovery (#67). See [HANDOFF.md](HANDOFF.md) for the current open pull requests and what needs the owner.
 
+## Upstox integration audit
+
+[UPSTOX_AUDIT.md](UPSTOX_AUDIT.md) (PR #69, not yet merged) compares the integration with the official Upstox documentation. Our endpoints, parameters, encoding and token exchange match. The live login is not verified: Upstox still answers `UDAPI100068` for the saved key and redirect URL.
+
 ## Security review
 
 [SECURITY_REVIEW.md](SECURITY_REVIEW.md) records the final security review (QF-121): the checks run, the finding that was fixed, accepted risks, and what the review cannot show.
