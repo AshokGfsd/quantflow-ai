@@ -201,7 +201,7 @@ export class FeedStore{
  // Reads every enabled feed (or one) and stores new items. One failing feed does not stop the others.
  async refresh(id=null){
   if(id!==null&&(typeof id!=='string'||!/^[0-9a-f]{32}$/.test(id)))throw Error('Invalid feed');
-  const [feeds]=await this.pool.execute(id?'SELECT * FROM news_feeds WHERE id=?':'SELECT * FROM news_feeds WHERE enabled=TRUE',id?[id]:[]);
+  const [feeds]=await this.pool.execute(id?'SELECT * FROM news_feeds WHERE id=?':'SELECT * FROM news_feeds WHERE enabled=TRUE ORDER BY created_at,id',id?[id]:[]);
   if(id&&!feeds.length)throw Error('Invalid feed: not found');
   const index=await this.relevanceIndex(),results=[];
   for(const f of feeds){

@@ -408,7 +408,7 @@ test('news feeds store scored, language-tagged items and keep Tamil out of senti
  await assert.rejects(feeds.add({name:'Again',url:'https://en.example.com/rss',language:'en',kind:'NEWS'}),/already added/);
  assert.equal(listed.feeds.length,3);
  const r=await feeds.refresh(null);
- assert.deepEqual(r.results.map(x=>[x.name,x.items,x.error]),[['English',1,null],['Tamil',1,null],['Missing',0,'Feed answered HTTP 404']]);
+ assert.deepEqual(r.results.map(x=>[x.name,x.items,x.error]).sort(),[['English',1,null],['Missing',0,'Feed answered HTTP 404'],['Tamil',1,null]],'feeds added in the same millisecond have no fixed order');
  assert.equal(r.feeds.find(f=>f.name==='Missing').lastError,'Feed answered HTTP 404');
  const news=new NewsStore(pool,null,()=>now),rows=(await news.list()).filter(a=>a.source==='FEED');
  const en=rows.find(a=>a.url==='https://en.example.com/a'),ta=rows.find(a=>a.url==='https://ta.example.com/b');
