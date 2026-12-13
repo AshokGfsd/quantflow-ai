@@ -3,7 +3,7 @@ import CoreModel from './CoreModel.jsx';
 import CandidateTraining from './CandidateTraining.jsx';
 import React,{useEffect,useState} from 'react';
 export default function MLResearch({api}){
- const [archive,setArchive]=useState(null),[status,setStatus]=useState(null),[series,setSeries]=useState(''),[jobId,setJobId]=useState(''),[review,setReview]=useState(''),[prediction,setPrediction]=useState(null),[monitor,setMonitor]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [archive,setArchive]=useState(null),[status,setStatus]=useState(null),[series,setSeries]=useState(''),[jobId,setJobId]=useState(''),[review,setReview]=useState(''),[prediction,setPrediction]=useState(null),[monitor,setMonitor]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[checks,setChecks]=useState(null);
  async function run(fn){setBusy(true);setError('');try{await fn();}catch(e){setError(e.message);}finally{setBusy(false);}}
  async function refresh(){const s=await api('ai/ml/status');setStatus(s);setMonitor(s.monitoring??null);}
  // Worker and archive are checked on their own so one failure does not hide the other, and each says which it was.
