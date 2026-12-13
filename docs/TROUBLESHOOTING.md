@@ -24,6 +24,7 @@ Each entry is a symptom the code produces, what it means and what to check. Serv
 | Symptom | Meaning | Check |
 | --- | --- | --- |
 | "AI gateway unavailable or rejected request" | Core collapses every non-OK gateway answer into this one message. The cause may be a network failure, a bad signature, a busy worker or a refused path. | The gateway log shows the real status. `bash deploy.sh verify-ai --public-origin https://YOUR-AI-HOST`. |
+| ML Research shows "Worker: Unavailable", or News sentiment cannot run | The research and sentiment workers are optional services. They are not started by the installer's default install, and they never run together (memory). The dashboard now says "the research worker is not running on the AI server" when nothing is listening. | On the AI server run `./deploy.sh research-enable` (or `sentiment-enable`). `docker compose -f docker-compose.ai.yml --profile research ps` should show `research` healthy. Model Manager's "Research worker: idle" is only the gateway's job lane. |
 | 429 "AI worker busy" | The lane is full (at most 4 jobs wait per lane). | Retry later. See `AI_GATEWAY.md`. |
 | Signed requests refused after a clock change | The signature window is short and nonces are single use. | Fix the clock on both servers. |
 | An update fails with "history" refused | The AI server is older than Core. | Update the AI server first. |
