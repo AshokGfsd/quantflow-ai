@@ -23,6 +23,7 @@ const read=async()=>{now+=2000;return svc.access('upstox','historical',{});};   
 after(async()=>{await pool.execute("DELETE FROM broker_analytics_tokens WHERE provider='upstox'").catch(()=>{});await pool.end().catch(()=>{});});
 
 test('a broker outage is reported, never loses the stored token, and reads work again when it ends',async()=>{
+ await pool.execute("UPDATE broker_connections SET encrypted_token=NULL,token_expiry_ms=NULL WHERE provider='upstox'");   // a login token left by an earlier test would be used before the analytics token
  await pool.execute("DELETE FROM broker_analytics_tokens WHERE provider='upstox'");
  await svc.setAnalyticsToken('analytics-token-'+'x'.repeat(30),'2027-06-30');
  const stored=Number((await tokenRow()).expires_ms);assert.ok(stored>now);
@@ -49,6 +50,7 @@ test('a broker outage is reported, never loses the stored token, and reads work 
 });
 
 test('requests are limited to one a second, so an outage cannot be turned into a request storm',async()=>{
+ await pool.execute("UPDATE broker_connections SET encrypted_token=NULL,token_expiry_ms=NULL WHERE provider='upstox'");   // a login token left by an earlier test would be used before the analytics token
  await pool.execute("DELETE FROM broker_analytics_tokens WHERE provider='upstox'");
  await svc.setAnalyticsToken('analytics-token-'+'y'.repeat(30),'2027-06-30');
  mode='network';calls.length=0;
