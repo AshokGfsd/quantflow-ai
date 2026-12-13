@@ -101,8 +101,10 @@ The UI redesign brief (liquid glass design system for every page) is a multi-wee
 | --- | --- |
 | Design tokens and Smoked glass theme (`glass.css`, Settings > Appearance) | Implemented; contrast unit test passes; browser check added, runs in CI only |
 | `docs/DESIGN-SYSTEM.md` | Written |
-| Glass component library and spring motion | Pending |
+| Glass components: GlassSurface, LiquidTabs, LiquidCopy (`apps/web/src/glass/`) | Implemented in PR; unit tests and local render pass; browser checks run in CI |
+| More glass components and spring motion | Pending |
 | Page-by-page redesign | Pending |
 | zerowing.in PRISM and OPTIC analysis | Partly: PRISM page read as text only; interaction behaviour not assessed; OPTIC not read |
 | Screenshots and Core Web Vitals | Pending (no measurements taken) |
-| `UI-UX-AUDIT.md`, `INTERACTION-GUIDELINES.md`, `UI-UX-TEST-REPORT.md` | Pending |
+| `UI-UX-TEST-REPORT.md` | Written (what ran, what did not) |
+| `UI-UX-AUDIT.md`, `INTERACTION-GUIDELINES.md` | Pending |

@@ -37,6 +37,10 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByText(/MANUAL_SIMULATION/)).toBeVisible();
  await page.getByRole('button',{name:'Portfolio',exact:true}).click();
  await expect(page.getByText('₹980.00',{exact:true})).toBeVisible();
+ // Glass metric cards follow the pointer through CSS variables, not React state.
+ const metric=page.locator('.metrics .glass-surface').first();
+ await metric.hover();
+ await expect.poll(()=>metric.evaluate(el=>el.style.getPropertyValue('--gx'))).toMatch(/px$/);
  await expect(page.getByText('BROWSER_TEST',{exact:true})).toBeVisible();
  await page.reload();
  await expect(page.getByText('₹980.00',{exact:true})).toBeVisible();
@@ -405,6 +409,17 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('combobox',{name:'Stock'}).fill('reliance');
  await page.getByRole('option',{name:'Reliance Industries Limited (RELIANCE)'}).click();
  await expect(page.getByText('Selected:')).toContainText('Reliance Industries Limited');
+ // Interval tabs: radio group, one indicator that ends up under the chosen tab, keyboard support.
+ const tabs=page.getByRole('radiogroup',{name:'Interval'});
+ await expect(tabs.getByRole('radio',{name:'5 minutes',exact:true})).toBeChecked();
+ await tabs.getByRole('radio',{name:'15 minutes',exact:true}).click();
+ await expect(tabs.getByRole('radio',{name:'15 minutes',exact:true})).toBeChecked();
+ await page.keyboard.press('ArrowRight');
+ await expect(tabs.getByRole('radio',{name:'30 minutes',exact:true})).toBeChecked();
+ await page.keyboard.press('Home');
+ await expect(tabs.getByRole('radio',{name:'1 minute',exact:true})).toBeChecked();
+ await tabs.getByRole('radio',{name:'5 minutes',exact:true}).click();
+ await expect.poll(()=>tabs.evaluate(el=>{const i=el.querySelector('.liquid-tabs-indicator').getBoundingClientRect(),r=el.querySelector('[aria-checked=true]').getBoundingClientRect();return Math.abs(i.left-r.left)<2&&Math.abs(i.width-r.width)<2;})).toBeTruthy();
  await page.getByRole('button',{name:'Load chart'}).click();
  expect(historyRequests[0]).toMatchObject({instrument:'NSE_EQ|INE002A01018',interval:'5m'});
  const terminal=page.getByRole('region',{name:'NSE_EQ|INE002A01018 · 5 minutes'});
