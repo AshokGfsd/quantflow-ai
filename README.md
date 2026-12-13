@@ -14,7 +14,7 @@ bash deploy.sh
 
 Select Trading Core on server 1 and AI Intelligence on server 2. The installer keeps database and model services private and binds the gateway ports to loopback. Configure and verify HTTPS forwarding through your hosting provider before public exposure. Do not expose MySQL, Redis or Ollama.
 
-See [installation](docs/INSTALLATION.md), [secure AI pairing](docs/AI_PAIRING.md), [broker setup](docs/BROKER_SETUP.md) and [encrypted backup/restore](docs/BACKUP_RESTORE.md).
+See [installation](docs/INSTALLATION.md), [secure AI pairing](docs/AI_PAIRING.md), [broker setup](docs/BROKER_SETUP.md) and [encrypted backup/restore](docs/BACKUP_RESTORE.md). Every setting the installer writes is explained in [`.env.example`](.env.example). Before changing code, read [AGENTS.md](AGENTS.md) for the safety rules, commands and conventions.
 
 ## Implemented scope
 

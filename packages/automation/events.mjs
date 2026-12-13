@@ -23,7 +23,10 @@ export const EVENT_CATALOG = Object.freeze({
   COMPLIANCE_CHANGED: 'QuantFlow: compliance settings changed and need your review.',
   BROKER_TOKEN_REQUESTED: 'QuantFlow: Upstox login requested. Approve it in the Upstox app or WhatsApp.',
   BROKER_AUTHORIZED: 'QuantFlow: Upstox authorized for today.',
-  ANALYTICS_TOKEN_EXPIRING: 'QuantFlow: the Upstox analytics token expires soon.'
+  ANALYTICS_TOKEN_EXPIRING: 'QuantFlow: the Upstox analytics token expires soon.',
+  AUTOMATION_STARTED: 'QuantFlow: paper automation started with Start All. Live execution stays locked.',
+  AUTOMATION_STOPPED: 'QuantFlow: paper automation stopped with Stop All.',
+  AUTOMATION_CHECKS_FAILED: 'QuantFlow: the morning automation checks found a problem. Open Automation for details.'
 });
 
 export const TELEGRAM_KINDS = Object.freeze(Object.keys(EVENT_CATALOG));
