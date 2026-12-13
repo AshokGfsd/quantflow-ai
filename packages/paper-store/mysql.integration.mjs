@@ -6,7 +6,7 @@ import {migratePaper,verifySchema,migrationNames} from './migrate.mjs';
 import {MysqlPaperStore} from './index.mjs';
 import {ComplianceStore,DEFAULT_COMPLIANCE} from '../compliance/index.mjs';
 import {UpstoxTokenAutomation} from '../broker-adapters/token-request.mjs';
-import {seal,unseal} from '../broker-adapters/service.mjs';
+import {seal,unseal,BrokerService} from '../broker-adapters/service.mjs';
 const pool=createPaperPool();
 const limits={maxOrderValue:100000n,maxPositionQuantity:100n,maxQuoteAgeMs:100};
 const now=10000, store=new MysqlPaperStore(pool,{clock:()=>now});
@@ -170,5 +170,31 @@ test('Upstox token request: secret webhook, outstanding request, same app and sa
  await assert.rejects(t.acceptWebhook(secret,payload),/no outstanding token request/,'a delivered request cannot be replayed');
  await t.request();profileUser='U999';await assert.rejects(t.acceptWebhook(secret,{...payload,user_id:'U999'}),/different Upstox user/,'a later token must be for the same user');
  const rotated=await t.configure({enabled:false,requestTime:'08:45',rotate:true});assert.notEqual(rotated.notifierUrl,s.notifierUrl);assert.equal(rotated.pending,false);
+});
+test('Upstox analytics token: market data without a daily login, never for account data, rejected tokens marked',async()=>{
+ const key=Buffer.alloc(32,9),configId=randomUUID();let now=Date.parse('2026-12-14T10:00:00+05:30');
+ await pool.query('DELETE FROM broker_token_automation');await pool.query('DELETE FROM broker_analytics_tokens');await pool.query('DELETE FROM broker_oauth');await pool.query('DELETE FROM broker_connections');
+ await pool.execute("INSERT INTO broker_connections (provider,config_id,encrypted_config) VALUES ('upstox',?,?)",[configId,seal({apiKey:'k',apiSecret:'s'},key,'upstox:config:'+configId)]);
+ const used=[];let reject=false;
+ const adapter={headers:(c,t)=>({Authorization:'Bearer '+t}),request:async(path,opts)=>{used.push([path,opts.headers.Authorization]);if(opts.headers.Authorization==='Bearer not-accepted-token-xxxx')throw Object.assign(Error('Broker authorization unavailable'),{brokerStatus:401});return {status:'success',data:[]};},
+  historical:async(config,token)=>{if(reject){reject=false;throw Object.assign(Error('Broker authorization unavailable'),{brokerStatus:401});}used.push(['historical',token]);return {candles:[]};},read:async(config,token,res)=>{used.push([res,token]);return {};}};
+ const b=new BrokerService({pool,key,origin:'https://core.example.test',sessionStore:{valid:async()=>true},clock:()=>now,adapterFactory:()=>adapter});
+ let s=(await b.status()).find(x=>x.provider==='upstox');assert.deepEqual([s.authorized,s.dataAuthorized,s.analytics.configured],[false,false,false]);
+ await assert.rejects(b.access('upstox','historical',{}),/authorization required/);
+ await assert.rejects(b.setAnalyticsToken('analytics-token-1234567890','2026-12-14'),/expiry/);
+ await assert.rejects(b.setAnalyticsToken('analytics-token-1234567890','2028-01-01'),/within a year/);
+ await assert.rejects(b.setAnalyticsToken('not-accepted-token-xxxx','2027-12-01'),/did not accept/);
+ s=(await b.setAnalyticsToken('analytics-token-1234567890','2027-12-01')).find(x=>x.provider==='upstox');
+ assert.deepEqual([s.authorized,s.dataAuthorized,s.analytics.valid,s.analytics.expiresAt],[false,true,true,'2027-11-30T22:00:00.000Z']);
+ now+=1500;await b.access('upstox','historical',{});assert.deepEqual(used.at(-1),['historical','analytics-token-1234567890']);
+ now+=1500;await assert.rejects(b.access('upstox','positions'),/authorization required/,'account data needs the daily login');
+ assert.equal((await b.marketFeedAuthorization().catch(e=>e)).message,'Invalid broker feed authorization','the feed is authorized with the analytics token (fake reply has no URL)');
+ assert.deepEqual(used.at(-1),['/v3/feed/market-data-feed/authorize','Bearer analytics-token-1234567890']);
+ await pool.execute("UPDATE broker_connections SET encrypted_token=?,token_expiry_ms=? WHERE provider='upstox'",[seal('login-token',key,'upstox:token:'+configId),String(now+3600000)]);
+ now+=1500;await b.access('upstox','historical',{});assert.deepEqual(used.at(-1),['historical','login-token'],'the daily login is preferred');
+ await pool.execute("UPDATE broker_connections SET encrypted_token=NULL,token_expiry_ms=NULL WHERE provider='upstox'");
+ reject=true;now+=1500;await assert.rejects(b.access('upstox','historical',{}),/authorization unavailable/);
+ s=(await b.status()).find(x=>x.provider==='upstox');assert.deepEqual([s.dataAuthorized,s.analytics.valid,s.analytics.lastError],[false,false,'Upstox rejected the analytics token; generate a new one']);
+ s=(await b.removeAnalyticsToken()).find(x=>x.provider==='upstox');assert.equal(s.analytics.configured,false);
 });
 

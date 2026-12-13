@@ -315,6 +315,18 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(tokenCard).toContainText('Waiting for your approval');
  const webhook=await page.request.post(base+'/api/brokers/upstox/token-webhook/'+'0'.repeat(64),{data:{message_type:'access_token'}});
  expect([400,404]).toContain(webhook.status());
+ // Analytics token card: the save is mocked; the reply carries the new status.
+ const analyticsSaves=[];
+ await page.route('**/api/brokers/upstox/analytics-token',route=>{analyticsSaves.push(route.request().postDataJSON());return route.fulfill({json:[{provider:'upstox',configured:true,authorized:false,dataAuthorized:true,analytics:{configured:true,valid:true,expiresAt:'2027-11-30T22:00:00.000Z',lastError:null}},{provider:'zerodha',configured:false,authorized:false,dataAuthorized:false}]});});
+ const analyticsCard=page.getByRole('region',{name:'Upstox analytics token'});
+ await expect(analyticsCard).toContainText('Not added');
+ await analyticsCard.getByLabel('Analytics token').fill('eyJ-example-analytics-token-value');
+ await analyticsCard.getByLabel('Expires on (as shown by Upstox)').fill('2027-12-01');
+ await analyticsCard.getByRole('button',{name:'Add analytics token'}).click();
+ await expect(analyticsCard.getByRole('status')).toHaveText('Analytics token checked with Upstox and saved.');
+ await expect(analyticsCard).toContainText('Market data nowAnalytics token');
+ expect(analyticsSaves).toEqual([{token:'eyJ-example-analytics-token-value',expiresOn:'2027-12-01'}]);
+ await expect(analyticsCard.getByLabel('Analytics token')).toHaveValue('');
  for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
  await page.setViewportSize({width:1440,height:900});
  // Trading Terminal: authorized history and a live quote, both mocked here.

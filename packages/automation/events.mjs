@@ -22,7 +22,8 @@ export const EVENT_CATALOG = Object.freeze({
   AI_SERVER_MAINTENANCE: 'QuantFlow: AI server maintenance requested from the Cluster page.',
   COMPLIANCE_CHANGED: 'QuantFlow: compliance settings changed and need your review.',
   BROKER_TOKEN_REQUESTED: 'QuantFlow: Upstox login requested. Approve it in the Upstox app or WhatsApp.',
-  BROKER_AUTHORIZED: 'QuantFlow: Upstox authorized for today.'
+  BROKER_AUTHORIZED: 'QuantFlow: Upstox authorized for today.',
+  ANALYTICS_TOKEN_EXPIRING: 'QuantFlow: the Upstox analytics token expires soon.'
 });
 
 export const TELEGRAM_KINDS = Object.freeze(Object.keys(EVENT_CATALOG));
