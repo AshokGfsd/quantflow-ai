@@ -268,6 +268,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  // A manual scan starts in the background and can take a minute or more; poll GET /api/scanner for progress.
  app.post('/api/scanner/run',(req,res)=>{if(!scanner)return res.status(503).json({error:'Scanner needs a broker connection'});fields(req.body,[]);if(scanner.running)return res.status(409).json({error:'A scan is already running'});if(!scanner.config.instruments.length)return res.status(400).json({error:'Add instruments to the scanner first'});void scanner.run().catch(()=>{});res.status(202).json({...scanner.snapshot(),running:true});});
  app.get('/api/market/status',(req,res)=>res.json(market?market.snapshot():{state:'UNAVAILABLE',quotes:[],instruments:[],executionAllowed:false}));
+ // Adds instruments to the live feed, keeping what is already watched (indices and F&O included).
+ app.post('/api/market/watch',(req,res)=>{if(!market)return res.status(503).json({error:'Broker connection unavailable'});const add=fields(req.body,['instruments']).instruments;const s=market.snapshot(),current=['CONNECTED','CONNECTING','RECONNECTING'].includes(s.state)?s.instruments:[];res.json(market.start([...new Set([...current,...(Array.isArray(add)?add:[null])])]));});
  app.post('/api/market/start',(req,res)=>{if(!market)return res.status(503).json({error:'Broker connection unavailable'});res.json(market.start(fields(req.body,['instruments']).instruments));});
  app.post('/api/market/stop',async(req,res)=>{await pendingMatcher?.disarm();await runner?.disarm();res.json(market?market.stop():{state:'UNAVAILABLE',quotes:[],instruments:[]});});
  app.get('/api/brokers',async(req,res)=>res.json(broker?await broker.status():[]));
