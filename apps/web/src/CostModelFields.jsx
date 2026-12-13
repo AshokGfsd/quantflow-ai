@@ -1,4 +1,5 @@
 import React, {useState} from 'react';
+import RupeeInput from './RupeeInput.jsx';
 
 // Builds the backtest cost model from the form's fields, or null for the strategy's flat feeBps.
 export function costModelFrom(values) {
@@ -27,9 +28,9 @@ export default function CostModelFields({prefix = ''}) {
         <option value="INTRADAY">Intraday (MIS): STT 0.025% on sell, stamp 0.003% on buy</option>
       </select></label>
       <label htmlFor={id('brokerageBps')}>Brokerage (basis points of order value)<input id={id('brokerageBps')} name="brokerageBps" type="number" min="0" max="1000" step="1" defaultValue="0"/></label>
-      <label htmlFor={id('brokerageMinPaise')}>Minimum brokerage per order (paise)<input id={id('brokerageMinPaise')} name="brokerageMinPaise" type="number" min="0" step="1" defaultValue="2000"/></label>
-      <label htmlFor={id('brokerageMaxPaise')}>Maximum brokerage per order (paise)<input id={id('brokerageMaxPaise')} name="brokerageMaxPaise" type="number" min="0" step="1" defaultValue="2000"/></label>
-      {product === 'DELIVERY' && <label htmlFor={id('dpSellPaise')}>DP charge per delivery sell (paise)<input id={id('dpSellPaise')} name="dpSellPaise" type="number" min="0" step="1" defaultValue="2000"/></label>}
+      <RupeeInput label="Minimum brokerage per order" name="brokerageMinPaise" defaultPaise="2000"/>
+      <RupeeInput label="Maximum brokerage per order" name="brokerageMaxPaise" defaultPaise="2000"/>
+      {product === 'DELIVERY' && <RupeeInput label="DP charge per delivery sell" name="dpSellPaise" defaultPaise="2000"/>}
       <small>Defaults model a flat ₹20 per order and a ₹20 DP charge. Set them to your broker's plan. Statutory rates are verified from 1 March 2026; GST is 18% on brokerage, transaction, SEBI and DP charges.</small>
     </>}
   </fieldset>;

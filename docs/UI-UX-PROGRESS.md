@@ -29,19 +29,19 @@ The UI redesign brief (liquid glass design system for every page) is a multi-wee
 | BUG-019 | Option Chain | Enhancement | Visualize estimated support and resistance levels alongside strike prices. | Pending |
 | BUG-020 | Option Chain | Enhancement | Compare delta, gamma, theta and vega across strikes for calls and puts. | Pending |
 | BUG-021 | Strategies | Enhancement | Show plain-language labels such as “crosses above” instead of crossAbove and “greater than” instead of gt. | Pending |
-| BUG-022 | Strategies | Enhancement | Enter and display prices and maximum order value in rupees. Convert to paise internally. | Pending |
+| BUG-022 | Strategies | Enhancement | Enter and display prices and maximum order value in rupees. Convert to paise internally. | Partly implemented: fixed-value sizing in rupees (RupeeInput). Price limits and max order value still in paise; unverified in browser |
 | BUG-023 | Strategies | Enhancement | Show a plain-language summary of entry, exit and risk rules before saving the draft. | Pending |
 | BUG-024 | Strategies | Enhancement | Add a selectable SMC strategy to the builder. Use the attached RangeMap indicator (Pasted text(6).txt) as a reference for opening ranges, breakouts, retests and supply/demand zones. | Pending |
 | BUG-025 | Backtesting | Enhancement | Select a saved strategy version or an educational template directly. Keep JSON as an advanced option. | Pending |
 | BUG-026 | Backtesting | Investigation | Check AI server pairing and archive connectivity. Show the specific cause and offer a retry. | Pending |
 | BUG-027 | Backtesting | Enhancement | Offer direct broker history fetch inside Backtesting. Connections already has a fetch and Import to backtest option. | Pending |
-| BUG-028 | Backtesting | Enhancement | Accept capital and fixed charges in rupees and convert to paise internally. | Pending |
+| BUG-028 | Backtesting | Enhancement | Accept capital and fixed charges in rupees and convert to paise internally. | Partly implemented: brokerage and DP charges in rupees (RupeeInput). Capital still in paise; unverified in browser |
 | BUG-029 | Portfolio Research | Enhancement | Replace manual JSON with a visual portfolio builder. Search and select stocks, choose strategies, set risk limits and dates, load candles automatically, then preview and run the test without writing JSON. | Pending |
 | BUG-030 | Portfolio Research | Enhancement | Fetch historical candles for all selected stocks over a common period and flag missing timestamps before running. | Pending |
-| BUG-031 | Portfolio Research | Enhancement | Accept and display capital, costs and daily buy limits in rupees. | Pending |
+| BUG-031 | Portfolio Research | Enhancement | Accept and display capital, costs and daily buy limits in rupees. | Partly implemented: cost fields shared with backtest take rupees. Capital and daily limits still paise |
 | BUG-032 | Portfolio Research | Enhancement | Offer a working two-stock example with clearly labeled sample data and show validation errors per series. | Pending |
 | BUG-033 | Risk & Research | UI bug | Initialize the dropdown with the active cost model and mark unsaved changes. | Pending |
-| BUG-034 | Risk & Research | Enhancement | Show and accept charges, risk limits and reconciled values in rupees. | Pending |
+| BUG-034 | Risk & Research | Enhancement | Show and accept charges, risk limits and reconciled values in rupees. | Partly implemented: charge fields take rupees via the shared cost fields; risk limits still in paise |
 | BUG-035 | Risk & Research | Enhancement | Show which limits are active, current usage and what would block the next paper buy. | Pending |
 | BUG-036 | Risk & Research | Enhancement | Link to Strategies and explain how to publish a paper strategy and return to the scanner. | Pending |
 | BUG-037 | News | Enhancement | Search and select companies by name with autocomplete, or load a saved watchlist. | Pending |
