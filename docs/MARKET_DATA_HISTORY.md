@@ -20,3 +20,9 @@
 **Where it's used:** the Trading Terminal, the Connections history import and the hand-off to Backtesting. The research archive still stores only `1m`, `5m` and `1d`.
 
 Upstox's published limits: [Historical candle data V3](https://upstox.com/developer/api-documentation/v3/get-historical-candle-data).
+
+## Instruments table
+
+Every NSE equity returned by an authorized Upstox instrument search is stored in `instruments` (migration 042): instrument key, symbol, name, source, and when it was first and last seen. It is a cache of search results, not a complete instrument master.
+
+When the broker search is unavailable (no login, no analytics token, broker error), Market Watch searches this local copy instead. The result is marked `LOCAL_INSTRUMENT_CACHE` and comes with a note. `GET /api/instruments/names?keys=…` resolves symbols and names for known keys.

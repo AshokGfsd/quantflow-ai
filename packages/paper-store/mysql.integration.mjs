@@ -15,6 +15,7 @@ import {ConversationStore} from '../ai-conversations/index.mjs';
 import {AiConnection} from '../ai-client/remote.mjs';
 import {Retention} from '../automation/retention.mjs';
 import {ClusterStore} from '../cluster/store.mjs';
+import {InstrumentStore} from '../market-data/instruments.mjs';
 import {TradingCalendar} from '../market-data/calendar.mjs';
 const pool=createPaperPool();
 const limits={maxOrderValue:100000n,maxPositionQuantity:100n,maxQuoteAgeMs:100};
@@ -379,4 +380,16 @@ test('node health and backup records persist with availability over time',async(
  t+=8*86400000;store.prunedAt=0;await store.record('core',{at:t,ok:true,state:'HEALTHY'});
  assert.equal((await store.availability('ai')).week.checks,0,'heartbeats older than 7 days are removed');
  assert.equal((await store.backups()).overdue,true,'no backup for over a week');
+});
+test('instruments seen in broker searches are kept and searchable locally',async()=>{
+ await pool.query('DELETE FROM instruments');
+ let t=1000;const store=new InstrumentStore(pool,{clock:()=>t});
+ await store.remember([{instrument:'NSE_EQ|INE002A01018',symbol:'RELIANCE',name:'Reliance Industries Limited'},{instrument:'bad',symbol:'X'},{instrument:'NSE_EQ|INE467B01029',symbol:'TCS',name:'Tata Consultancy Services Limited'}]);
+ t=2000;await store.remember([{instrument:'NSE_EQ|INE002A01018',symbol:'RELIANCE',name:'Reliance Industries Ltd'}]);
+ assert.equal(await store.count(),2);
+ assert.deepEqual((await store.search('rel')).map(r=>[r.symbol,r.name,r.lastSeenAt]),[['RELIANCE','Reliance Industries Ltd',2000]]);
+ assert.deepEqual((await store.search('consultancy')).map(r=>r.symbol),['TCS'],'matches a word in the name');
+ assert.deepEqual(await store.search('%_'),[],'wildcards are literal');
+ await assert.rejects(store.search('a'),/Invalid instrument search/);
+ assert.deepEqual(await store.names(['NSE_EQ|INE467B01029','junk']),{'NSE_EQ|INE467B01029':{symbol:'TCS',name:'Tata Consultancy Services Limited'}});
 });
