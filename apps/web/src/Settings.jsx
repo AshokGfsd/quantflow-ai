@@ -1,6 +1,7 @@
 import React, {useEffect, useState} from 'react';
 import {ThemePicker} from './TerminalShell.jsx';
 import PaperCostModel from './PaperCostModel.jsx';
+import AuditViews from './AuditViews.jsx';
 
 const rupees = v => { try { const n = BigInt(v), a = n < 0n ? -n : n; return (n < 0n ? '-' : '') + '₹' + (a / 100n).toLocaleString('en-IN') + '.' + String(a % 100n).padStart(2, '0'); } catch { return '—'; } };
 // Label and kind for each paper risk setting; money values are stored in paise.
@@ -58,6 +59,7 @@ export default function Settings({api, theme, onTheme, account, onNavigate}) {
       </tbody></table></div>
       {!health?.totpRequired && health && <p role="note">Turn on authenticator codes by setting <code>QF_TOTP_SECRET</code> on Core. Recommended before any public exposure.</p>}
     </section>
+    <AuditViews api={api}/>
     <section aria-labelledby="settings-about"><h2 id="settings-about">About this installation</h2>
       <div className="table-scroll"><table aria-label="Installation"><tbody>
         <tr><td>Trading Core version</td><td>{cluster?.core?.version?.coreCommit ? (cluster.core.version.coreCommit === 'unknown' ? 'Unknown build' : cluster.core.version.coreCommit.slice(0, 12)) : '—'}</td></tr>

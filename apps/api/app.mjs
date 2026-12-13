@@ -27,10 +27,11 @@ import {ClusterMonitor} from '../../packages/cluster/index.mjs';
 import {liveReadiness} from '../../packages/live/readiness.mjs';
 import {ComplianceStore} from '../../packages/compliance/index.mjs';
 import {taxReport,taxCsv,financialYear} from '../../packages/paper-store/tax-export.mjs';
-import {currentMode} from '../../packages/automation/modes.mjs';
+import {currentMode,inRegularSession} from '../../packages/automation/modes.mjs';
 import {UpstoxTokenAutomation} from '../../packages/broker-adapters/token-request.mjs';
 import {fetchHistory} from '../../packages/market-data/history.mjs';
 import {exportStrategy} from '../../packages/strategy-store/files.mjs';
+import {AuditLog,auditMiddleware} from '../../packages/security/audit.mjs';
 import {MemorySessions} from './sessions.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -81,9 +82,11 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
  let loginBusy=false,backtestBusy=false,archiveBusy=false;
  const withArchiveLock=async fn=>{if(archiveBusy)throw Error('Invalid operation: archive transfer busy');archiveBusy=true;try{return await fn();}finally{archiveBusy=false;}};
- const candidateRunner=aiConnection?new CandidateRunner({ai:aiConnection,clock}):null;if(automationEnabled)candidateRunner?.start();
+ const candidateRunner=aiConnection?new CandidateRunner({ai:aiConnection,clock,inSession:()=>inRegularSession(clock())}):null;if(automationEnabled)candidateRunner?.start();
  const archiveScheduler=brokerPool&&broker&&aiConnection?new ArchiveScheduler({pool:brokerPool,broker,ai:aiConnection,withArchiveLock,clock}):null;
  if(automationEnabled)archiveScheduler?.start();
+ const audit=brokerPool?new AuditLog({pool:brokerPool,clock}):null;
+ if(automationEnabled&&audit){void audit.prune().catch(()=>{});setInterval(()=>void audit.prune().catch(()=>{}),86400000).unref?.();}
  app.disable('x-powered-by');
  // Upstox token request: the notifier webhook is called by Upstox's servers, so it is registered before the
  // same-origin check. It accepts only the secret URL, an outstanding request and a token for the same user.
@@ -93,13 +96,13 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/brokers/upstox/token-webhook/:secret',express.json({limit:'8kb',strict:true}),async(req,res)=>{
   res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
   if(!tokens)return res.status(404).json({status:'error'});
-  try{await tokens.acceptWebhook(req.params.secret,req.body);res.json({status:'ok'});}catch{res.status(400).json({status:'error'});}
+  try{await tokens.acceptWebhook(req.params.secret,req.body);res.json({status:'ok'});}catch{void audit?.security('WEBHOOK_REJECTED',req,'Upstox token webhook');res.status(400).json({status:'error'});}
  });
  app.use((req,res,next)=>{
   res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Cross-Origin-Resource-Policy':'same-origin','Permissions-Policy':'camera=(), microphone=(), geolocation=(), payment=(), usb=()','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
   if(secure)res.set('Strict-Transport-Security','max-age=31536000');
   if(/^\/api(?:\/|$)/i.test(req.path))res.set({'Cache-Control':'no-store','Pragma':'no-cache'});
-  if(!['GET','HEAD'].includes(req.method)&&(req.get('origin')!==origin||!req.is('application/json')))return res.status(403).json({error:'Origin or content type rejected'});
+  if(!['GET','HEAD'].includes(req.method)&&(req.get('origin')!==origin||!req.is('application/json'))){void audit?.security('ORIGIN_REJECTED',req,req.method+' '+req.path.slice(0,120));return res.status(403).json({error:'Origin or content type rejected'});}
   next();
  });
  app.use(express.json({limit:'1mb',strict:true,inflate:false}));
@@ -117,12 +120,13 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   const p=req.body?.password;if(typeof p!=='string'||Buffer.byteLength(p)>256||p.length===0||Object.keys(req.body).some(k=>!['password','totp'].includes(k)))return res.status(400).json({error:'Invalid login'});
   loginBusy=true;
   try{
-   if(await sessionStore.failures()>=5)return res.status(429).json({error:'Login temporarily limited'});
+   if(await sessionStore.failures()>=5){void audit?.security('LOGIN_LIMITED',req);return res.status(429).json({error:'Login temporarily limited'});}
    const key=await derive(p,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});
    const step=totp?matchedStep(totp,req.body.totp,clock()):null;
-   if(!timingSafeEqual(key,hash)||(totp&&(step===null||!await sessionStore.consumeTotp(step)))){await sessionStore.recordFailure();return res.status(401).json({error:'Invalid login'});}
+   if(!timingSafeEqual(key,hash)||(totp&&(step===null||!await sessionStore.consumeTotp(step)))){await sessionStore.recordFailure();void audit?.security('LOGIN_FAILED',req,timingSafeEqual(key,hash)?'Authenticator code rejected':'Password rejected');return res.status(401).json({error:'Invalid login'});}
    await sessionStore.clearFailures();const token=randomBytes(32).toString('hex');
    await sessionStore.replace(sessionDigest(token),cookieOptions.maxAge/1000);
+   void audit?.security('LOGIN_SUCCEEDED',req);
    res.cookie(cookieName,token,cookieOptions).json({authenticated:true});
   }finally{loginBusy=false;}
  });
@@ -137,9 +141,12 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  });
  app.use('/api',async(req,res,next)=>{
   const token=getToken(req);
-  if(!await sessionStore.valid(token))return res.status(401).json({error:'Authentication required'});
+  if(!await sessionStore.valid(token)){if(req.path!=='/session')void audit?.security('SESSION_REJECTED',req,req.method+' /api'+req.path.slice(0,120));return res.status(401).json({error:'Authentication required'});}
   req.sessionToken=token;next();
  });
+ if(audit)app.use('/api',auditMiddleware(audit));
+ app.get('/api/security/events',async(req,res)=>{if(!audit)return res.status(503).json({error:'Database unavailable'});res.json(await audit.securityEvents(200));});
+ app.get('/api/audit-log',async(req,res)=>{if(!audit)return res.status(503).json({error:'Database unavailable'});res.json(await audit.entries(200));});
  if(automation){
   app.get('/api/automation/telegram',async(req,res)=>res.json(notifier?await notifier.status():{configured:false}));
   app.get('/api/automation/status',async(req,res)=>{const s=await automation.status(),p=runner?await runner.status():{available:false,enabled:false,liveExecution:false};res.json({...s,mode:s.mode==='EMERGENCY_STOP'?s.mode:p.enabled?'PAPER_TRADING':s.mode,automaticOrderExecution:p.enabled||Boolean(pendingMatcher?.status().enabled),automaticPending:pendingMatcher?.status()??null,automaticPaper:p});});
@@ -238,7 +245,13 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/ai/ml/candidate-check',async(req,res)=>{fields(req.body,[]);if(!candidateRunner?.status().enabled)throw Error('Invalid operation: arm candidate runner first');await candidateRunner.tick();res.json(candidateRunner.status());});
  app.get('/api/ai/ml/status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.ml('status'));});
  for(const [action,keys] of Object.entries({train:['id','series','costBps'],promote:['jobId','minTestRows','maxBrier','confirmation'],revoke:[],monitor:['series','maxBrier','maxMeanShift'],predict:['provider','instrument','interval','from','to']})){
-  app.post('/api/ai/ml/'+action,async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.ml(action,fields(req.body,keys)));});
+  app.post('/api/ai/ml/'+action,async(req,res)=>{
+   if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});
+   // Training runs outside the NSE session by default, so the AI server stays free while the market is open.
+   let body=req.body;
+   if(action==='train'){const {duringMarketHours,...rest}=body??{};if(duringMarketHours!==undefined&&typeof duringMarketHours!=='boolean')throw Error('Invalid training override');if(inRegularSession(clock())&&duringMarketHours!==true)throw Error('Invalid operation: training waits until the market closes (09:15–15:30 IST on trading days). Choose "Train during market hours" to run it now.');body=rest;}
+   res.json(await aiConnection.ml(action,fields(body,keys)));
+  });
  }
  app.get('/api/ai/archive-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.archiveStatus());});
  app.get('/api/ai/model-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.modelStatus());});
@@ -273,7 +286,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  });
  app.post('/api/ai/chat',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {model,prompt,fallbackModel,history}=fields(req.body,['model','prompt',...['fallbackModel','history'].filter(k=>Object.hasOwn(req.body??{},k))]);res.json(await aiConnection.chat(model,prompt,fallbackModel,history));});
  app.get('/api/session',(req,res)=>res.json({authenticated:true,mode:'PAPER'}));
- app.post('/api/logout',async(req,res)=>{await sessionStore.revoke(req.sessionToken);res.clearCookie(cookieName,{httpOnly:true,secure,sameSite:'strict',path:'/'}).json({authenticated:false});});
+ app.post('/api/logout',async(req,res)=>{await sessionStore.revoke(req.sessionToken);void audit?.security('LOGOUT',req);res.clearCookie(cookieName,{httpOnly:true,secure,sameSite:'strict',path:'/'}).json({authenticated:false});});
  app.post('/api/paper/account',async(req,res)=>{
   const v=fields(req.body,['cash','maxOrderValue','maxPositionQuantity','maxQuoteAgeMs']);
   await store.createAccount('owner',integer(v.cash,true),{maxOrderValue:integer(v.maxOrderValue),maxPositionQuantity:integer(v.maxPositionQuantity),maxQuoteAgeMs:v.maxQuoteAgeMs});

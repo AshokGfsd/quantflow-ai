@@ -43,3 +43,12 @@ The report adds:
 The ML Research page shows this as a table for each finished run. Runs trained before this change show no table.
 
 **XGBoost is a comparison only.** Its model is never saved, approved or used for predictions. Approval still requires LightGBM to beat the constant and logistic baselines on every fold. If XGBoost keeps winning on your own archived data across many runs and instruments, that is a reason to consider making it a full model, but one holdout is not.
+
+## Training hours
+
+To keep the AI server free for chat, explanations and scanning while the market is open, model training runs outside the regular NSE session (09:15–15:30 IST on trading days, from the exchange calendar) by default:
+
+- **ML Research training:** `POST /api/ai/ml/train` is refused during the session unless the request sets `"duringMarketHours": true` (the **Train during market hours** box). Core strips the flag before forwarding the job to the AI server.
+- **Continuous candidate research:** the hourly check records `DEFERRED_MARKET_HOURS` during the session and trains on the first check after the close.
+
+Weekends and NSE holidays are not market hours.
