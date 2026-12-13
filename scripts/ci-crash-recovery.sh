@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kills the Core container and then the database container with SIGKILL on a disposable CI deployment, and checks that
+# Kills the main process of the Core container and then of the database container with SIGKILL on a disposable CI deployment, and checks that
 # Docker's restart policy brings them back, readiness recovers, the owner's session survives (it lives in Redis) and
 # the paper ledger is exactly as it was. Run after deploy.sh core, with the CI owner password.
 set -euo pipefail
@@ -24,7 +24,8 @@ echo "ledger before: $before"
 for service in core mysql; do
   id=$(compose ps -q "$service")
   started=$(docker inspect -f '{{.State.StartedAt}}' "$id")
-  compose kill -s SIGKILL "$service"
+  # Kill the process itself, as the kernel's OOM killer would. `docker kill` counts as a manual stop for the restart policy.
+  sudo kill -9 "$(docker inspect -f '{{.State.Pid}}' "$id")"
   # It must come back by itself: a new start time proves the restart policy did it.
   for _ in $(seq 1 60); do
     now=$(docker inspect -f '{{.State.StartedAt}}' "$id" 2>/dev/null || echo "$started")
