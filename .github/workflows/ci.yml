@@ -80,6 +80,9 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y redis-server
       - run: npm run test:redis-outage
       - run: npm run test:redis-api-outage
+      - run: npm run test:ai-outage
+      - run: npm run test:broker-outage
+      - run: npm run test:crash
   paper-automation-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -217,6 +220,8 @@ jobs:
           bash deploy.sh restore-core "$RUNNER_TEMP/quantflow.age" "$RUNNER_TEMP/qf-identity.txt" --confirm-new-instance
           curl -fsS -c "$RUNNER_TEMP/cookies" -H 'Origin: http://127.0.0.1:4000' -H 'Content-Type: application/json' -d '{"password":"quantflow-browser-ci-password"}' http://127.0.0.1:4000/api/login >/dev/null
           curl -fsS -b "$RUNNER_TEMP/cookies" http://127.0.0.1:4000/api/paper/account | python -c 'import sys,json; x=json.load(sys.stdin); assert x["cash"]=="98000" and x["halted"] and x["positions"][0]["instrument"]=="BROWSER_TEST"'
+      - name: Kill Core and the database and check recovery
+        run: bash scripts/ci-crash-recovery.sh
       - if: always()
         run: |
           if [ -f runtime/core/config.env ]; then
