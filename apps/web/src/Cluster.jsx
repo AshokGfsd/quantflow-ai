@@ -58,9 +58,64 @@ export default function Cluster({api}) {
       <NodeCard title="Trading Core" node={data.core}/>
       <NodeCard title="AI server" node={status} extra={status && <p><small>Reported {new Date(status.reportedAt).toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata'})} IST</small></p>}/>
     </div>
+    <Maintenance api={api} data={data} onDone={setData} reload={() => load()}/>
+    {data.recorded && <RecordedHealth recorded={data.recorded}/>}
     {status?.jobs && <section aria-labelledby="cluster-jobs"><h2 id="cluster-jobs">AI server jobs</h2><div className="table-scroll"><table aria-label="AI server jobs">
       <thead><tr><th>Lane</th><th>Running</th><th>Waiting</th><th>Completed</th><th>Turned away</th></tr></thead>
       <tbody>{Object.entries(status.jobs).map(([lane, l]) => <tr key={lane}><td>{LANES[lane] ?? lane}</td><td>{l.running ? `${l.running.kind} (${l.running.priority})` : 'Idle'}</td><td>{l.queued?.length ? l.queued.map(q => q.kind).join(', ') : '—'}</td><td>{l.completed}</td><td>{l.refused}</td></tr>)}</tbody>
     </table></div><p>Counts are since the AI gateway last started.</p></section>}
   </>;
+}
+
+const ACTIONS = {
+  'unload-models': {label: 'Free model memory', phrase: 'FREE_AI_MODEL_MEMORY', help: 'Unloads every loaded model from memory. The next answer will be slower while a model loads again.'},
+  'restart-gateway': {label: 'Restart AI gateway', phrase: 'RESTART_AI_GATEWAY', help: 'Stops the gateway process; Docker starts it again within about 30 seconds. Download progress and job counts reset.'},
+};
+
+// Maintenance that Core can ask the AI server to do. Both actions are refused while the AI server has work running.
+function Maintenance({api, data, reload}) {
+  const [action, setAction] = useState(''), [phrase, setPhrase] = useState(''), [result, setResult] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const core = data.core.version.coreCommit, ai = data.ai.status?.version?.gatewayCommit;
+  async function run(fn) { setBusy(true); setError(''); setResult(''); try { await fn(); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  return <section aria-labelledby="cluster-maintenance">
+    <h2 id="cluster-maintenance">AI server maintenance</h2>
+    {error && <p className="alert" role="alert">{error}</p>}
+    {result && <p role="status">{result}</p>}
+    <div className="action-row">
+      <button className="secondary" disabled={busy || data.ai.state === 'NOT_CONFIGURED'} onClick={() => run(async () => { await api('cluster/heartbeat', {}); await reload(); setResult('Reconnected: a new heartbeat was sent.'); })}>Reconnect</button>
+      {Object.entries(ACTIONS).map(([k, a]) => <button key={k} className={k === 'restart-gateway' ? 'danger' : 'secondary'} disabled={busy || !data.ai.status} onClick={() => { setAction(k); setPhrase(''); }}>{a.label}</button>)}
+    </div>
+    {action && <form className="terminal-form" onSubmit={e => { e.preventDefault(); void run(async () => { const r = await api('cluster/control', {action, confirmation: phrase}); setAction(''); setResult(action === 'restart-gateway' ? 'Restart requested. The heartbeat will miss for up to 30 seconds, then recover.' : r.unloaded?.length ? 'Unloaded ' + r.unloaded.join(', ') + '.' : 'No models were loaded.'); await reload(); }); }}>
+      <p>{ACTIONS[action].help}</p>
+      <label>Type {ACTIONS[action].phrase} to confirm<input value={phrase} onChange={e => setPhrase(e.target.value)} autoComplete="off" required/></label>
+      <div className="action-row"><button disabled={busy || phrase !== ACTIONS[action].phrase}>{ACTIONS[action].label}</button><button type="button" className="secondary" onClick={() => setAction('')}>Cancel</button></div>
+    </form>}
+    <details><summary>Update the AI server</summary>
+      <p>Updates run on the AI server itself, so they can take a backup and roll back; Trading Core cannot change software on it. Update the AI server first, then Core, to the same tested commit. On the AI server, run:</p>
+      <pre>{`./scripts/update.sh check
+./scripts/update.sh ai ${core !== 'unknown' ? core : '<TESTED_RELEASE_SHA>'} /secure/backups/ai-$(date +%F).age <AGE_RECIPIENT> --approve-tested-release`}</pre>
+      <p>{core !== 'unknown' ? `The command uses the commit Core runs (${core.slice(0, 7)}).` : 'Core\'s own commit is unknown, so fill in the tested release commit.'} {ai && ai !== 'unknown' ? `The AI server runs ${ai.slice(0, 7)}.` : ''}</p>
+    </details>
+  </section>;
+}
+
+
+const pct = v => v === null || v === undefined ? '—' : (Math.round(v * 1000) / 10) + '%';
+const ms = v => v === null || v === undefined ? '—' : v + ' ms';
+const when = t => t ? new Date(t).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short'}) + ' IST' : '—';
+// Stored heartbeats (7 days) and the backup history written by the backup script.
+function RecordedHealth({recorded}) {
+  const rows = [['Trading Core', recorded.core], ...(recorded.ai ? [['AI server', recorded.ai]] : [])];
+  const b = recorded.backups;
+  return <section aria-labelledby="cluster-recorded"><h2 id="cluster-recorded">Availability and backups</h2>
+    <div className="table-scroll"><table aria-label="Availability"><thead><tr><th>Server</th><th>24 h</th><th>7 days</th><th>Median round trip</th><th>95th percentile</th></tr></thead><tbody>
+      {rows.map(([name, r]) => <tr key={name}><td>{name}</td><td>{pct(r.day.availability)} <small>({r.day.checks} checks)</small></td><td>{pct(r.week.availability)}</td><td>{ms(r.week.p50LatencyMs)}</td><td>{ms(r.week.p95LatencyMs)}</td></tr>)}
+    </tbody></table></div>
+    <p>Heartbeats every 30 seconds are kept for 7 days. The Trading Core records itself as available whenever it is running.</p>
+    {b && <><h3>Backups</h3>
+      <p>{b.lastBackupAt ? `Last Core backup ${when(b.lastBackupAt)}.` : 'No Core backup recorded yet.'}{b.overdue ? ' Take one with bash deploy.sh backup-core OUTPUT.age AGE_RECIPIENT; backups older than 7 days are flagged.' : ''}</p>
+      {b.records.length > 0 && <div className="table-scroll"><table aria-label="Backup history"><thead><tr><th>Time</th><th>Action</th><th>File</th><th>Size</th><th>SHA-256</th></tr></thead><tbody>
+        {b.records.map(r => <tr key={r.id}><td>{when(r.createdAt)}</td><td>{r.action === 'BACKUP' ? 'Backup' : 'Verified'}</td><td>{r.fileName}</td><td>{(r.sizeBytes / 1048576).toFixed(1)} MiB</td><td><code>{r.sha256.slice(0, 16)}…</code></td></tr>)}
+      </tbody></table></div>}</>}
+  </section>;
 }

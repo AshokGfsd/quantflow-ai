@@ -41,7 +41,7 @@ def _mib(name, default):
 MEMORY_RESERVE = _mib("QF_MEMORY_RESERVE_MB", 512)
 TRAIN_MIN_FREE = _mib("QF_TRAIN_MIN_FREE_MB", 1024)
 SENTIMENT_MIN_FREE = _mib("QF_SENTIMENT_MIN_FREE_MB", 1536)
-# Matches mem_limit of the ollama service in docker-compose.ai.yml.
+# The ollama service's mem_limit in docker-compose.ai.yml uses the same setting.
 OLLAMA_MEMORY_LIMIT = _mib("QF_OLLAMA_MEMORY_MB", 5120)
 
 def ollama_chat_payload(payload):
@@ -128,18 +128,21 @@ class ContextChat(BaseModel):
     history: list[Turn] = Field(default_factory=list, max_length=12)
     stream: bool = False
 
-def create_app(secret: bytes | None, models: set[str], transport=None, clock=time.time, pairing_state=None, memory=memory_snapshot):
+def create_app(secret: bytes | None, models: set[str], transport=None, clock=time.time, pairing_state=None, memory=memory_snapshot, exit_process=None):
     if (pairing_state is None and (secret is None or len(secret) < 32)) or not models or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}", m) for m in models):
         raise ValueError("Configure a strong key and explicit model allowlist")
     nonces = OrderedDict()
     # One job at a time per lane; others wait in priority order for a bounded time.
     jobs = JobQueue(["model", "research", "sentiment"], clock=clock, memory=memory)
+    def restart():
+        (exit_process or os._exit)(0)
     @asynccontextmanager
     async def lifespan(app):
         async with httpx.AsyncClient(base_url=OLLAMA_URL, transport=transport, timeout=60, trust_env=False, follow_redirects=False) as client:
             app.state.client = client
             yield
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.jobs = jobs
 
     body_gate=asyncio.Semaphore(8)
     memory_settings={}
@@ -271,8 +274,9 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
         canonical = "\n".join([request.method, request.url.path, stamp, nonce, hashlib.sha256(body).hexdigest()]).encode()
         if pairing_state is not None:
             status = await asyncio.to_thread(pairing_state.verify, canonical, signature, nonce, int(stamp)+WINDOW, now)
-            if status != 200:
+            if status not in (200, 201):
                 raise HTTPException(status, "Request authentication or replay rejected")
+            request.state.key_slot = "next" if status == 201 else "current"
             return body
         expected = hmac.new(secret, canonical, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, signature):
@@ -377,6 +381,10 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
     async def archive_import(request: Request):
         return await research_request(request,"POST","/archive/import")
 
+    @app.post("/v1/archive/candles")
+    async def archive_candles(request: Request):
+        return await research_request(request,"POST","/archive/candles")
+
     @app.get("/v1/ml/status")
     async def ml_status(request: Request):
         return await research_request(request,"GET","/ml/status")
@@ -434,6 +442,38 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
         from fastapi.responses import JSONResponse
         return JSONResponse({"key": key, "scope": "research-only", "protocol": 1}, headers={"Cache-Control":"no-store"})
 
+    # Credential rotation: started with the current key, confirmed with the new one.
+    @app.post("/v1/pairing/rotate")
+    async def pairing_rotate(request: Request):
+        if pairing_state is None:
+            raise HTTPException(404, "Pairing unavailable")
+        body = await authenticated(request)
+        if body not in (b"", b"{}") or getattr(request.state, "key_slot", None) != "current":
+            raise HTTPException(400, "Invalid rotation request")
+        key = await asyncio.to_thread(pairing_state.rotate_start)
+        if not key:
+            raise HTTPException(409, "Not paired")
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"key": key, "protocol": 1, "scope": "research-only"}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/pairing/confirm")
+    async def pairing_confirm(request: Request):
+        if pairing_state is None:
+            raise HTTPException(404, "Pairing unavailable")
+        body = await authenticated(request)
+        if body not in (b"", b"{}") or getattr(request.state, "key_slot", None) != "next":
+            raise HTTPException(400, "Confirm the rotation with the new key")
+        if not await asyncio.to_thread(pairing_state.rotate_confirm):
+            raise HTTPException(409, "No rotation pending")
+        return {"rotated": True, **await asyncio.to_thread(pairing_state.key_info)}
+
+    @app.get("/v1/pairing/events")
+    async def pairing_events(request: Request):
+        if pairing_state is None:
+            raise HTTPException(404, "Pairing unavailable")
+        await authenticated(request)
+        return {"key": await asyncio.to_thread(pairing_state.key_info), "events": await asyncio.to_thread(pairing_state.events, 100)}
+
     @app.get("/health")
     async def health():
         return {"gateway": "ready", "scope": "research-only"}
@@ -463,6 +503,32 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
                 "cpu": {"percent": await cpu_percent(), **{k: v for k, v in jobs.snapshot().items() if k in ("load", "cpus")}},
                 "memory": memory(), "disk": disk_snapshot(os.path.dirname(os.environ.get("QF_AI_STATE_FILE", "/state/x")) or "/"),
                 "jobs": jobs.snapshot()["lanes"], "reportedAt": int(clock() * 1000), "executionAllowed": False}
+
+    # Owner-confirmed maintenance from Core. Restart exits the gateway process; Docker's restart policy starts it again.
+    @app.post("/v1/node-control")
+    async def node_control(request: Request):
+        try:
+            data = json.loads(await authenticated(request))
+            if not isinstance(data, dict) or set(data) != {"action", "confirmation"} or data["action"] not in ("unload-models", "restart-gateway"):
+                raise ValueError()
+        except (ValueError, TypeError):
+            raise HTTPException(422, "Invalid node control request") from None
+        expected = {"unload-models": "FREE_AI_MODEL_MEMORY", "restart-gateway": "RESTART_AI_GATEWAY"}[data["action"]]
+        if data["confirmation"] != expected:
+            raise HTTPException(422, "Confirmation phrase does not match")
+        busy = [lane for lane, l in jobs.snapshot()["lanes"].items() if l["running"] or l["queued"]]
+        if busy or pull_state["state"] == "RUNNING":
+            raise HTTPException(409, "AI server is busy (" + ", ".join(busy + (["model download"] if pull_state["state"] == "RUNNING" else [])) + "); try again when it is idle")
+        if data["action"] == "unload-models":
+            running = await ollama("GET", "/api/ps")
+            names = [m["name"] for m in running.get("models", []) if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"] in models]
+            async with jobs.slot("model", "unload", NORMAL):
+                for name in names:
+                    await ollama("POST", "/api/generate", {"model": name, "prompt": "", "stream": False, "keep_alive": 0})
+            return {"action": data["action"], "unloaded": names, "executionAllowed": False}
+        LOGGER.warning("Gateway restart requested by Trading Core")
+        asyncio.get_running_loop().call_later(0.5, restart)
+        return {"action": data["action"], "restarting": True, "expectedBackWithinSeconds": 30, "executionAllowed": False}
 
     @app.get("/v1/model-status")
     async def model_status(request: Request):

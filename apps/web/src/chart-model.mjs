@@ -1,7 +1,9 @@
 // Pure layout maths for the Trading Terminal chart: windowing, scales, ticks and labels.
 // Kept free of React so it can be unit-tested.
 
-export const INTERVALS = {'1m': {label: '1 minute', days: 2}, '5m': {label: '5 minutes', days: 7}, '1d': {label: '1 day', days: 30}};
+// Default ranges keep the first load quick; longer ranges are fetched in several broker requests.
+export const INTERVALS = {'1m': {label: '1 minute', days: 2}, '3m': {label: '3 minutes', days: 5}, '5m': {label: '5 minutes', days: 7}, '15m': {label: '15 minutes', days: 30}, '30m': {label: '30 minutes', days: 60}, '1h': {label: '1 hour', days: 90}, '1d': {label: '1 day', days: 365}, '1w': {label: '1 week', days: 1825}};
+export const INTRADAY = new Set(['1m', '3m', '5m', '15m', '30m', '1h']);
 export const MIN_VISIBLE = 20, DEFAULT_VISIBLE = 120;
 const IST = 19_800_000;
 
@@ -51,7 +53,7 @@ export function istParts(ts) {
 }
 export function timeLabel(ts, interval) {
   const p = istParts(ts);
-  return interval === '1d' ? p.date : `${p.date.slice(5)} ${p.time}`;
+  return INTRADAY.has(interval) ? `${p.date.slice(5)} ${p.time}` : p.date;
 }
 
 // About `target` evenly spaced x-axis labels; intraday charts also label the first candle of each day.

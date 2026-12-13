@@ -18,7 +18,17 @@ export const EVENT_CATALOG = Object.freeze({
   ENTRIES_RESUMED: 'QuantFlow: new paper entries resumed.',
   STRATEGIES_PAUSED: 'QuantFlow: automated paper strategies and pending matching paused.',
   PENDING_CANCELLED: 'QuantFlow: pending paper orders cancelled by the owner.',
-  POSITIONS_CLOSED: 'QuantFlow: paper position exit requested by the owner. Check the result for anything not closed.'
+  POSITIONS_CLOSED: 'QuantFlow: paper position exit requested by the owner. Check the result for anything not closed.',
+  AI_SERVER_MAINTENANCE: 'QuantFlow: AI server maintenance requested from the Cluster page.',
+  COMPLIANCE_CHANGED: 'QuantFlow: compliance settings changed and need your review.',
+  BROKER_TOKEN_REQUESTED: 'QuantFlow: Upstox login requested. Approve it in the Upstox app or WhatsApp.',
+  BROKER_AUTHORIZED: 'QuantFlow: Upstox authorized for today.',
+  ANALYTICS_TOKEN_EXPIRING: 'QuantFlow: the Upstox analytics token expires soon.',
+  AUTOMATION_STARTED: 'QuantFlow: paper automation started with Start All. Live execution stays locked.',
+  AUTOMATION_STOPPED: 'QuantFlow: paper automation stopped with Stop All.',
+  AUTOMATION_CHECKS_FAILED: 'QuantFlow: the morning automation checks found a problem. Open Automation for details.',
+  PAPER_ACCOUNT_RESET: 'QuantFlow: the virtual account was reset. The previous ledger is archived.',
+  DATABASE_QUOTA_NEAR: 'QuantFlow: the database is near its storage quota. Review retention in Settings.'
 });
 
 export const TELEGRAM_KINDS = Object.freeze(Object.keys(EVENT_CATALOG));

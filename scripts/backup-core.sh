@@ -9,6 +9,16 @@ tmp=$(mktemp -d)
 outtmp=''
 cleanup(){ rm -rf "$tmp"; if [[ -n "$outtmp" ]]; then rm -f "$outtmp"; fi; }
 trap cleanup EXIT
+# Records a backup or verification in the dashboard's backup history. Only a sanitised file name,
+# the size and the SHA-256 leave this script; a failure here never fails the backup itself.
+record(){
+  local action=$1 file=$2 name size sum
+  name=$(basename "$file"); name=$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-200)
+  size=$(stat -c %s "$file"); sum=$(sha256sum "$file" | cut -d' ' -f1)
+  [[ "$size" =~ ^[0-9]+$ && "$sum" =~ ^[0-9a-f]{64}$ ]] || return 0
+  core exec -T -e QF_ACTION="$action" -e QF_NAME="$name" -e QF_SIZE="$size" -e QF_SUM="$sum" mysql sh -ec 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; exec mysql --protocol=socket -uroot quantflow -e "INSERT INTO backup_records (kind,action,file_name,size_bytes,sha256) VALUES (\"CORE\",\"$QF_ACTION\",\"$QF_NAME\",$QF_SIZE,\"$QF_SUM\")"' >/dev/null 2>&1 \
+    && echo "Recorded in the dashboard backup history." || echo "Note: could not record this in the dashboard backup history."
+}
 core(){ docker compose --env-file runtime/core/config.env -f docker-compose.core.yml "$@"; }
 files=(config.env ca.pem server-cert.pem server-key.pem database.sql)
 validate_archive(){
@@ -35,11 +45,13 @@ case "$command" in
   outtmp=$(mktemp "$(dirname "$output")/.quantflow-backup.XXXXXX")
   tar -C "$tmp" -cf - "${files[@]}" | age -r "$2" -o "$outtmp"
   ln "$outtmp" "$output"
-  echo "Encrypted backup written to $output";;
+  echo "Encrypted backup written to $output"
+  record BACKUP "$output";;
  verify)
   [[ $# -eq 2 ]] || exit 1
   validate_archive "$1" "$2"
-  echo "Archive and configuration validated; no database restore attempted.";;
+  echo "Archive and configuration validated; no database restore attempted."
+  if core ps --status running -q mysql 2>/dev/null | grep -q .; then record VERIFY "$1"; fi;;
  restore-new)
   [[ $# -eq 3 && "$3" == "--confirm-new-instance" ]] || { echo "Usage: backup-core.sh restore-new BACKUP.age IDENTITY --confirm-new-instance" >&2; exit 1; }
   [[ ! -e runtime/core/config.env && ! -e runtime/core/tls ]] || { echo "Restore requires a fresh instance; existing configuration refused." >&2; exit 1; }

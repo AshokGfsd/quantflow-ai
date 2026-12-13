@@ -16,7 +16,7 @@ services:
       interval: 15s
       timeout: 5s
       retries: 10
-    mem_limit: 5g
+    mem_limit: ${QF_OLLAMA_MEMORY_MB:-5120}m
   gateway:
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -31,6 +31,10 @@ services:
     network_mode: "service:ollama"
     environment:
       QF_AI_MODELS: ${QF_AI_MODELS:?required}
+      QF_OLLAMA_MEMORY_MB: ${QF_OLLAMA_MEMORY_MB:-5120}
+      QF_MEMORY_RESERVE_MB: ${QF_MEMORY_RESERVE_MB:-512}
+      QF_TRAIN_MIN_FREE_MB: ${QF_TRAIN_MIN_FREE_MB:-1024}
+      QF_SENTIMENT_MIN_FREE_MB: ${QF_SENTIMENT_MIN_FREE_MB:-1536}
     volumes:
       - ai_state:/state
     depends_on:

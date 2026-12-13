@@ -63,7 +63,7 @@ export class CalendarStore {
     const now = this.clock();
     if (now - this.lastSuccess < SYNC_INTERVAL_MS || now - this.lastAttempt < RETRY_MS) return;
     const brokers = await this.broker?.status().catch(() => []);
-    if (!brokers?.some(b => b.provider === 'upstox' && b.authorized)) return;
+    if (!brokers?.some(b => b.provider === 'upstox' && (b.dataAuthorized ?? b.authorized))) return;
     await this.sync().catch(() => {});
   }
 

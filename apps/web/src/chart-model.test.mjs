@@ -39,8 +39,11 @@ test('labels are in IST', () => {
   assert.equal(ticks.length, 6); assert.equal(ticks[0].label, '12-11 09:15');
 });
 
-test('default ranges fit the 30-day history limit', () => {
-  assert.deepEqual(defaultRange('1d', '2026-12-12'), {from: '2026-11-13', to: '2026-12-12'});
+test('default ranges per interval', () => {
+  assert.deepEqual(defaultRange('1d', '2026-12-12'), {from: '2025-12-13', to: '2026-12-12'});
+  assert.deepEqual(defaultRange('1w', '2026-12-12'), {from: '2021-12-14', to: '2026-12-12'});
+  assert.equal(timeLabel(Date.UTC(2026, 11, 7, 3, 45), '1w'), '2026-12-07');
+  assert.equal(timeLabel(Date.UTC(2026, 11, 7, 3, 45), '1h'), '12-07 09:15');
   assert.deepEqual(defaultRange('5m', '2026-12-12'), {from: '2026-12-06', to: '2026-12-12'});
   assert.deepEqual(defaultRange('1m', '2026-01-01'), {from: '2025-12-31', to: '2026-01-01'});
 });

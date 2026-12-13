@@ -1,5 +1,6 @@
 import {test} from '@playwright/test';
 import {expect} from '@playwright/test';
+import {readFileSync} from 'node:fs';
 const base=process.env.QF_BROWSER_ORIGIN||'http://127.0.0.1:4000';
 test('real deployed dashboard: login, paper fill, persistence, pause, strategy and mobile viewport',async({page})=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -41,6 +42,9 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByText('₹980.00',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Pause paper execution'}).click();
  await expect(page.getByRole('button',{name:'Resume paper execution'})).toBeVisible();
+ await expect.poll(async()=>(await (await page.request.get(base+'/api/mode')).json()).mode).toBe('EMERGENCY_STOP');
+ await page.reload();
+ await expect(page.locator('.mode-indicator')).toHaveText(/^Paused/);
  await page.getByRole('button',{name:'Paper orders',exact:true}).click();
  await expect(page.getByRole('button',{name:'Submit paper order'})).toBeDisabled();
  await page.getByRole('button',{name:'Strategies',exact:true}).click();
@@ -49,6 +53,29 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByRole('heading',{name:'Browser regression strategy · v1'})).toBeVisible();
  await page.getByRole('button',{name:'Publish for paper'}).click();
  await expect(page.getByText('Current revision: 1 · PUBLISHED_PAPER')).toBeVisible();
+ // Revision tools against the real deployment: new draft, compare, roll back, export, duplicate.
+ const revisionJson=page.getByLabel('Validated JSON revision');
+ await revisionJson.fill(JSON.stringify({...JSON.parse(await revisionJson.inputValue()),quantity:7},null,2));
+ await page.getByRole('button',{name:'Save as new draft'}).click();
+ await expect(page.getByRole('heading',{name:'Browser regression strategy · v2'})).toBeVisible();
+ await page.getByLabel('Compare v2 with').selectOption('1');
+ await expect(page.getByRole('table',{name:'Changes from v2 to v1'}).getByRole('row',{name:'quantity 7 1'})).toBeVisible();
+ await page.getByLabel('Choose revision').selectOption('1');
+ await page.getByRole('button',{name:'Roll back to v1 as a new draft'}).click();
+ await expect(page.getByText('Current revision: 3 · DRAFT')).toBeVisible();
+ const strategyDownload=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Export v3 as JSON'}).click();
+ const strategyFile=JSON.parse(readFileSync(await (await strategyDownload).path(),'utf8'));
+ expect([strategyFile.format,strategyFile.version,strategyFile.config.quantity]).toEqual(['quantflow-strategy',3,1]);
+ await page.getByLabel('Duplicate v3 as').fill('Browser regression copy');
+ await page.getByRole('button',{name:'Duplicate',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Browser regression copy · v1'})).toBeVisible();
+ await page.getByRole('row',{name:/^Browser regression strategy 3 /}).getByRole('button',{name:'Open'}).click();
+ // Wait for the original to finish opening, or the revision choice lands on the copy that is still shown.
+ await expect(page.getByRole('heading',{name:'Browser regression strategy · v3'})).toBeVisible();
+ await page.getByLabel('Choose revision').selectOption('1');
+ await expect(page.getByRole('heading',{name:'Browser regression strategy · v1'})).toBeVisible();
+ await expect(page.getByText('Current revision: 3 · PUBLISHED_PAPER')).toBeVisible();
  await page.getByRole('button',{name:'Backtest saved revision'}).click();
  await expect(page.getByLabel('Strategy JSON')).not.toHaveValue('');
  await page.getByLabel('Initial capital (paise)').fill('100000');
@@ -91,7 +118,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByLabel('OHLCV candle array')).toHaveValue('');
  // Visit every workspace in the authenticated disposable deployment.
  await page.setViewportSize({width:1440,height:900});
- const routes=['Portfolio','Paper orders','Trade Journal','Trading Terminal','Scanner','Market Watch','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','AI Opportunities','ML Research','Automation','Connections','Cluster','Sandbox','System'];
+ const routes=['Portfolio','Paper orders','Orders','Live Trading','Trade Journal','Trading Terminal','Scanner','Market Watch','Option Chain','Strategies','Backtesting','Portfolio Research','Risk & Research','News','AI Workspace','AI Opportunities','Model Manager','ML Research','Automation','Connections','Cluster','Settings','Sandbox','System'];
  for(const width of [1440,1024,390]){
   await page.setViewportSize({width,height:900});
   for(const route of routes){
@@ -99,7 +126,34 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
    await page.getByRole('button',{name:route,exact:true}).click();
    await expect(page.locator('main h1')).toHaveText(route);
    await expect(page.locator('[data-workspace]')).toHaveAttribute('data-workspace',route);
-   if(route==='Automation'&&width===1440){await expect(page.getByRole('heading',{name:'Emergency controls'})).toBeVisible();await page.getByRole('button',{name:'Stop new entries'}).click();await expect(page.getByText('New entries: Stopped')).toBeVisible();await page.getByRole('button',{name:'Resume new entries'}).click();await expect(page.getByText('New entries: Allowed')).toBeVisible();}
+   if(route==='Automation'&&width===1440){await expect(page.getByRole('heading',{name:'Emergency controls'})).toBeVisible();await page.getByRole('button',{name:'Stop new entries'}).click();await expect(page.getByText('New entries: Stopped')).toBeVisible();await page.getByRole('button',{name:'Resume new entries'}).click();await expect(page.getByText('New entries: Allowed')).toBeVisible();
+    // Start All against the real deployment: checks first, then only what passes; nothing live.
+    await page.getByRole('button',{name:'Run checks'}).click();
+    const preChecks=page.getByRole('table',{name:'Automation pre-checks'});
+    await expect(preChecks.getByRole('row')).toHaveCount(15);
+    await expect(preChecks.getByRole('row',{name:/^Broker connection Fail /})).toBeVisible();
+    await expect(page.getByRole('table',{name:'Automated operations'}).getByRole('row',{name:/Authorized live execution Locked Locked\. Live trading/})).toBeVisible();
+    await page.getByRole('button',{name:'Start All Automation'}).click();
+    await expect(page.getByRole('group',{name:'Confirm Start All'})).toContainText('Live execution stays locked.');
+    await page.getByRole('button',{name:'Confirm Start All'}).click();
+    await expect(page.getByRole('list',{name:'Start All results'})).toContainText('Daily activity reports:');
+    await page.getByRole('button',{name:'Stop All Automation'}).click();
+    await expect(page.getByRole('list',{name:'Stop All results'})).toContainText('Strategy evaluation and paper execution:');
+    // Daily schedule: off until enabled, times limited to each job's window.
+    await expect(page.getByRole('heading',{name:'Daily schedule'})).toBeVisible();
+    await page.getByLabel('Run System health verification each trading day').check();
+    await page.getByRole('button',{name:'Save daily schedule'}).click();
+    await expect(page.getByText('Schedule saved.')).toBeVisible();
+    await page.getByRole('button',{name:'Run System health verification now'}).click();
+    await expect(page.getByRole('table',{name:'Scheduled jobs'}).getByRole('row',{name:/System health verification/})).toContainText('Needs attention');
+    await page.getByLabel('Run System health verification each trading day').uncheck();
+    await page.getByRole('button',{name:'Save daily schedule'}).click();
+    await expect(page.getByText('Schedule saved.')).toBeVisible();
+   }
+   if(route==='Connections'&&width===1440){const mcp=page.getByRole('article',{name:'Upstox MCP'});await expect(mcp).toContainText('Not available');const instabox=page.getByRole('article',{name:'Instabox'});await expect(instabox).toContainText('publish it through Instabox');await page.getByRole('article',{name:'Ollama'}).getByRole('button',{name:'Test connection'}).click();await expect(page.getByRole('list',{name:'Ollama test results'})).toContainText('Failed');}
+   if(route==='Settings'&&width===1440){const tg=page.locator('.telegram-setup');await expect(tg.getByText('Create a bot with @BotFather')).toBeVisible();await expect(tg.getByLabel('Bot token')).toHaveAttribute('type','password');await tg.getByLabel('Bot token').fill('not-a-bot-token');await tg.getByRole('button',{name:'Save bot token'}).click();await expect(tg.getByRole('alert')).toContainText('Invalid Telegram bot token');const reset=page.locator('.account-reset');await expect(reset.getByRole('button',{name:'Reset virtual account'})).toBeDisabled();await reset.getByRole('checkbox').check();await expect(reset.getByRole('button',{name:'Reset virtual account'})).toBeEnabled();await reset.getByRole('checkbox').uncheck();}
+   if(route==='Backtesting'&&width===1440){const src=page.getByRole('group',{name:'Candles from the archive'});await expect(src).toBeVisible();await expect(src.getByText('The archive is not reachable')).toBeVisible();await expect(page.getByLabel('OHLCV candle array')).toBeEnabled();}
+   if(route==='News'&&width===1440){const feeds=page.locator('.news-feeds');await expect(feeds.getByRole('heading',{name:'News sources'})).toBeVisible();await feeds.getByRole('button',{name:'Use SEBI press releases, circulars and orders'}).click();await expect(feeds.getByLabel('Feed address (https)')).toHaveValue('https://www.sebi.gov.in/sebirss.xml');await feeds.getByLabel('Feed address (https)').fill('http://example.com/rss');await feeds.getByRole('button',{name:'Add feed'}).click();await expect(feeds.getByRole('alert')).toContainText(/^Invalid feed URL/);await expect(page.getByRole('group',{name:'Filter news'})).toBeVisible();}
    if(route==='Market Watch'){await expect(page.getByRole('heading',{name:'NSE trading calendar'})).toBeVisible();await expect(page.getByText('Calendar sources (2026')).toBeVisible();}
    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
    const clipped=await page.locator('[data-workspace]').evaluate(el=>[...el.querySelectorAll('input:not([type=checkbox]),select,textarea')].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().right>window.innerWidth+1).length);
@@ -150,7 +204,20 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'Connection',exact:true}).click();
  await expect(page.getByLabel('One-time pairing code')).toBeVisible();
  await page.getByRole('button',{name:'Model & strategy tools',exact:true}).click();
- await expect(page.getByRole('heading',{name:'Model manager'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Open Model Manager'})).toBeVisible();
+ await page.getByRole('button',{name:'Research chat',exact:true}).click();
+ await expect(page.getByText('Fixture context answer')).toBeVisible();
+ for(const width of [1440,1024,390]){
+  await page.setViewportSize({width,height:900});
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+ }
+ await page.getByRole('button',{name:'+ New chat',exact:true}).click();
+ await expect(page.getByText('Fixture context answer')).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'What are we researching today?'})).toBeVisible();
+ // Model Manager is its own page.
+ await page.setViewportSize({width:1440,height:900});
+ await page.getByRole('button',{name:'Model Manager',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Model manager',exact:true})).toBeVisible();
  await expect(page.getByRole('row',{name:/qwen3.5:4b Downloaded/})).toBeVisible();
  await page.getByRole('row',{name:/qwen3.5:2b Not downloaded/}).getByRole('button',{name:'Download'}).click();
  expect(modelControls[0]).toEqual({model:'qwen3.5:2b',action:'pull'});
@@ -166,15 +233,6 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await manager.getByRole('button',{name:'Save qwen3.5:4b settings'}).click();
  await expect.poll(()=>settingsSaved[0]).toEqual({model:'qwen3.5:4b',contextLength:8192,maxTokens:null,timeoutSeconds:null});
  await expect(page.getByText(/Download qwen3.5:2b: downloading · 0.47 GiB of 1.86 GiB \(25%\)/)).toBeVisible();
- await page.getByRole('button',{name:'Research chat',exact:true}).click();
- await expect(page.getByText('Fixture context answer')).toBeVisible();
- for(const width of [1440,1024,390]){
-  await page.setViewportSize({width,height:900});
-  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
- }
- await page.getByRole('button',{name:'+ New chat',exact:true}).click();
- await expect(page.getByText('Fixture context answer')).toHaveCount(0);
- await expect(page.getByRole('heading',{name:'What are we researching today?'})).toBeVisible();
  // Cluster: both servers, heartbeat history and AI jobs (AI side mocked).
  const commit='a'.repeat(40);
  const clusterFixture={core:{node:'core',version:{coreCommit:commit,node:'v22.18.0'},uptime:{hostSeconds:90000,processSeconds:3600},cpu:{cpus:4,load:[0.5,0.4,0.3]},memory:{availableBytes:6442450944,totalBytes:8589934592},disk:{path:'/',totalBytes:107374182400,freeBytes:53687091200},reportedAt:1765526400000},
@@ -198,6 +256,70 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'Check AI server now'}).click();
  await expect(page.getByText('Healthy',{exact:true})).toBeVisible();
  expect(heartbeats).toEqual([{}]);
+ const controls=[];await page.route('**/api/cluster/control',route=>{const b=route.request().postDataJSON();controls.push(b);return route.fulfill({json:{action:b.action,restarting:true,expectedBackWithinSeconds:30,executionAllowed:false}});});
+ await page.getByRole('button',{name:'Restart AI gateway'}).click();
+ await page.getByLabel('Type RESTART_AI_GATEWAY to confirm').fill('restart');
+ await expect(page.getByRole('button',{name:'Restart AI gateway'}).last()).toBeDisabled();
+ await page.getByLabel('Type RESTART_AI_GATEWAY to confirm').fill('RESTART_AI_GATEWAY');
+ await page.getByRole('button',{name:'Restart AI gateway'}).last().click();
+ await expect(page.getByText('Restart requested. The heartbeat will miss for up to 30 seconds, then recover.')).toBeVisible();
+ expect(controls).toEqual([{action:'restart-gateway',confirmation:'RESTART_AI_GATEWAY'}]);
+ await page.locator('summary',{hasText:'Update the AI server'}).click();
+ await expect(page.locator('pre').filter({hasText:'update.sh ai '+commit})).toBeVisible();
+ for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
+ await page.setViewportSize({width:1440,height:900});
+ // Option Chain has its own page, linked from Market Watch.
+ await page.getByRole('button',{name:'Market Watch',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Option chain and Greeks'})).toHaveCount(0);
+ await page.getByRole('button',{name:'Open Option Chain'}).click();
+ await expect(page.locator('main h1')).toHaveText('Option Chain');
+ await expect(page.getByRole('heading',{name:'Option chain and Greeks'})).toBeVisible();
+ // Live Trading: always locked, checklist computed from the real deployment (no mocks).
+ await page.getByRole('button',{name:'Live Trading',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Live trading is locked'})).toBeVisible();
+ await expect(page.getByText('Locked (paper only)')).toBeVisible();
+ const liveAdapter=page.locator('.readiness-list li').filter({hasText:'Live order placement built and tested'});
+ await expect(liveAdapter).toContainText('Missing');
+ await expect(page.locator('.readiness-list li').filter({hasText:'Static IP matches the registered one'})).toContainText('No static IP registered');
+ await expect(page.locator('.readiness-list li').filter({hasText:'Upstox authorized'})).toContainText('Missing');
+ // Compliance settings against the real CI database: save, gate, review; the public IP check is mocked.
+ await page.route('**/api/compliance/static-ip-check',route=>route.fulfill({status:400,json:{error:'Invalid fixture: no outbound IP check in CI'}}));
+ const complianceRegion=page.getByRole('region',{name:'Compliance settings'});
+ await expect(complianceRegion).toContainText('Defaults (not saved)');
+ await complianceRegion.getByLabel('Registered static IP').fill('203.0.113.10');
+ await complianceRegion.getByLabel(/Maximum order actions per second/).fill('4');
+ await complianceRegion.getByLabel('Order tag (optional, sent with each sandbox order)').fill('QF_CI');
+ await complianceRegion.getByRole('button',{name:'Save compliance settings'}).click();
+ await expect(complianceRegion.getByRole('status')).toHaveText('Saved. Review the new settings below.');
+ await expect(complianceRegion.getByRole('list',{name:'Compliance gaps'})).toContainText('have not been reviewed');
+ await expect(complianceRegion.getByRole('button',{name:'Record review of revision 1'})).toBeDisabled();
+ await complianceRegion.getByLabel(/I have checked these settings/).check();
+ await complianceRegion.getByRole('button',{name:'Record review of revision 1'}).click();
+ await expect(complianceRegion).toContainText('Reviewed');
+ await expect(complianceRegion.getByRole('list',{name:'Compliance gaps'})).toContainText('Static IP not checked yet.');
+ await expect(page.locator('.readiness-list li').filter({hasText:'Compliance settings reviewed'})).toContainText('Done');
+ await expect(complianceRegion.getByLabel(/Maximum order actions per second/)).toHaveAttribute('max','10');
+ // Settings: one place for preferences and a summary of account configuration.
+ await page.route('**/api/paper/risk',route=>route.request().method()==='GET'?route.fulfill({json:{limits:{maxDailyOrders:20,maxOpenPositions:5,maxGrossCost:'5000000',maxDailyBuyValue:'5000000',maxDailyRealizedLoss:'100000',maxDailyMarkedLoss:null,maxInstrumentCost:null,maxOpenUnrealizedLoss:null,maxRiskPerTrade:'25000',maxOrdersPerMinute:2,maxPriceDeviationBps:150,maxConsecutiveLosses:3}}}):route.continue());
+ await page.getByRole('button',{name:'Settings',exact:true}).click();
+ const riskTable=page.getByRole('table',{name:'Risk limits'});
+ await expect(riskTable.getByRole('row',{name:'Gross open cost ₹50,000.00'})).toBeVisible();
+ await expect(riskTable.getByRole('row',{name:'Price deviation from last trade 150 bps (1.50%)'})).toBeVisible();
+ await expect(riskTable.getByRole('row',{name:'Marked loss per day Not set'})).toBeVisible();
+ await expect(page.getByRole('table',{name:'Installation'}).getByRole('row',{name:'Live trading Locked'})).toBeVisible();
+ await page.getByLabel('Appearance').last().selectOption('graphite');
+ await expect(page.locator('html')).toHaveAttribute('data-theme','graphite');
+ // Security events and audit log from this run's real actions (sign-in, paper account, strategies, compliance...).
+ await page.getByRole('region',{name:'Security events'}).getByRole('button',{name:'Refresh'}).click();
+ await expect(page.getByRole('table',{name:'Security events'}).getByRole('row',{name:/Signed in/}).first()).toBeVisible();
+ const auditTable=page.getByRole('table',{name:'Audit log'});
+ await expect(auditTable.getByRole('row',{name:/POST \/api\/strategies\/:id\/rollback id=\S+ expectedVersion=2, toVersion=1/})).toBeVisible();
+ await expect(auditTable).not.toContainText('/api/login');
+ await page.getByLabel('Filter by action, target or field').fill('duplicate');
+ await expect(auditTable.getByRole('row')).toHaveCount(2);
+ await page.getByLabel('Filter by action, target or field').fill('');
+ await page.getByRole('button',{name:'Open Risk & Research'}).click();
+ await expect(page.locator('main h1')).toHaveText('Risk & Research');
  for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
  await page.setViewportSize({width:1440,height:900});
  // Decision records show model probability, risk result and processing time.
@@ -212,6 +334,60 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(journal.getByRole('row',{name:/BUY 62\.3% model-abc Passed 812 ms FILLED/})).toBeVisible();
  await expect(journal.getByRole('row',{name:/BUY Model is for another series Blocked Risk per trade limit reached 640 ms BLOCKED_OR_UNCONFIRMED/})).toBeVisible();
  await expect(journal.getByRole('row',{name:/HOLD Not recorded Not recorded — RECORDED/})).toBeVisible();
+ // Tax export from the real ledger of this run (paper fills made earlier in the test).
+ const tax=page.getByRole('region',{name:'Tax and accounting export'});
+ await expect(tax.getByRole('table',{name:/Paper P&L summary/})).toContainText('Intraday (bought and sold the same day)');
+ const download=page.waitForEvent('download');
+ await tax.getByRole('button',{name:'Download CSV'}).click();
+ const csvFile=await download;
+ expect(csvFile.suggestedFilename()).toMatch(/^quantflow-paper-tax-\d{4}-\d{2}\.csv$/);
+ const csvText=readFileSync(await csvFile.path(),'utf8');
+ expect(csvText.split('\n')[0]).toContain('Simulated paper trades');
+ expect(csvText).toContain('Financial year,Category,Instrument,Quantity');
+ // Orders: paper fill from the real deployment, mocked automated decisions, then mocked broker orders and trades.
+ await page.route('**/api/brokers',route=>route.fulfill({json:[{provider:'upstox',configured:true,authorized:true,expiresAt:'2026-12-13T00:00:00.000Z'},{provider:'zerodha',configured:false,authorized:false,expiresAt:null}]}));
+ await page.route('**/api/brokers/upstox/data/orders',route=>route.fulfill({json:{provider:'upstox',source:'BROKER_READ_ONLY',data:[{orderId:'231212000123',time:1765511405000,symbol:'RELIANCE',side:'BUY',quantity:5,filledQuantity:5,pricePaise:'251050',averagePricePaise:'251045',status:'complete',orderType:'LIMIT',statusMessage:null}]}}));
+ await page.route('**/api/brokers/upstox/data/trades',route=>route.fulfill({json:{provider:'upstox',source:'BROKER_READ_ONLY',data:[{tradeId:'T77',orderId:'231212000123',time:1765511406000,symbol:'RELIANCE',side:'BUY',quantity:5,pricePaise:'251045'}]}}));
+ await page.getByRole('button',{name:'Orders',exact:true}).click();
+ const orders=page.getByRole('table',{name:'Orders'});
+ await expect(orders.getByRole('row',{name:/Paper fill .* manual/}).first()).toBeVisible();
+ await expect(orders.getByRole('row',{name:/Paper decision NSE_EQ\|INE848E01016 BUY .* BLOCKED_OR_UNCONFIRMED Risk per trade limit reached/})).toBeVisible();
+ await page.getByRole('button',{name:'Load broker orders'}).click();
+ await expect(orders.getByRole('row',{name:/Broker order RELIANCE BUY 5 ₹2,510\.45 complete Upstox · LIMIT 5 filled/})).toBeVisible({timeout:10000});
+ await expect(orders.getByRole('row',{name:/Broker trade RELIANCE BUY 5 ₹2,510\.45 Traded Upstox · order 231212000123/})).toBeVisible();
+ await page.getByLabel('Broker order (1)').uncheck();
+ await expect(orders.getByRole('row',{name:/Broker order RELIANCE/})).toHaveCount(0);
+ await page.getByLabel('Filter by instrument, ID, status or detail').fill('T77');
+ await expect(orders.getByRole('row')).toHaveCount(2);
+ // Automatic Upstox login card (the broker list above is mocked as configured).
+ let tokenState={configured:false,enabled:false,requestTime:'08:30',notifierUrl:null,userId:null,pending:false,lastResult:null};const tokenSettings=[];
+ await page.route('**/api/brokers/upstox/token-request',route=>route.request().method()==='GET'?route.fulfill({json:tokenState}):route.fulfill({json:{...tokenState,pending:true,lastRequestAt:1765682000000,notifierMatches:true}}));
+ await page.route('**/api/brokers/upstox/token-request/settings',route=>{const b=route.request().postDataJSON();tokenSettings.push(b);tokenState={...tokenState,configured:true,enabled:b.enabled,requestTime:b.requestTime,notifierUrl:'http://127.0.0.1:4000/api/brokers/upstox/token-webhook/'+'f'.repeat(64)};return route.fulfill({json:tokenState});});
+ await page.getByRole('button',{name:'Connections',exact:true}).click();
+ const tokenCard=page.getByRole('region',{name:'Automatic Upstox login'});
+ await tokenCard.getByLabel('Request the Upstox login automatically on trading days').check();
+ await tokenCard.getByRole('button',{name:'Create notifier webhook URL'}).click();
+ await expect(tokenCard.getByLabel(/Notifier webhook URL/)).toHaveValue(/token-webhook\/f{64}$/);
+ expect(tokenSettings[0]).toEqual({enabled:true,requestTime:'08:30'});
+ await tokenCard.getByRole('button',{name:'Request login now'}).click();
+ await expect(tokenCard.getByRole('status')).toHaveText('Requested. Approve it in the Upstox app or WhatsApp.');
+ await expect(tokenCard).toContainText('Waiting for your approval');
+ const webhook=await page.request.post(base+'/api/brokers/upstox/token-webhook/'+'0'.repeat(64),{data:{message_type:'access_token'}});
+ expect([400,404]).toContain(webhook.status());
+ // Analytics token card: the save is mocked; the reply carries the new status.
+ const analyticsSaves=[];
+ await page.route('**/api/brokers/upstox/analytics-token',route=>{analyticsSaves.push(route.request().postDataJSON());return route.fulfill({json:[{provider:'upstox',configured:true,authorized:false,dataAuthorized:true,analytics:{configured:true,valid:true,expiresAt:'2027-11-30T22:00:00.000Z',lastError:null}},{provider:'zerodha',configured:false,authorized:false,dataAuthorized:false}]});});
+ const analyticsCard=page.getByRole('region',{name:'Upstox analytics token'});
+ await expect(analyticsCard).toContainText('Not added');
+ await analyticsCard.getByLabel('Analytics token').fill('eyJ-example-analytics-token-value');
+ await analyticsCard.getByLabel('Expires on (as shown by Upstox)').fill('2027-12-01');
+ await analyticsCard.getByRole('button',{name:'Add analytics token'}).click();
+ await expect(analyticsCard.getByRole('status')).toHaveText('Analytics token checked with Upstox and saved.');
+ await expect(analyticsCard).toContainText('Market data nowAnalytics token');
+ expect(analyticsSaves).toEqual([{token:'eyJ-example-analytics-token-value',expiresOn:'2027-12-01'}]);
+ await expect(analyticsCard.getByLabel('Analytics token')).toHaveValue('');
+ for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
+ await page.setViewportSize({width:1440,height:900});
  // Trading Terminal: authorized history and a live quote, both mocked here.
  const bars=Array.from({length:200},(_,i)=>({timestamp:Date.UTC(2026,11,11,3,45)+i*300000,open:250000+i*10,high:250025+i*10,low:249980+i*10,close:250005+i*10,volume:1000+i}));
  const historyRequests=[];

@@ -23,12 +23,13 @@ export async function coreNode({clock = Date.now, disk = '/'} = {}) {
 
 export class ClusterMonitor {
   // Alerts for an unreachable AI server come from the health watcher; this only measures and records.
-  constructor({ai, clock = Date.now}) {
-    Object.assign(this, {ai, clock});
+  constructor({ai, clock = Date.now, store = null}) {
+    Object.assign(this, {ai, clock, store});
     this.last = null; this.lastHeartbeatAt = null; this.lastError = null; this.failures = 0; this.history = []; this.timer = null; this.checking = null;
   }
   // One heartbeat: fetch the AI server's status over the signed link and time it.
   async beat() {
+    if (this.store) await this.store.record('core', {at: this.clock(), ok: true, state: 'HEALTHY', status: await coreNode({clock: this.clock})}).catch(() => {});
     if (!this.ai) return null;
     if (this.checking) return this.checking;
     const started = this.clock();
@@ -39,12 +40,18 @@ export class ClusterMonitor {
         this.last = status; this.lastHeartbeatAt = this.clock(); this.lastError = null;
         this.failures = 0;
         this.record({at: started, ok: true, latencyMs});
+        await this.store?.record('ai', {at: started, ok: true, latencyMs, state: this.state(), status}).catch(() => {});
       } catch (e) {
         this.failures++; this.lastError = String(e.message ?? e).replace(/^Invalid operation: /, '').slice(0, 160);
         this.record({at: started, ok: false, latencyMs: null});
+        await this.store?.record('ai', {at: started, ok: false, state: this.state(), detail: this.lastError}).catch(() => {});
       } finally { this.checking = null; }
     })();
     return this.checking;
+  }
+  async recorded() {
+    try { return {core: await this.store.availability('core'), ai: this.ai ? await this.store.availability('ai') : null, backups: await this.store.backups()}; }
+    catch { return null; }
   }
   record(entry) { this.history.push(entry); if (this.history.length > HISTORY) this.history.shift(); }
   state(now = this.clock()) {
@@ -53,7 +60,7 @@ export class ClusterMonitor {
     if (now - this.lastHeartbeatAt > STALE_MS) return this.failures ? 'UNREACHABLE' : 'STALE';
     return this.failures ? 'DEGRADED' : 'HEALTHY';
   }
-  start() { if (!this.timer && this.ai) { void this.beat(); this.timer = setInterval(() => void this.beat(), HEARTBEAT_MS); this.timer.unref?.(); } }
+  start() { if (!this.timer && (this.ai || this.store)) { void this.beat(); this.timer = setInterval(() => void this.beat(), HEARTBEAT_MS); this.timer.unref?.(); } }
   stop() { clearInterval(this.timer); this.timer = null; }
   async snapshot() {
     const core = await coreNode({clock: this.clock}), now = this.clock();
@@ -65,6 +72,7 @@ export class ClusterMonitor {
         averageLatencyMs: ok.length ? Math.round(ok.reduce((s, h) => s + h.latencyMs, 0) / ok.length) : null},
       versionsMatch: Boolean(this.last && core.version.coreCommit !== 'unknown' && this.last.version?.gatewayCommit === core.version.coreCommit),
       heartbeatIntervalMs: HEARTBEAT_MS, staleAfterMs: STALE_MS, executionAllowed: false,
+      ...(this.store ? {recorded: await this.recorded()} : {}),
     };
   }
 }

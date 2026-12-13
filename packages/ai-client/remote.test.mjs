@@ -73,3 +73,23 @@ test('streamed chat yields validated events across chunk boundaries',async()=>{
  assert.deepEqual(cut.at(-1),{type:'error',error:'AI answer ended without completion'});
  await assert.rejects(collect(new AiRemote({origin,fetcher:ndjson([meta],'application/json')}).chatStream(key,{model:'local:4b',prompt:'hi'})),/AI gateway unavailable/);
 });
+test('AI server maintenance actions need their own confirmation phrase before leaving Core',async()=>{
+ const sent=[];const remote=new AiRemote({origin,fetcher:async(url,opts)=>{sent.push([url,JSON.parse(opts.body)]);return Response.json({action:JSON.parse(opts.body).action,restarting:true,executionAllowed:false});}});
+ assert.equal((await remote.nodeControl(key,'restart-gateway','RESTART_AI_GATEWAY')).restarting,true);
+ assert.deepEqual(sent,[[origin+'/v1/node-control',{action:'restart-gateway',confirmation:'RESTART_AI_GATEWAY'}]]);
+ for(const [a,c] of [['restart-gateway','FREE_AI_MODEL_MEMORY'],['shutdown','x'],['unload-models','yes']])await assert.rejects(remote.nodeControl(key,a,c),/Invalid AI server action/);
+ assert.equal(sent.length,1);
+ const status={node:'ai',version:{},cpu:{},memory:{},jobs:{},executionAllowed:false};
+ assert.deepEqual(await new AiRemote({origin,fetcher:async()=>Response.json(status)}).nodeStatus(key),status);
+ await assert.rejects(new AiRemote({origin,fetcher:async()=>Response.json({...status,executionAllowed:true})}).nodeStatus(key),/Invalid node status/);
+});
+test('archive candle requests are signed POSTs and the answer is checked',async()=>{
+ const seen=[];const answer=o=>async(url,init)=>{seen.push([url,init.method,JSON.parse(Buffer.from(init.body).toString()),Boolean(init.headers['x-qf-signature'])]);return new Response(JSON.stringify(o),{status:200,headers:{'content-type':'application/json'}});};
+ const q={provider:'upstox',instrument:'NSE_EQ|INE848E01016',interval:'1m',first:'2026-12-09',last:'2026-12-09'};
+ const ok={count:1,candles:[{timestamp:1,open:1,high:1,low:1,close:1,volume:1}],provenance:'OWNER_IMPORTED_UNVERIFIED',executionAllowed:false};
+ const remote=new AiRemote({origin:'https://ai.example.test',fetcher:answer(ok)});
+ assert.equal((await remote.archiveCandles(key,q)).count,1);
+ assert.deepEqual(seen,[['https://ai.example.test/v1/archive/candles','POST',q,true]]);
+ for(const bad of [{...ok,executionAllowed:true},{...ok,provenance:'VERIFIED'},{...ok,count:2},{...ok,candles:Array.from({length:5001},()=>ok.candles[0]),count:5001}])
+  await assert.rejects(new AiRemote({origin:'https://ai.example.test',fetcher:answer(bad)}).archiveCandles(key,q),/Invalid archive candle response/);
+});
