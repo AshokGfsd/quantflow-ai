@@ -12,6 +12,7 @@ import {exportStrategy} from '../strategy-store/files.mjs';
 import {DailySchedule} from '../automation/schedule.mjs';
 import {TelegramService,TEST_MESSAGE} from '../automation/telegram-setup.mjs';
 import {ConversationStore} from '../ai-conversations/index.mjs';
+import {AiConnection} from '../ai-client/remote.mjs';
 import {TradingCalendar} from '../market-data/calendar.mjs';
 const pool=createPaperPool();
 const limits={maxOrderValue:100000n,maxPositionQuantity:100n,maxQuoteAgeMs:100};
@@ -310,4 +311,29 @@ test('saved AI conversations: titled from the first question, ordered turns, ren
  assert.equal((await store.rename(first.conversationId,'VWAP notes')).title,'VWAP notes');
  await store.remove(first.conversationId);
  await assert.rejects(store.get(first.conversationId),/Invalid conversation/);
+});
+test('AI key rotation saves the new key before confirming and survives a failed confirmation',async()=>{
+ await pool.query('DELETE FROM ai_connections');
+ const keys=['a'.repeat(64),'b'.repeat(64),'c'.repeat(64)],used=[];let confirmFails=false,i=0;
+ const remote={pair:async()=>keys[0],models:async k=>{used.push(['models',k]);return ['qwen3.5:4b'];},
+  rotateKey:async k=>{used.push(['rotate',k]);return keys[++i];},
+  confirmRotation:async k=>{used.push(['confirm',k]);if(confirmFails)throw Error('down');return {rotated:true};},
+  pairingEvents:async k=>({key:{paired:true,keyCreatedAt:1,rotationPending:false},events:[{at:1000,event:'ROTATED',detail:null}]})};
+ const ai=new AiConnection({pool,origin:'https://ai.example.com',master:Buffer.alloc(32,9),remote});
+ await ai.pair('x'.repeat(43));
+ assert.deepEqual(await ai.rotate(),{rotated:true,confirmPending:false});
+ assert.deepEqual(used.slice(-2),[['rotate',keys[0]],['confirm',keys[1]]]);
+ assert.equal(await ai.key(),keys[1]);
+ confirmFails=true;
+ assert.deepEqual(await ai.rotate(),{rotated:false,confirmPending:true});
+ assert.equal(await ai.key(),keys[2],'the new key is kept; the gateway accepts it while the rotation is pending');
+ let audit=await ai.pairingAudit();
+ assert.deepEqual([audit.paired,audit.confirmPending,audit.keyAgeDays,audit.gateway.events[0].event],[true,true,0,'ROTATED']);
+ confirmFails=false;
+ assert.deepEqual(await ai.confirmRotation(),{rotated:true,confirmPending:false});
+ assert.deepEqual(used.at(-1),['confirm',keys[2]]);
+ audit=await ai.pairingAudit();assert.equal(audit.confirmPending,false);
+ await ai.disconnect();
+ assert.equal((await ai.pairingAudit()).paired,false);
+ await assert.rejects(ai.rotate(),/AI not paired/);
 });
