@@ -1,4 +1,5 @@
 import {adxSeries} from './regime.mjs';
+import {rangemapSignals} from './rangemap.mjs';
 // Causal technical indicator series. All prices in paise; warm-up is null.
 export const PERIOD_KINDS=['sma','ema','rsi','atr','volumeSma','highestHigh','lowestLow','momentum','bollingerUpper','bollingerLower','supertrend','macd','macdSignal','macdHistogram','adx','plusDi','minusDi'];
 export const RAW_KINDS=['close','open','high','low','volume','vwap'];
@@ -6,6 +7,8 @@ export const MACD_KINDS=['macd','macdSignal','macdHistogram'];
 // Opening range of the regular NSE session (09:15 IST): high or low of the first `minutes`,
 // defined only once the range has closed, so a candle never sees its own future.
 export const RANGE_KINDS=['openingRangeHigh','openingRangeLow'];
+// RangeMap signals (rangemap.mjs): 1 on the candle that confirms a breakout retest in that direction, else 0.
+export const RANGEMAP_KINDS=['rangemapLong','rangemapShort'];
 export const SESSION_OPEN_MINUTE=555;
 const IST_MS=19800000,DAY_MS=86400000,MIN_MS=60000;
 export const istMinute=ts=>Math.floor(((ts+IST_MS)%DAY_MS)/MIN_MS);
@@ -16,6 +19,7 @@ export function validateOperand(v){
  if(v.kind==='constant'){if(!exact(['kind','value'])||!Number.isFinite(v.value)||Math.abs(v.value)>1e12)throw Error('Invalid constant');return;}
  if(RAW_KINDS.includes(v.kind)){if(!exact(['kind']))throw Error('Invalid operand');return;}
  if(v.kind==='minuteOfDay'){if(!exact(['kind']))throw Error('Invalid operand');return;}
+ if(RANGEMAP_KINDS.includes(v.kind)){if(!exact(['kind','minutes'])||!integer(v.minutes,5,120))throw Error('Invalid RangeMap: opening range 5 to 120 minutes');return;}
  if(RANGE_KINDS.includes(v.kind)){if(!exact(['kind','minutes'])||!integer(v.minutes,5,120))throw Error('Invalid opening range: 5 to 120 minutes');return;}
  if(MACD_KINDS.includes(v.kind)){if(!exact(['kind','fast','slow','signal'])||!integer(v.fast,2,499)||!integer(v.slow,v.fast+1,500)||!integer(v.signal,2,500))throw Error('Invalid MACD parameters');return;}
  if(['bollingerUpper','bollingerLower','supertrend'].includes(v.kind)){if(!exact(['kind','period','multiplier'])||!integer(v.period,2,500)||typeof v.multiplier!=='number'||!Number.isFinite(v.multiplier)||v.multiplier<.1||v.multiplier>10)throw Error('Invalid indicator parameters');return;}
@@ -38,6 +42,7 @@ export function indicatorSeries(v,rows){
  if(v.kind==='constant')return out.fill(v.value);
  if(RAW_KINDS.includes(v.kind)&&v.kind!=='vwap')return rows.map(c=>c[v.kind]);
  if(v.kind==='minuteOfDay')return rows.map(c=>istMinute(c.timestamp));
+ if(RANGEMAP_KINDS.includes(v.kind)){const want=v.kind==='rangemapLong'?1:-1;return rangemapSignals(rows,v.minutes).map(x=>x===null?null:(x===want?1:0));}
  if(RANGE_KINDS.includes(v.kind)){
   const high=v.kind==='openingRangeHigh',end=SESSION_OPEN_MINUTE+v.minutes;let day=null,value=null,complete=false;
   for(let i=0;i<n;i++){const c=rows[i],d=Math.floor((c.timestamp+IST_MS)/DAY_MS),m=istMinute(c.timestamp);
