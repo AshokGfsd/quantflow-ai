@@ -486,8 +486,6 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(comparison.getByRole('row',{name:'LightGBM 0.6912 0.2489 0.5200 12'})).toBeVisible();
  await expect(comparison.getByRole('row',{name:'XGBoost 0.6934 0.2501 0.5100 9'})).toBeVisible();
  await expect(comparison).toContainText('Holdout: lower log loss LightGBM. Walk-forward folds won on log loss: LightGBM 2, XGBoost 1, tie 0 of 3.');
- await page.getByRole('button',{name:'Sign out'}).click();
- await expect(page.getByRole('heading',{name:'Research workspace'})).toBeVisible();
  // Sandbox: starts empty with no errors, picks a company, shows the exact order total. Nothing is submitted.
  await page.setViewportSize({width:1440,height:900});
  await page.route('**/api/sandbox/status',route=>route.fulfill({json:{configured:true,available:true}}));
@@ -503,6 +501,8 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await sandboxForm.getByLabel('Quantity').fill('3');
  await sandboxForm.getByLabel('Limit price (₹)').fill('125.50');
  await expect(sandboxForm.getByRole('status').filter({hasText:'Total order value'})).toContainText('₹376.50');
+ await page.getByRole('button',{name:'Sign out'}).click();
+ await expect(page.getByRole('heading',{name:'Research workspace'})).toBeVisible();
  await page.setViewportSize({width:1440,height:900});
  expect(errors).toEqual([]);
 });
