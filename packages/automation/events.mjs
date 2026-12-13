@@ -26,7 +26,8 @@ export const EVENT_CATALOG = Object.freeze({
   ANALYTICS_TOKEN_EXPIRING: 'QuantFlow: the Upstox analytics token expires soon.',
   AUTOMATION_STARTED: 'QuantFlow: paper automation started with Start All. Live execution stays locked.',
   AUTOMATION_STOPPED: 'QuantFlow: paper automation stopped with Stop All.',
-  AUTOMATION_CHECKS_FAILED: 'QuantFlow: the morning automation checks found a problem. Open Automation for details.'
+  AUTOMATION_CHECKS_FAILED: 'QuantFlow: the morning automation checks found a problem. Open Automation for details.',
+  PAPER_ACCOUNT_RESET: 'QuantFlow: the virtual account was reset. The previous ledger is archived.'
 });
 
 export const TELEGRAM_KINDS = Object.freeze(Object.keys(EVENT_CATALOG));

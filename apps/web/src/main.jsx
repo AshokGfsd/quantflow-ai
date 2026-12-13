@@ -87,7 +87,7 @@ function Workspace({theme,onTheme,onLogout}){
  {tab==='Cluster'&&<Cluster api={api}/>}
  {tab==='Orders'&&<Orders api={api} onNavigate={navigate}/>}
  {tab==='Live Trading'&&<LiveTrading api={api} onNavigate={navigate}/>}
- {tab==='Settings'&&<Settings api={api} theme={theme} onTheme={onTheme} account={account} onNavigate={navigate}/>}
+ {tab==='Settings'&&<Settings api={api} theme={theme} onTheme={onTheme} account={account} onNavigate={navigate} onAccountChanged={load}/>}
  {tab==='System'&&<><SystemHealth api={api}/><section className="capability-panel"><h2>Capability status</h2><p>Authenticated paper trading and historical research are available when the local database is healthy.</p><table><tbody>{[['Real-money execution','Locked'],['Live market feed','Upstox LTPC monitoring'],['Upstox / Zerodha','Read-only connections'],['AI cluster','Check AI Workspace'],['Data sources','Manual, historical and authorized quote monitoring']].map(([k,v])=><tr key={k}><td>{k}</td><td>{v}</td></tr>)}</tbody></table></section></>}
  </TerminalShell>;
 }

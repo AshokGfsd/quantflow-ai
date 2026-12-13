@@ -2,6 +2,7 @@ import TelegramSetup from './TelegramSetup.jsx';
 import React, {useEffect, useState} from 'react';
 import {ThemePicker} from './TerminalShell.jsx';
 import PaperCostModel from './PaperCostModel.jsx';
+import AccountReset from './AccountReset.jsx';
 import AuditViews from './AuditViews.jsx';
 
 const rupees = v => { try { const n = BigInt(v), a = n < 0n ? -n : n; return (n < 0n ? '-' : '') + '₹' + (a / 100n).toLocaleString('en-IN') + '.' + String(a % 100n).padStart(2, '0'); } catch { return '—'; } };
@@ -18,7 +19,7 @@ export function riskValue(v, kind) {
 }
 
 // One place for preferences and a summary of how the account is configured, with links to where each is changed.
-export default function Settings({api, theme, onTheme, account, onNavigate}) {
+export default function Settings({api, theme, onTheme, account, onNavigate, onAccountChanged}) {
   const [health, setHealth] = useState(null), [risk, setRisk] = useState(undefined), [cluster, setCluster] = useState(null);
   useEffect(() => {
     let alive = true;
@@ -39,6 +40,7 @@ export default function Settings({api, theme, onTheme, account, onNavigate}) {
         <tr><td>Execution</td><td>{account.halted ? 'Paused' : 'Enabled'}</td></tr>
         <tr><td>Mode</td><td>Paper only. Real-money orders are unavailable.</td></tr>
       </tbody></table></div>}
+      {account && <AccountReset api={api} account={account} onReset={onAccountChanged}/>}
     </section>
     {account && <section aria-labelledby="settings-risk"><h2 id="settings-risk">Risk limits</h2>
       {risk === undefined ? <p>Loading…</p> : risk === false ? <p>Risk limits could not be loaded.</p> : risk === null ? <p>No risk limits saved yet.</p> : <div className="table-scroll"><table aria-label="Risk limits"><tbody>

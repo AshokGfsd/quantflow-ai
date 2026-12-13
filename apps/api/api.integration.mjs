@@ -115,3 +115,26 @@ test('Telegram setup routes keep the token on Core',async()=>{
  const audit=(await request('/api/audit-log')).body;
  assert.ok(!JSON.stringify(audit).includes('AAHdqTcv'),'the audit log keeps field names only');
 });
+test('account reset archives the ledger and starts again with fresh cash',async()=>{
+ const login=await request('/api/login','POST',{password},null);cookie=login.cookie.split(';')[0];
+ const before=(await request('/api/paper/history')).body;assert.ok(before.length>0,'the first test left fills to archive');
+ assert.equal((await request('/api/paper/account/reset','POST',{cash:'5000000'})).status,400,'the confirmation is required');
+ assert.equal((await request('/api/paper/account/reset','POST',{cash:'0',confirmation:'RESET_PAPER_ACCOUNT'})).status,400);
+ const reset=await request('/api/paper/account/reset','POST',{cash:'5000000',confirmation:'RESET_PAPER_ACCOUNT'});
+ assert.equal(reset.status,200);assert.match(reset.body.archivedAccountId,/^owner:archived:[0-9]{13}$/);
+ assert.equal(reset.body.fills,before.length);
+ const account=(await request('/api/paper/account')).body;
+ assert.deepEqual([account.cash,account.positions,account.halted],['5000000',[],false]);
+ assert.deepEqual((await request('/api/paper/history')).body,[]);
+ const archived=await request('/api/paper/history?account='+encodeURIComponent(reset.body.archivedAccountId));
+ assert.deepEqual(archived.body.map(f=>f.orderId),before.map(f=>f.orderId),'the old ledger stays readable');
+ assert.equal((await request('/api/paper/tax-export?format=json&account='+encodeURIComponent(reset.body.archivedAccountId))).status,200);
+ assert.equal((await request('/api/paper/history?account=owner:archived:0000000000000')).status,400);
+ assert.equal((await request('/api/paper/history?account=someone-else')).status,400);
+ const checks=(await request('/api/automation/center/check','POST',{})).body.checks;
+ assert.equal(checks.find(c=>c.id==='reconciliation').status,'PASS','the fresh ledger reconciles');
+ assert.equal((await request('/api/paper/pending')).body.filter(p=>['OPEN','TRIGGERED','PARTIALLY_FILLED'].includes(p.state)).length,0);
+ const resets=(await request('/api/paper/account/resets')).body;
+ assert.deepEqual([resets.length,resets[0].archivedAccountId,resets[0].newInitialCash],[1,reset.body.archivedAccountId,'5000000']);
+ assert.ok((await request('/api/automation/events')).body.some(e=>e.kind==='PAPER_ACCOUNT_RESET'));
+});

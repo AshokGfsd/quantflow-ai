@@ -29,6 +29,7 @@ import {ClusterMonitor} from '../../packages/cluster/index.mjs';
 import {liveReadiness} from '../../packages/live/readiness.mjs';
 import {ComplianceStore} from '../../packages/compliance/index.mjs';
 import {taxReport,taxCsv,financialYear} from '../../packages/paper-store/tax-export.mjs';
+import {resetPaperAccount,listResets,isArchiveId} from '../../packages/paper-store/reset.mjs';
 import {currentMode,inRegularSession} from '../../packages/automation/modes.mjs';
 import {UpstoxTokenAutomation} from '../../packages/broker-adapters/token-request.mjs';
 import {fetchHistory} from '../../packages/market-data/history.mjs';
@@ -325,6 +326,17 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   res.status(201).json(await store.snapshot('owner'));
  });
  app.get('/api/paper/account',async(req,res)=>res.json(await store.snapshot('owner')));
+ // Account reset: the old ledger moves to a halted archive account; automation must be stopped first.
+ app.post('/api/paper/account/reset',async(req,res)=>{
+  if(!brokerPool)return res.status(503).json({error:'Database unavailable'});
+  const guard=async()=>{if((await runner?.status())?.enabled||pendingMatcher?.status().enabled)throw Error('Invalid operation: stop paper automation and pending matching first (Stop All on Automation)');};
+  const out=await resetPaperAccount(brokerPool,fields(req.body,['cash','confirmation']),{clock,guard});
+  await automation?.event('PAPER_ACCOUNT_RESET',`Virtual account reset; ${out.fills} fill(s) archived as ${out.archivedAccountId}.`,'paper-reset:'+out.archivedAccountId).catch(()=>{});
+  res.json(out);
+ });
+ app.get('/api/paper/account/resets',async(req,res)=>res.json(brokerPool?await listResets(brokerPool):[]));
+ // Archived ledgers stay readable: ?account=owner:archived:<ms> for history and tax export.
+ const ledgerAccount=async q=>{if(q===undefined)return 'owner';if(!isArchiveId(q)||!brokerPool||!(await listResets(brokerPool)).some(r=>r.archivedAccountId===q))throw Error('Invalid archived account');return q;};
  app.get('/api/paper/valuation',async(req,res)=>{const book=await store.accounting('owner'),feed=market?.snapshot(),now=clock();res.json({...markPortfolio(book,feed,now),day:markDay(book,feed,now)});});
  app.get('/api/paper/export',async(req,res)=>res.json({mode:'PAPER',exportedAt:new Date(clock()).toISOString(),fills:await store.history('owner',{all:true})}));
  if(brokerPool)app.get('/api/system/health',async(req,res)=>res.json(await systemHealth({pool:brokerPool,market,ai:aiConnection,runner,clock})));
@@ -349,14 +361,14 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   if(result.fill)await automation?.event('PAPER_FILL','Pending simulated order slice filled.','paper:'+result.fill.orderId).catch(()=>{});
   res.json(result);
  });
- app.get('/api/paper/history',async(req,res)=>res.json(await store.history('owner')));
+ app.get('/api/paper/history',async(req,res)=>res.json(await store.history(await ledgerAccount(req.query.account))));
  // Trade-wise FIFO P&L of the paper ledger for one financial year, as JSON or CSV. Simulated trades; not a tax statement.
  app.get('/api/paper/tax-export',async(req,res)=>{
   const fy=typeof req.query.fy==='string'?req.query.fy:financialYear(clock()),format=req.query.format??'json';
   if(!['json','csv'].includes(format))throw Error('Invalid export format');
-  const report=taxReport(await store.history('owner',{all:true}),fy);
+  const account=await ledgerAccount(req.query.account),report=taxReport(await store.history(account,{all:true}),fy);
   if(format==='json')return res.json(report);
-  res.set('Content-Disposition',`attachment; filename="quantflow-paper-tax-${fy}.csv"`).type('text/csv; charset=utf-8').send(taxCsv(report));
+  res.set('Content-Disposition',`attachment; filename="quantflow-paper-tax-${fy}${account==='owner'?'':'-'+account.split(':').pop()}.csv"`).type('text/csv; charset=utf-8').send(taxCsv(report));
  });
  if(strategyStore){
   app.get('/api/strategies',async(req,res)=>res.json(await strategyStore.list()));
