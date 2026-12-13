@@ -14,7 +14,8 @@ export default function AiWorkspace({api,onNavigate}){
  const [saving,setSaving]=useState(()=>{try{return localStorage.getItem('qf-save-chats')==='1';}catch{return false;}}),[conversationId,setConversationId]=useState(null),[saved,setSaved]=useState([]);
  async function refreshSaved(){try{setSaved(await api('ai/conversations'));}catch{setSaved([]);}}
  useEffect(()=>{if(saving)refreshSaved();},[saving]);
- function toggleSaving(on){setSaving(on);try{localStorage.setItem('qf-save-chats',on?'1':'0');}catch{}}
+ useEffect(()=>{api('user').then(u=>{if(typeof u?.settings?.saveConversations==='boolean')setSaving(u.settings.saveConversations);}).catch(()=>{});},[]);
+ function toggleSaving(on){setSaving(on);try{localStorage.setItem('qf-save-chats',on?'1':'0');}catch{}api('user/settings',{saveConversations:on}).catch(()=>{});}
  async function openSaved(id){const c=await api('ai/conversations/'+id);setMessages(c.turns.map(t=>({id:'saved-'+t.seq,question:t.question,answer:t.answer})));setConversationId(c.id);setChatError('');}
  async function removeSaved(id){await api('ai/conversations/'+id+'/remove',{});if(id===conversationId)setConversationId(null);await refreshSaved();}
  const [view,setView]=useState('chat'),[status,setStatus]=useState(null),[statusError,setStatusError]=useState(''),[code,setCode]=useState(''),[model,setModel]=useState(''),[fallbackModel,setFallbackModel]=useState('');
