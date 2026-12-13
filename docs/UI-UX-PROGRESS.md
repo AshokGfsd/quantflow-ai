@@ -83,7 +83,7 @@ The UI redesign brief (liquid glass design system for every page) is a multi-wee
 | BUG-073 | Settings | Enhancement | Preview record counts and date ranges before removing old records. | Pending |
 | BUG-074 | Settings | Enhancement | Show a guided setup and verification flow for optional two-factor sign-in. | Pending |
 | BUG-075 | Sandbox | Enhancement | Offer company search and selectable suggestions for sandbox orders. | Pending |
-| BUG-076 | Sandbox | Enhancement | Accept rupees, convert to paise internally and preview the total order value. | Pending |
+| BUG-076 | Sandbox | Enhancement | Accept rupees, convert to paise internally and preview the total order value. | Partly implemented: limit price takes rupees. Total-value preview not yet built; unverified in browser |
 | BUG-077 | Sandbox | UI/UX | Explain why the list is empty and disable submission until an eligible command is selected. | Pending |
 | BUG-078 | Sandbox | UI/UX | Show a test order preview and a searchable journal with clear distinctions between a receipt and a confirmed fill. | Pending |
 | BUG-079 | System | UI/UX | Show supported features and current state side by side, including the stopped feed. | Pending |
