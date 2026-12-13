@@ -150,6 +150,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
     await page.getByRole('button',{name:'Save daily schedule'}).click();
     await expect(page.getByText('Schedule saved.')).toBeVisible();
    }
+   if(route==='Settings'&&width===1440){const tg=page.locator('.telegram-setup');await expect(tg.getByText('Create a bot with @BotFather')).toBeVisible();await expect(tg.getByLabel('Bot token')).toHaveAttribute('type','password');await tg.getByLabel('Bot token').fill('not-a-bot-token');await tg.getByRole('button',{name:'Save bot token'}).click();await expect(tg.getByRole('alert')).toContainText('Invalid Telegram bot token');}
    if(route==='Market Watch'){await expect(page.getByRole('heading',{name:'NSE trading calendar'})).toBeVisible();await expect(page.getByText('Calendar sources (2026')).toBeVisible();}
    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
    const clipped=await page.locator('[data-workspace]').evaluate(el=>[...el.querySelectorAll('input:not([type=checkbox]),select,textarea')].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().right>window.innerWidth+1).length);
