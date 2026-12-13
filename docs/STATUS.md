@@ -97,6 +97,10 @@ The deployed host returned a valid Ollama Qwen3.5:4b answer in 5.02 seconds with
 
 The user's actual AI host failed after updating to 96b5230 with `PermissionError: [Errno 13] Permission denied: '/app/gateway.py'`. The update script uses `umask 077`, which is appropriate for private backup/configuration files but can create owner-only source files on checkout. Python runtime Dockerfiles now set copied application source modes to 0644 explicitly; the Core build normalizes read/traverse access in its application tree before the final non-root stage. Existing private state directories, secrets, data volumes, runtime users, capability restrictions and read-only root filesystems remain unchanged. The deployment-config job reproduces restrictive source modes, builds both base images and checks non-root source access/import. Optional worker image builds and actual host recovery remain unverified. Do not chmod runtime, secrets or backup directories.
 
+## Recovery and outage tests
+
+[RECOVERY_TESTS.md](RECOVERY_TESTS.md) lists what is tested and what is not. Merged: Redis restart at the session layer (#64). Open for approval: Redis through the whole API (#65), AI-server and broker outage, mid-order MySQL loss and container crash recovery (#67). See [HANDOFF.md](HANDOFF.md) for the current open pull requests and what needs the owner.
+
 ## Security review
 
 [SECURITY_REVIEW.md](SECURITY_REVIEW.md) records the final security review (QF-121): the checks run, the finding that was fixed, accepted risks, and what the review cannot show.
