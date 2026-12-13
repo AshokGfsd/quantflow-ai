@@ -58,6 +58,14 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("No update journal", r.stderr)
 
+    def test_report_is_written_without_secrets(self):
+        r = lib('set -u; cd "$(mktemp -d)" && mkdir -p runtime/core && printf "QF_REDIS_PASSWORD=supersecret\n" > runtime/core/config.env && docker(){ return 1; } && qf_report core http://127.0.0.1:4000 "Sign in" >/dev/null && cat runtime/core/install-report.txt && stat -c %a runtime/core/install-report.txt')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Role: core", r.stdout)
+        self.assertIn("Next step: Sign in", r.stdout)
+        self.assertNotIn("supersecret", r.stdout)
+        self.assertTrue(r.stdout.strip().endswith("600"))
+
     def test_uninstall_without_installed_roles_changes_nothing(self):
         r = lib("cd \"$(mktemp -d)\" && qf_uninstall")
         self.assertEqual(r.returncode, 0)
