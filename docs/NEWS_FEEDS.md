@@ -21,7 +21,7 @@ Exchanges sometimes block automated readers or move their feeds. When that happe
   - Only public `https://` addresses with a host name and port 443 are accepted, with no user name or password.
   - Host names that resolve to private, loopback, link-local, carrier-grade NAT or multicast addresses are refused at connection time. A feed therefore cannot reach the servers' own network.
   - Redirects are not followed: add the final address instead.
-  - A feed may be at most 2 MB and must answer within 15 seconds. At most 20 feeds can be added.
+  - A feed may be at most 2 MB, may pause for at most 15 seconds, and must finish within 30 seconds in total. At most 20 feeds can be added.
 - **Parsing:**
   - RSS 2.0, RSS 1.0 and Atom are read.
   - Documents with a `DOCTYPE` or entity declarations are refused.

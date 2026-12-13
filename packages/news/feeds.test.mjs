@@ -57,6 +57,9 @@ test('fetching refuses redirects, errors and oversize bodies',async()=>{
  await assert.rejects(fetchFeed('https://x.com/a',{requester:fake(301,[])}),/redirected/);
  await assert.rejects(fetchFeed('https://x.com/a',{requester:fake(503,[])}),/HTTP 503/);
  await assert.rejects(fetchFeed('http://x.com/a',{requester:fake(200,[])}),/Invalid feed URL/);
+ // A server that keeps sending slowly is cut off by the total deadline.
+ const slow=(url,opts,cb)=>{const req=new EventEmitter();req.end=()=>{const res=new EventEmitter();res.statusCode=200;res.resume=()=>{};cb(res);const t=setInterval(()=>res.emit('data',Buffer.from('x')),5);req.destroy=e=>{clearInterval(t);req.emit('error',e);};};return req;};
+ await assert.rejects(fetchFeed('https://x.com/a',{requester:slow,totalMs:60}),/longer than 30 seconds/);
 });
 test('store records failures per feed without stopping the others',async()=>{
  const feeds=[{id:'a'.repeat(32),name:'Good',url:'https://good.example.com/rss',language:'en'},{id:'b'.repeat(32),name:'Bad',url:'https://bad.example.com/rss',language:'en'}],calls=[];
