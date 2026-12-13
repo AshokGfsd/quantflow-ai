@@ -62,7 +62,7 @@ export function streamEvent(e,expectedModels){
 export class AiRemote {
  constructor({origin,fetcher=fetch}){this.origin=validateOrigin(origin);this.fetcher=fetcher;}
  async request(path,method,body,key){
-  if(!['/v1/pair','/v1/models','/v1/chat','/v1/model-status','/v1/model-control','/v1/model-settings','/v1/strategy','/v1/context-chat','/v1/archive/status','/v1/archive/import','/v1/ml/status','/v1/ml/train','/v1/ml/candidate','/v1/ml/promote','/v1/ml/revoke','/v1/ml/predict','/v1/ml/monitor','/v1/ml/export','/v1/sentiment/status','/v1/sentiment/classify','/v1/node-status','/v1/node-control'].includes(path))throw Error('Invalid AI endpoint');
+  if(!['/v1/pair','/v1/pairing/rotate','/v1/pairing/confirm','/v1/pairing/events','/v1/models','/v1/chat','/v1/model-status','/v1/model-control','/v1/model-settings','/v1/strategy','/v1/context-chat','/v1/archive/status','/v1/archive/import','/v1/ml/status','/v1/ml/train','/v1/ml/candidate','/v1/ml/promote','/v1/ml/revoke','/v1/ml/predict','/v1/ml/monitor','/v1/ml/export','/v1/sentiment/status','/v1/sentiment/classify','/v1/node-status','/v1/node-control'].includes(path))throw Error('Invalid AI endpoint');
   const bytes=body===undefined?Buffer.alloc(0):Buffer.from(JSON.stringify(body));
   const headers=body===undefined?{}:{'Content-Type':'application/json'};
   if(key){checkKey(key);Object.assign(headers,signAIRequest({key:Buffer.from(key),method,path,body:bytes}));}
@@ -75,6 +75,10 @@ export class AiRemote {
   }catch{throw Error('AI gateway unavailable or rejected request');}
  }
  async pair(code){if(typeof code!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(code))throw Error('Invalid pairing code');const r=await this.request('/v1/pair','POST',{code});if(r.protocol!==1||r.scope!=='research-only')throw Error('Invalid AI pairing response');checkKey(r.key);return r.key;}
+ async rotateKey(key){const r=await this.request('/v1/pairing/rotate','POST',{},key);if(r.protocol!==1||r.scope!=='research-only')throw Error('Invalid rotation response');checkKey(r.key);return r.key;}
+ async confirmRotation(key){const r=await this.request('/v1/pairing/confirm','POST',{},key);if(r.rotated!==true)throw Error('Invalid rotation confirmation');return r;}
+ async pairingEvents(key){const r=await this.request('/v1/pairing/events','GET',undefined,key);if(!r||!Array.isArray(r.events)||r.events.length>100||typeof r.key!=='object')throw Error('Invalid pairing events response');
+  return {key:{paired:r.key.paired===true,keyCreatedAt:Number.isSafeInteger(r.key.keyCreatedAt)?r.key.keyCreatedAt:null,rotationPending:r.key.rotationPending===true},events:r.events.filter(e=>e&&Number.isSafeInteger(e.at)&&typeof e.event==='string'&&/^[A-Z_]{3,32}$/.test(e.event)).map(e=>({at:e.at*1000,event:e.event,detail:typeof e.detail==='string'?e.detail.slice(0,120):null}))};}
  async models(key){const r=await this.request('/v1/models','GET',undefined,key);if(!Array.isArray(r.models)||r.models.length>1000||r.models.some(m=>typeof m!=='string'||m.length>128))throw Error('Invalid AI model response');return r.models;}
  async sentimentStatus(key){const r=await this.request('/v1/sentiment/status','GET',undefined,key);if(r.executionAllowed!==false||typeof r.available!=='boolean'||typeof r.loaded!=='boolean')throw Error('Invalid sentiment status');return r;}
  async sentiment(key,rows){if(!Array.isArray(rows)||rows.length<1||rows.length>5||Buffer.byteLength(JSON.stringify(rows))>32768)throw Error('Invalid sentiment batch');return this.request('/v1/sentiment/classify','POST',rows,key);}
@@ -153,6 +157,35 @@ export class AiConnection {
    await this.pool.execute('INSERT INTO ai_connections (id,origin,encrypted_key) VALUES (1,?,?) ON DUPLICATE KEY UPDATE origin=?,encrypted_key=?,connected_at=CURRENT_TIMESTAMP(3)',[this.origin,encrypted,this.origin,encrypted]);
    return this.status();
   }finally{this.#busy=false;}
+ }
+ // Credential rotation: the gateway issues a new key and keeps accepting the old one until the
+ // new key confirms. Core saves the new key before confirming, so a failure never locks it out.
+ async rotate(){
+  if(this.#busy)throw Error('Invalid operation: pairing busy');
+  this.#busy=true;
+  try{
+   const old=await this.key();if(!old)throw Error('Invalid operation: AI not paired');
+   const next=await this.remote.rotateKey(old);
+   await this.pool.execute('UPDATE ai_connections SET encrypted_key=?,rotated_at=CURRENT_TIMESTAMP(3),confirm_pending=TRUE WHERE id=1 AND origin=?',[encryptKey(next,this.master,this.origin),this.origin]);
+   try{await this.remote.confirmRotation(next);}catch{return {rotated:false,confirmPending:true};}
+   await this.pool.execute('UPDATE ai_connections SET confirm_pending=FALSE WHERE id=1');
+   return {rotated:true,confirmPending:false};
+  }finally{this.#busy=false;}
+ }
+ async confirmRotation(){
+  const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');
+  await this.remote.confirmRotation(key);
+  await this.pool.execute('UPDATE ai_connections SET confirm_pending=FALSE WHERE id=1');
+  return {rotated:true,confirmPending:false};
+ }
+ // Key age from Core's record, plus the gateway's pairing audit trail.
+ async pairingAudit(){
+  const [[row]]=await this.pool.execute('SELECT connected_at,rotated_at,confirm_pending FROM ai_connections WHERE id=1 AND origin=?',[this.origin]);
+  if(!row)return {paired:false,events:[],gateway:null};
+  const since=new Date(row.rotated_at??row.connected_at).getTime();
+  let gateway=null,error=null;
+  try{const key=await this.key();gateway=await this.remote.pairingEvents(key);}catch{error='The AI server did not return its pairing log.';}
+  return {paired:true,keySince:since,keyAgeDays:Math.floor((Date.now()-since)/86400000),rotationDue:Date.now()-since>90*86400000,confirmPending:Boolean(row.confirm_pending),gateway,error};
  }
  async disconnect(){if(this.#busy)throw Error('Invalid operation: pairing busy');await this.pool.execute('DELETE FROM ai_connections WHERE id=1');return this.status();}
  async sentimentStatus(){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.sentimentStatus(key);}
