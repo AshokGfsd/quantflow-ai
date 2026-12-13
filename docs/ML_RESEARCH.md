@@ -52,3 +52,9 @@ To keep the AI server free for chat, explanations and scanning while the market 
 - **Continuous candidate research:** the hourly check records `DEFERRED_MARKET_HOURS` during the session and trains on the first check after the close.
 
 Weekends and NSE holidays are not market hours.
+
+## Model registry on the Trading Core
+
+Each model installed on the Trading Core is recorded in `core_ml_model_registry` (migration 042), along with its model text, SHA-256, metadata and status (Active, Replaced or Removed). The registry keeps the active model and the 10 most recent others. Installing the same model again keeps a single entry.
+
+**Make active** (in Model on Trading Core → Model registry) reinstalls an earlier model without the AI server. Like an install, it needs the same confirmation. It checks the stored hash and that the model parses, and refuses the model if either fails. Removing the model from Core marks it Removed in the registry.

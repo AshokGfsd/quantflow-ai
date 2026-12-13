@@ -53,3 +53,11 @@ From **AI server maintenance** on the Cluster page:
 - **Limits:** Core cannot restart Ollama or the host. The gateway has no Docker access, by design.
 
 **Updates** run on the AI server itself, because `update.sh` takes an encrypted backup, checks the target commit against the release policy and can roll back. Trading Core cannot change software on another server. **Update the AI server** shows the command with Core's own commit filled in, so both servers end up on the same release.
+
+## Stored health and availability
+
+Every heartbeat is stored, so the page can show availability over time and not only the latest state:
+- `server_nodes`: each server's latest state, when it was last seen, and a summary of its version, CPU, memory, disk and uptime.
+- `service_health`: one row per heartbeat, kept 7 days.
+
+The page shows each server's availability over 24 hours and 7 days, with the median and 95th-percentile round trip. The Trading Core records itself on every heartbeat while it runs (migration 041).

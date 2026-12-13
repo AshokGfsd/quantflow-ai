@@ -203,6 +203,8 @@ jobs:
           recipient=$(age-keygen -y "$RUNNER_TEMP/qf-identity.txt")
           bash deploy.sh backup-core "$RUNNER_TEMP/quantflow.age" "$recipient"
           bash deploy.sh verify-backup "$RUNNER_TEMP/quantflow.age" "$RUNNER_TEMP/qf-identity.txt"
+          curl -fsS -c "$RUNNER_TEMP/backup-cookies" -H 'Origin: http://127.0.0.1:4000' -H 'Content-Type: application/json' -d '{"password":"quantflow-browser-ci-password"}' http://127.0.0.1:4000/api/login >/dev/null
+          curl -fsS -b "$RUNNER_TEMP/backup-cookies" http://127.0.0.1:4000/api/cluster | python -c 'import sys,json; b=json.load(sys.stdin)["recorded"]["backups"]["records"]; assert [r["action"] for r in b if r["fileName"]=="quantflow.age"][:2]==["VERIFY","BACKUP"], b; assert all(len(r["sha256"])==64 for r in b)'
           docker compose --env-file runtime/core/config.env -f docker-compose.core.yml down -v
           rm -rf runtime/core
           bash deploy.sh restore-core "$RUNNER_TEMP/quantflow.age" "$RUNNER_TEMP/qf-identity.txt" --confirm-new-instance
