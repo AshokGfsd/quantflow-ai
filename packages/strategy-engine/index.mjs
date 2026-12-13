@@ -1,5 +1,6 @@
 import {regimeReport,regimeSeries,TRENDS,VOLATILITIES} from './regime.mjs';
 import {validateOperand,indicatorSeries} from './indicators.mjs';
+import {validateProfile,timeframeMinutes,aggregateCandles,candleSpacing,entryQuantity,windowBlock,istDay} from './profile.mjs';
 import {reportMetrics} from './metrics.mjs';
 import {equityCharges,validateCostModel,emptyCharges,addCharges,chargesView,costModelAssumption} from '../paper-engine/charges.mjs';
 // Deterministic, long-only research engine. Prices and balances are integer paise.
@@ -27,8 +28,9 @@ export function validateFilters(f) {
   }
 }
 export function validateStrategy(s) {
-  object(s, ['entry','exit','quantity','maxOrderValue','feeBps','slippageBps','filters']);
+  object(s, ['entry','exit','quantity','maxOrderValue','feeBps','slippageBps','filters','profile']);
   if (s.filters !== undefined) validateFilters(s.filters);
+  if (s.profile !== undefined) validateProfile(s.profile);
   let nodes = 0;
   function condition(c, depth = 0) {
     if (++nodes > 64 || depth > 5) fail('Strategy too complex');
@@ -74,7 +76,8 @@ export function compileStrategy(raw, rows, {modelProbability = () => null} = {})
   const f=s.filters??{}, regimes=f.regime?regimeSeries(rows):null, volume=f.liquidity?indicatorSeries({kind:'volumeSma',period:f.liquidity.period},rows):null;
   // Every reason an entry at candle i is filtered out; empty when it may proceed.
   function blocked(i) {
-    const out=[];
+    const out=[],outside=windowBlock(s,rows[i].timestamp);
+    if(outside)out.push(outside);
     if(f.regime){const r=regimes[i];
       if(!r)out.push('regime not known yet');
       else{if(f.regime.trends&&!f.regime.trends.includes(r.trend))out.push('regime '+r.trend+' not allowed');
@@ -87,18 +90,24 @@ export function compileStrategy(raw, rows, {modelProbability = () => null} = {})
   return {strategy:s,entry:i=>rawEntry(i)&&blocked(i).length===0,rawEntry,blocked,exit:predicate(s.exit)};
 }
 const ceilDiv=(a,b)=>(a+b-1n)/b;
-export function backtest(raw, rows, initialCapital, costModel = null, {modelProbability = null} = {}) {
+export function backtest(raw, input, initialCapital, costModel = null, {modelProbability = null} = {}) {
   if (!int(initialCapital,1,1e12)) fail('Invalid initial capital');
+  validateCandles(input);
+  // A strategy with a longer timeframe can be tested on 1-minute candles: they are grouped first.
+  const minutes=timeframeMinutes(validateStrategy(raw)), spacing=candleSpacing(input), warnings=[];
+  let rows=input, aggregatedFrom=null;
+  if(minutes>1&&spacing===1){rows=aggregateCandles(input,minutes);aggregatedFrom='1m';validateCandles(rows);}
+  else if(spacing!==null&&spacing!==minutes)warnings.push(`Candles are ${spacing} minutes apart but the strategy timeframe is ${minutes} minutes; results use the candles as given.`);
   const model=costModel===null?null:validateCostModel(costModel);
   const {strategy:s,entry,rawEntry,blocked,exit}=compileStrategy(raw,rows,modelProbability?{modelProbability}:{});
-  const filtered=[];
+  const filtered=[],entriesByDay=new Map(),cap=s.profile?.maxTradesPerDay??null;
   const charges=emptyCharges();
   let cash=BigInt(initialCapital), held=0n, cost=0n, pending=null, peak=cash, drawdown=0, wins=0, losses=0, entryCost=0n, realized=0n;
   const trades=[],equity=[],rejections=[];
   for(let i=0;i<rows.length;i++) {
     const c=rows[i];
     if(pending) {
-      const buy=pending==='BUY', qty=buy?BigInt(s.quantity):held;
+      const buy=pending==='BUY', qty=buy?entryQuantity(s,ceilDiv(BigInt(c.open)*(10000n+BigInt(s.slippageBps)),10000n)):held;
       const p=BigInt(c.open), slip=BigInt(s.slippageBps), price=buy?ceilDiv(p*(10000n+slip),10000n):p*(10000n-slip)/10000n;
       const value=price*qty, breakdown=model&&price>0n&&qty>0n?equityCharges({side:pending,valuePaise:value,model}):null, fee=breakdown?breakdown.total:ceilDiv(value*BigInt(s.feeBps),10000n);
       if(price>0n&&qty>0n&&(!buy|| (value<=BigInt(s.maxOrderValue)&&cash>=value+fee))&&qty<=BigInt(rows[i-1].volume)) {
@@ -111,10 +120,16 @@ export function backtest(raw, rows, initialCapital, costModel = null, {modelProb
     const mark=cash+held*BigInt(c.close); if(mark>peak)peak=mark;
     drawdown=Math.max(drawdown,Number(peak-mark)/Number(peak));
     equity.push({timestamp:c.timestamp,value:String(mark)});
-    if(i<rows.length-1) { pending=held>0n?(exit(i)?'SELL':null):(entry(i)?'BUY':null); if(held===0n&&!pending&&s.filters&&rawEntry(i))filtered.push({timestamp:c.timestamp,reasons:blocked(i)}); }
+    if(i<rows.length-1) {
+      pending=held>0n?(exit(i)?'SELL':null):(entry(i)?'BUY':null);
+      const day=istDay(c.timestamp);
+      if(pending==='BUY'&&cap!==null&&(entriesByDay.get(day)??0)>=cap){pending=null;filtered.push({timestamp:c.timestamp,reasons:[`maximum ${cap} entries per day reached`]});}
+      else if(pending==='BUY')entriesByDay.set(day,(entriesByDay.get(day)??0)+1);
+      else if(held===0n&&(s.filters||s.profile?.entryWindow)&&rawEntry(i))filtered.push({timestamp:c.timestamp,reasons:blocked(i)});
+    }
   }
   const final=BigInt(equity.at(-1).value);
   const result={initialCapital:String(initialCapital),finalEquity:String(final),netPnl:String(final-BigInt(initialCapital)),realizedPnl:String(realized),cash:String(cash),openQuantity:String(held),fees:String(cost),maxDrawdown:drawdown,wins,losses,trades,equity,rejections,costModel:model,...(model?{charges:chargesView(charges)}:{}),assumptions:'Research only; next-bar open with slippage; no forced final liquidation; prior-bar volume cap is not an execution guarantee. '+(model?costModelAssumption(model,rows[0].timestamp)+' The strategy feeBps is not used.':'Flat feeBps per fill; no statutory charge schedule.')};
-  const filters=s.filters?{settings:s.filters,blockedEntries:filtered.length,examples:filtered.slice(0,20),...(s.filters.model&&!modelProbability?{model:'NOT_EVALUATED: no model scores for these candles, so every entry the model filter gates is blocked'}:{})}:null;
-  return {...result,...(filters?{filters}:{}),metrics:reportMetrics(result,rows),regimes:regimeReport(rows,trades)};
+  const filters=(s.filters||s.profile)?{settings:s.filters??null,blockedEntries:filtered.length,examples:filtered.slice(0,20),...(s.filters?.model&&!modelProbability?{model:'NOT_EVALUATED: no model scores for these candles, so every entry the model filter gates is blocked'}:{})}:null;
+  return {...result,...(filters?{filters}:{}),...(s.profile?{profile:{...s.profile,aggregatedFrom,candles:rows.length}}:{}),...(warnings.length?{warnings}:{}),metrics:reportMetrics(result,rows),regimes:regimeReport(rows,trades)};
 }

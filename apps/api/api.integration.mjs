@@ -138,3 +138,23 @@ test('account reset archives the ledger and starts again with fresh cash',async(
  assert.deepEqual([resets.length,resets[0].archivedAccountId,resets[0].newInitialCash],[1,reset.body.archivedAccountId,'5000000']);
  assert.ok((await request('/api/automation/events')).body.some(e=>e.kind==='PAPER_ACCOUNT_RESET'));
 });
+test('strategy lifecycle: validated after a saved backtest, paused and resumed',async()=>{
+ const login=await request('/api/login','POST',{password},null);cookie=login.cookie.split(';')[0];
+ const config={entry:{left:{kind:'close'},op:'gt',right:{kind:'constant',value:1}},exit:{left:{kind:'close'},op:'lt',right:{kind:'constant',value:1}},quantity:1,maxOrderValue:10000,feeBps:0,slippageBps:0,profile:{timeframe:'5m',maxTradesPerDay:2,eligibility:'PAPER_ONLY'},filters:{liquidity:{period:5,minAverageVolume:1}}};
+ const created=await request('/api/strategies','POST',{name:'Lifecycle strategy',config});assert.equal(created.status,201);
+ const path='/api/strategies/'+created.body.id;
+ assert.deepEqual(created.body.config.profile,config.profile);
+ const early=await request(path+'/validate','POST',{expectedVersion:1});
+ assert.equal(early.status,400);assert.match(early.body.error,/save a backtest of this revision first/);
+ const candles=Array.from({length:30},(_,i)=>({timestamp:Date.parse('2026-12-14T09:15:00+05:30')+i*60000,open:100+i,high:101+i,low:99+i,close:100+i,volume:500}));
+ const run=await request('/api/research/backtest','POST',{strategy:config,candles,initialCapital:'1000000',strategyRef:{id:created.body.id,version:1}});
+ assert.equal(run.status,200,JSON.stringify(run.body));assert.equal(run.body.profile.aggregatedFrom,'1m');
+ assert.equal((await request(path+'/validate','POST',{expectedVersion:1})).body.state,'VALIDATED');
+ assert.equal((await request(path+'/validate','POST',{expectedVersion:1})).status,400,'only a draft can be validated');
+ assert.equal((await request(path+'/pause','POST',{expectedVersion:1,paused:true})).status,400,'only a published revision can be paused');
+ assert.equal((await request(path+'/publish','POST',{expectedVersion:1})).body.state,'PUBLISHED_PAPER');
+ assert.equal((await request(path+'/pause','POST',{expectedVersion:1,paused:true})).body.state,'PAUSED');
+ assert.equal((await request(path+'/publish','POST',{expectedVersion:1})).status,400,'a paused revision is resumed, not republished');
+ assert.equal((await request(path+'/pause','POST',{expectedVersion:1,paused:false})).body.state,'PUBLISHED_PAPER');
+ assert.equal((await request('/api/strategies','POST',{name:'Bad profile',config:{...config,profile:{segment:'NSE_FO'}}})).status,400);
+});

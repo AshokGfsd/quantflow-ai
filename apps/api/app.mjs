@@ -377,6 +377,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.get('/api/strategies/:id/versions',async(req,res)=>res.json(await strategyStore.versions(req.params.id)));
   app.post('/api/strategies/:id/revise',async(req,res)=>{const v=fields(req.body,['expectedVersion','config']);res.json(await strategyStore.revise(req.params.id,v.expectedVersion,v.config));});
   app.post('/api/strategies/:id/publish',async(req,res)=>{const v=fields(req.body,['expectedVersion']);res.json(await strategyStore.publish(req.params.id,v.expectedVersion));});
+  app.post('/api/strategies/:id/validate',async(req,res)=>{const v=fields(req.body,['expectedVersion']);res.json(await strategyStore.validate(req.params.id,v.expectedVersion));});
+  app.post('/api/strategies/:id/pause',async(req,res)=>{const v=fields(req.body,['expectedVersion','paused']);res.json(await strategyStore.setPaused(req.params.id,v.expectedVersion,v.paused));});
   app.post('/api/strategies/import',async(req,res)=>res.status(201).json(await strategyStore.importFile(fields(req.body,['file']).file)));
   app.get('/api/strategies/:id/export',async(req,res)=>res.json(exportStrategy(await strategyStore.get(req.params.id,req.query.version===undefined?undefined:Number(req.query.version)),clock())));
   app.post('/api/strategies/:id/duplicate',async(req,res)=>{const v=fields(req.body,['version','name']);res.status(201).json(await strategyStore.duplicate(req.params.id,v.version,v.name));});
