@@ -1,3 +1,4 @@
+import {OPERATOR_LABELS} from './rule-labels.mjs';
 import RupeeInput from './RupeeInput.jsx';
 import {isPriceKind} from './price-units.mjs';
 import {templates} from './strategy-templates.mjs';
