@@ -100,3 +100,7 @@ The user's actual AI host failed after updating to 96b5230 with `PermissionError
 ## Security review
 
 [SECURITY_REVIEW.md](SECURITY_REVIEW.md) records the final security review (QF-121): the checks run, the finding that was fixed, accepted risks, and what the review cannot show.
+
+## Reference pages
+
+[Architecture](ARCHITECTURE.md), [server pairing](SERVER_PAIRING.md), [AI models](AI_MODELS.md), [risk management](RISK_MANAGEMENT.md), [API reference](API_REFERENCE.md), [database](DATABASE.md), [troubleshooting](TROUBLESHOOTING.md), [test report](TEST_REPORT.md), [performance report](PERFORMANCE_REPORT.md) and the [final readiness report](FINAL_READINESS_REPORT.md).
