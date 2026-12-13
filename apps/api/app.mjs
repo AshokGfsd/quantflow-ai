@@ -25,7 +25,7 @@ import {HealthWatcher} from '../../packages/automation/watchers.mjs';
 import {EmergencyControl} from '../../packages/automation/emergency.mjs';
 import {CoreModelStore} from '../../packages/ml/core-model.mjs';
 import {Scanner} from '../../packages/scanner/index.mjs';
-import {ClusterMonitor} from '../../packages/cluster/index.mjs';
+import {ClusterMonitor,buildCommit} from '../../packages/cluster/index.mjs';
 import {liveReadiness} from '../../packages/live/readiness.mjs';
 import {ComplianceStore} from '../../packages/compliance/index.mjs';
 import {taxReport,taxCsv,financialYear} from '../../packages/paper-store/tax-export.mjs';
@@ -35,6 +35,7 @@ import {Retention} from '../../packages/automation/retention.mjs';
 import {ClusterStore} from '../../packages/cluster/store.mjs';
 import {InstrumentStore} from '../../packages/market-data/instruments.mjs';
 import {UserStore} from '../../packages/users/index.mjs';
+import {IntegrationCenter} from '../../packages/integrations/index.mjs';
 import {currentMode,inRegularSession} from '../../packages/automation/modes.mjs';
 import {UpstoxTokenAutomation} from '../../packages/broker-adapters/token-request.mjs';
 import {fetchHistory} from '../../packages/market-data/history.mjs';
@@ -172,6 +173,10 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   req.sessionToken=token;next();
  });
  if(audit)app.use('/api',auditMiddleware(audit));
+ // Integration center (§10): one card per service, with real status and a test where one exists.
+ const integrations=new IntegrationCenter({origin,aiOrigin:aiConnection?.origin??null,broker,market,ai:aiConnection??null,sentiment:aiConnection?()=>aiConnection.sentimentStatus():null,telegram:notifier?.test?notifier:null,pool:brokerPool,buildCommit:buildCommit(),clock});
+ app.get('/api/integrations',async(req,res)=>res.json(await integrations.cards()));
+ app.post('/api/integrations/:id/test',async(req,res)=>{fields(req.body,[]);res.json(await integrations.test(req.params.id));});
  app.get('/api/user',async(req,res)=>{if(!users)return res.status(503).json({error:'Database unavailable'});res.json({...await users.profile(),settings:await users.settings()});});
  app.post('/api/user/settings',async(req,res)=>{if(!users)return res.status(503).json({error:'Database unavailable'});res.json(await users.update(req.body));});
  app.get('/api/security/events',async(req,res)=>{if(!audit)return res.status(503).json({error:'Database unavailable'});res.json(await audit.securityEvents(200));});
