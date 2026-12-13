@@ -26,9 +26,10 @@ This page lists which restart and outage cases have an automated test, where it 
 
 ## Gaps
 
-- **AI server outage as a whole.** The AI client's failure handling is unit tested, and the control centre blocks start when the AI check fails. No test stops a real gateway under a running Core.
-- **Broker or Upstox outage.** Broker calls and the feed are tested with fakes only.
-- **Power loss or a killed MySQL process.** The MySQL outage test cuts the network connection. It does not kill MySQL during a write. Writes that matter use transactions, and the MySQL suite checks they commit or roll back as a unit.
-- **Core container killed and restarted.** The deployment-smoke job restarts services through the update path, but not in the middle of an automation session.
+- **Power loss or a MySQL process killed on its own.** The crash test destroys the client connection at every statement and the container test kills MySQL while idle. Neither kills the MySQL server during a write on the server side, so InnoDB's own crash recovery is relied on, not tested here.
+- **Core killed in the middle of an automation session.** The container kill happens at idle. Automation always comes back disarmed after a restart (see the rows above), and no test kills Core while a strategy is armed.
+- **Redis data loss with persistence.** Redis outage tests use a Redis that keeps nothing on disk. How the production Redis volume behaves is not tested.
+- **Outages longer than a request timeout.** The AI and broker tests use immediate failures, not hung connections, so the timeout paths are covered only by unit tests of the client.
+- **Real servers.** Nothing here was run on the two production machines.
 
-These gaps stay open until they have tests.
+The Core and MySQL container kill (`scripts/ci-crash-recovery.sh`) needs Docker. It could not be run in the development sandbox and has only the CI result to show. Its row above is not evidence until the deployment-smoke job has passed with it.
