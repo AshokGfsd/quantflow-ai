@@ -14,8 +14,11 @@ export function expiryCutoff(provider,now){
  let target=Date.UTC(local.getUTCFullYear(),local.getUTCMonth(),local.getUTCDate(),h,m)-offset;
  if(target<=now)target+=86400000;return target;
 }
-export function credentials(raw){
+export function credentials(raw,provider){
  if(!raw||typeof raw.apiKey!=='string'||typeof raw.apiSecret!=='string'||!/^[A-Za-z0-9_.-]{1,256}$/.test(raw.apiKey)||raw.apiSecret.length<1||raw.apiSecret.length>1024||/[\u0000-\u001f]/.test(raw.apiSecret))throw Error('Invalid broker API credentials');
+ // An Upstox app key is a 36-character UUID. A login token pasted here has the key charset but is hundreds of characters long, and Upstox then answers UDAPI100068.
+ if(provider==='upstox'&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw.apiKey))throw Error('Invalid Upstox API key: it must be the 36-character key shown for your app in the Upstox developer console (like 1a2b3c4d-1234-5678-9abc-0123456789ab), not an access token');
+ if(provider==='upstox'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw.apiSecret))throw Error('Invalid Upstox API secret: this looks like an app key; the key and secret may be swapped');
  return {apiKey:raw.apiKey,apiSecret:raw.apiSecret};
 }
 export function authUrl(provider,config,redirect,state){

@@ -10,3 +10,15 @@ test('normalized historical candle prices and ascending timestamps',async()=>{co
 test('cutoffs use India time and encryption binds associated data',()=>{assert.equal(new Date(expiryCutoff('upstox',Date.parse('2026-12-09T02:30:00+05:30'))).toISOString(),'2026-12-08T22:00:00.000Z');const key=Buffer.alloc(32,1),blob=seal(config,key,'upstox');assert.deepEqual(unseal(blob,key,'upstox'),config);assert.throws(()=>unseal(blob,key,'zerodha'));});
 
 test('instrument search is authorized, bounded, NSE-only and does not expose raw provider records',async()=>{let calls=0;const a=new BrokerAdapter('upstox',async(url,opts)=>{calls++;const u=new URL(url);assert.equal(u.pathname,'/v2/instruments/search');assert.equal(u.searchParams.get('query'),'RELIANCE');assert.equal(u.searchParams.get('exchanges'),'NSE');assert.equal(u.searchParams.get('segments'),'EQ');assert.equal(u.searchParams.get('records'),'20');assert.equal(opts.headers.Authorization,'Bearer token');return Response.json({status:'success',data:[{segment:'NSE_EQ',instrument_key:'NSE_EQ|INE002A01018',trading_symbol:'RELIANCE',name:'Reliance',secret:'not-returned'},{segment:'NSE_FO',instrument_key:'NSE_FO|123',trading_symbol:'RELIANCE'},{segment:'NSE_EQ',instrument_key:'bad',trading_symbol:'BAD'}],meta_data:{page:{total_pages:2}}});});const r=await a.searchInstruments(config,'token',{query:'RELIANCE',page:1});assert.deepEqual(r.items,[{instrument:'NSE_EQ|INE002A01018',symbol:'RELIANCE',name:'Reliance'}]);assert.equal(r.hasNext,true);await assert.rejects(a.searchInstruments(config,'token',{query:'x',page:1}),/Invalid/);await assert.rejects(a.searchInstruments(config,'token',{query:'RELIANCE',page:101}),/Invalid/);assert.equal(calls,1);});
+
+test('Upstox credentials: a token in the key field and a swapped key and secret are refused with a clear reason', async () => {
+  const {credentials} = await import('./adapters.mjs');
+  const key = '1a2b3c4d-1234-5678-9abc-0123456789ab';
+  assert.deepEqual(credentials({apiKey: key, apiSecret: 'shortsecret'}, 'upstox'), {apiKey: key, apiSecret: 'shortsecret'});
+  const jwt = 'eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.' + 'a'.repeat(200);
+  assert.throws(() => credentials({apiKey: jwt, apiSecret: 'shortsecret'}, 'upstox'), /Invalid Upstox API key.*not an access token/);
+  assert.throws(() => credentials({apiKey: 'rtmps', apiSecret: 'x'}, 'upstox'), /Invalid Upstox API key/);
+  assert.throws(() => credentials({apiKey: key, apiSecret: key}, 'upstox'), /swapped/);
+  // Zerodha keys have their own shape and are not affected.
+  assert.deepEqual(credentials({apiKey: 'abcd1234efgh5678', apiSecret: 's'}, 'zerodha').apiKey, 'abcd1234efgh5678');
+});

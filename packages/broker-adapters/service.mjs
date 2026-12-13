@@ -25,7 +25,7 @@ export class BrokerService {
   return PROVIDERS.map(provider=>{const r=rows.find(x=>x.provider===provider),authorized=Boolean(r?.has_token)&&Number(r.token_expiry_ms)>this.clock();return {provider,configured:Boolean(r)||(provider==='upstox'&&analytics.configured),authorized,dataAuthorized:authorized||(provider==='upstox'&&analytics.valid),...(provider==='upstox'?{analytics}:{}),expiresAt:r?.token_expiry_ms?new Date(Number(r.token_expiry_ms)).toISOString():null,callbackUrl:this.callback(provider),liveExecution:false};});
  }
  async setup(provider,raw){
-  providerCheck(provider);const config=credentials(raw),id=randomUUID(),sealed=seal(config,this.key,provider+':config:'+id);
+  providerCheck(provider);const config=credentials(raw,provider),id=randomUUID(),sealed=seal(config,this.key,provider+':config:'+id);
   await tx(this.pool,async c=>{
    await c.execute('INSERT INTO broker_connections (provider,config_id,encrypted_config) VALUES (?,?,?) ON DUPLICATE KEY UPDATE config_id=?,encrypted_config=?,encrypted_token=NULL,token_expiry_ms=NULL,flow_hash=NULL',[provider,id,sealed,id,sealed]);
    await c.execute('DELETE FROM broker_oauth WHERE provider=?',[provider]);

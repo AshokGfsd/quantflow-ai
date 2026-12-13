@@ -50,3 +50,4 @@ Each entry is a symptom the code produces, what it means and what to check. Serv
 ## Backups
 
 Restore drills are in `BACKUP_RESTORE.md`, `AI_RECOVERY.md` and `RESEARCH_RECOVERY.md`. A backup you have not restored is not a backup you know works.
+| Upstox login page says `UDAPI100068` (check client_id and redirect_uri) | Either the saved API key is not the key of the app that owns the registered redirect URL, or that redirect URL is not registered exactly as Core sends it. Core now refuses a token or a swapped key and secret when saving. | Save the 36-character app key and the short secret from the Upstox developer console. Register exactly the callback URL shown above the key field in Connections: https, the same host, no port, path `/api/brokers/upstox/callback`, no trailing slash. |
