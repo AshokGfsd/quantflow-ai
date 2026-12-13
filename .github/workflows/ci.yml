@@ -216,6 +216,8 @@ jobs:
           bash deploy.sh restore-core "$RUNNER_TEMP/quantflow.age" "$RUNNER_TEMP/qf-identity.txt" --confirm-new-instance
           curl -fsS -c "$RUNNER_TEMP/cookies" -H 'Origin: http://127.0.0.1:4000' -H 'Content-Type: application/json' -d '{"password":"quantflow-browser-ci-password"}' http://127.0.0.1:4000/api/login >/dev/null
           curl -fsS -b "$RUNNER_TEMP/cookies" http://127.0.0.1:4000/api/paper/account | python -c 'import sys,json; x=json.load(sys.stdin); assert x["cash"]=="98000" and x["halted"] and x["positions"][0]["instrument"]=="BROWSER_TEST"'
+      - name: Kill Core and the database and check recovery
+        run: bash scripts/ci-crash-recovery.sh
       - if: always()
         run: |
           if [ -f runtime/core/config.env ]; then
