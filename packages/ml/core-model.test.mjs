@@ -11,13 +11,16 @@ const exported = (over = {}) => ({modelId: '6f1c0a52-3d5e-4b8a-9a5e-0d7c4b2b9f11
 
 function memoryPool() {
   let row = null;
+  // Only the installed model is simulated; registry bookkeeping is covered by the MySQL test.
   const run = async (sql, args) => {
+    if (/core_ml_model_registry/.test(sql)) return [/^SELECT/.test(sql) ? [] : {}];
     if (/^SELECT/.test(sql)) return [row ? [row] : []];
     if (/^INSERT/.test(sql)) { row = {model_id: args[0], model_sha256: args[1], model_text: args[2], metadata: args[3], installed_at: new Date(0)}; return [{}]; }
     if (/^DELETE/.test(sql)) { row = null; return [{}]; }
     throw Error(sql);
   };
-  return {query: run, execute: run, tamper: () => { row.model_text += ' '; }};
+  const connection = {execute: run, query: run, beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release: () => {}};
+  return {query: run, execute: run, getConnection: async () => connection, tamper: () => { row.model_text += ' '; }};
 }
 
 test('export verification: hash, features, scope and model format', () => {
