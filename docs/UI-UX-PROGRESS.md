@@ -2,7 +2,7 @@
 
 Source: the owner's bug tracker (86 items, `QuantFlow-Bug-Tracker.xlsx`, 13 Dec 2026). Bug IDs are written `BUG-nnn` here and in the project tracker, because `QF-nnn` is already used by the project tracker.
 
-Status words: **Pending** (not started), **Implemented** (code merged or in a pull request, tests written, not yet verified end to end), **Verified** (its applicable checks ran and passed). Nothing is Verified yet: the browser regression suite runs only in CI.
+Status words: **Pending** (not started), **Implemented** (code merged or in a pull request, tests written, not yet verified end to end), **Verified** (its applicable checks ran and passed). Nothing is Verified end to end yet: the browser regression suite runs only in CI. PRs #65 to #78 are merged to main; none is deployed by this work.
 
 The UI redesign brief (liquid glass design system for every page) is a multi-week programme. It is tracked as the last section and starts after the shared pieces that many bugs depend on.
 
@@ -101,10 +101,10 @@ The UI redesign brief (liquid glass design system for every page) is a multi-wee
 | --- | --- |
 | Design tokens and Smoked glass theme (`glass.css`, Settings > Appearance) | Implemented; contrast unit test passes; browser check added, runs in CI only |
 | `docs/DESIGN-SYSTEM.md` | Written |
-| Glass components: GlassSurface, LiquidTabs, LiquidCopy (`apps/web/src/glass/`) | Implemented in PR; unit tests and local render pass; browser checks run in CI |
+| Glass components: GlassSurface, LiquidTabs, LiquidCopy (`apps/web/src/glass/`) | Merged (#78); unit tests and local render pass; browser checks run in CI |
 | More glass components and spring motion | Pending |
 | Page-by-page redesign | Pending |
 | zerowing.in PRISM and OPTIC analysis | Partly: PRISM page read as text only; interaction behaviour not assessed; OPTIC not read |
 | Screenshots and Core Web Vitals | Pending (no measurements taken) |
 | `UI-UX-TEST-REPORT.md` | Written (what ran, what did not) |
-| `UI-UX-AUDIT.md`, `INTERACTION-GUIDELINES.md` | Pending |
+| `UI-UX-AUDIT.md`, `INTERACTION-GUIDELINES.md` | Written (guidelines list the controls not built yet) |
