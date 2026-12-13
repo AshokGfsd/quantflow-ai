@@ -120,12 +120,14 @@ class Archive:
     def inventory(self):
         rows=self.db.execute("SELECT provider,instrument,bar_interval,COUNT(*),MIN(ts),MAX(ts) FROM candles GROUP BY ALL ORDER BY provider,instrument,bar_interval").fetchall()
         return [{"provider":p,"instrument":i,"interval":iv,"rows":n,"firstTimestamp":a,"lastTimestamp":b,"provenance":"OWNER_IMPORTED_UNVERIFIED"} for p,i,iv,n,a,b in rows]
-    def candles(self,provider,instrument,interval,first,last):
+    def candles(self,provider,instrument,interval,first,last,limit=MAX_EXPORT):
         validate_series(provider,instrument,interval)
         a,b=day_range(first,last,3660)
-        result=self.db.execute("SELECT ts,o,h,l,c,v FROM candles WHERE provider=? AND instrument=? AND bar_interval=? AND ts>=? AND ts<? ORDER BY ts LIMIT ?",[provider,instrument,interval,a,b,MAX_EXPORT+1]).fetchall()
-        if not result or len(result)>MAX_EXPORT:
-            raise ValueError("Empty range or export exceeds 100,000 rows")
+        result=self.db.execute("SELECT ts,o,h,l,c,v FROM candles WHERE provider=? AND instrument=? AND bar_interval=? AND ts>=? AND ts<? ORDER BY ts LIMIT ?",[provider,instrument,interval,a,b,limit+1]).fetchall()
+        if not result:
+            raise ValueError("Empty range")
+        if len(result)>limit:
+            raise ValueError("Export exceeds %d rows"%limit)
         return [dict(zip(FIELDS,r)) for r in result]
     def export(self,provider,instrument,interval,first,last,output,kind):
         if kind not in ("json","parquet"):
