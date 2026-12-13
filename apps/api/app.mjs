@@ -33,6 +33,7 @@ import {resetPaperAccount,listResets,isArchiveId} from '../../packages/paper-sto
 import {ConversationStore} from '../../packages/ai-conversations/index.mjs';
 import {Retention} from '../../packages/automation/retention.mjs';
 import {ClusterStore} from '../../packages/cluster/store.mjs';
+import {InstrumentStore} from '../../packages/market-data/instruments.mjs';
 import {currentMode,inRegularSession} from '../../packages/automation/modes.mjs';
 import {UpstoxTokenAutomation} from '../../packages/broker-adapters/token-request.mjs';
 import {fetchHistory} from '../../packages/market-data/history.mjs';
@@ -225,7 +226,17 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.post('/api/market/watchlists',async(req,res)=>res.json(await watchlists.save(fields(req.body,['id','revision','name','instruments']))));
   app.post('/api/market/watchlists/:id/remove',async(req,res)=>res.json(await watchlists.remove(req.params.id,fields(req.body,['revision']).revision)));
  }
- app.post('/api/market/search',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','searchInstruments',fields(req.body,['query','page'])));});
+ // Broker search first; every result is remembered. When the broker can't answer, the local copy is searched instead.
+ const instruments=brokerPool?new InstrumentStore(brokerPool,{clock}):null;
+ app.post('/api/market/search',async(req,res)=>{
+  const v=fields(req.body,['query','page']);
+  if(broker){
+   try{const r=await broker.access('upstox','searchInstruments',v);await instruments?.remember(r.items).catch(()=>{});return res.json(r);}
+   catch(e){if(!instruments||/^Invalid instrument search/.test(e.message))throw e;}
+  }else if(!instruments)return res.status(503).json({error:'Broker connection unavailable'});
+  res.json({items:await instruments.search(v.query),page:1,hasNext:false,source:'LOCAL_INSTRUMENT_CACHE',note:'The broker search is unavailable, so these come from instruments found in earlier searches.'});
+ });
+ app.get('/api/instruments/names',async(req,res)=>{if(!instruments)return res.json({});const keys=typeof req.query.keys==='string'?req.query.keys.split(',').slice(0,200):[];res.json(await instruments.names(keys));});
  app.post('/api/market/depth',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','depth',fields(req.body,['instrument'])));});
  app.post('/api/market/option-chain',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});res.json(await broker.access('upstox','optionChain',fields(req.body,['underlying','expiry'])));});
  app.get('/api/market/calendar',(req,res)=>res.json(calendar?calendar.status():{...calendarSnapshot(nseCalendar,clock()),lastSyncError:null}));
@@ -282,6 +293,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.get('/api/ai/pairing-audit',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.pairingAudit());});
  app.get('/api/ml/core-model',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.status());});
  app.post('/api/ml/core-model/sync',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.sync(fields(req.body,['confirmation']).confirmation));});
+ app.get('/api/ml/core-model/registry',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.registry());});
+ app.post('/api/ml/core-model/activate',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});const v=fields(req.body,['id','confirmation']);res.json(await coreModel.activate(v.id,v.confirmation));});
  app.post('/api/ml/core-model/remove',async(req,res)=>{fields(req.body,[]);if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.remove());});
  app.post('/api/ml/core-predict',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.predict(fields(req.body,['provider','instrument','interval','from','to'])));});
  app.get('/api/ai/ml/candidate-status',async(req,res)=>res.json(candidateRunner?.status()??{available:false,enabled:false,policy:null,busy:false,last:null,executionAllowed:false}));
