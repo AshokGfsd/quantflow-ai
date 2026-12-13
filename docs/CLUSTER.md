@@ -37,3 +37,19 @@ The AI server never sends prompts, answers, keys or model files in this status.
 ## API
 
 `GET /api/cluster` returns the snapshot; `POST /api/cluster/heartbeat` with `{}` checks now.
+
+## Maintenance
+
+From **AI server maintenance** on the Cluster page:
+
+| Button | What happens | Confirmation |
+| --- | --- | --- |
+| Reconnect | Sends a heartbeat immediately and refreshes the page. | None |
+| Free model memory | The gateway unloads every loaded allowlisted model. The next answer is slower while a model loads again. | `FREE_AI_MODEL_MEMORY` |
+| Restart AI gateway | The gateway answers, then exits. Docker's `restart: unless-stopped` starts it again, usually within 30 seconds. Download progress and job counts reset; pairing, nonces, settings and benchmarks are kept in its state file. | `RESTART_AI_GATEWAY` |
+
+- **Busy:** both actions are refused (409) while any job is running or waiting, or a model download is in progress.
+- **Signing:** they travel over the signed link like everything else, and each is logged as an `AI_SERVER_MAINTENANCE` event.
+- **Limits:** Core cannot restart Ollama or the host. The gateway has no Docker access, by design.
+
+**Updates** run on the AI server itself, because `update.sh` takes an encrypted backup, checks the target commit against the release policy and can roll back. Trading Core cannot change software on another server. **Update the AI server** shows the command with Core's own commit filled in, so both servers end up on the same release.

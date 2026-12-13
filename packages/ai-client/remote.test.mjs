@@ -73,3 +73,13 @@ test('streamed chat yields validated events across chunk boundaries',async()=>{
  assert.deepEqual(cut.at(-1),{type:'error',error:'AI answer ended without completion'});
  await assert.rejects(collect(new AiRemote({origin,fetcher:ndjson([meta],'application/json')}).chatStream(key,{model:'local:4b',prompt:'hi'})),/AI gateway unavailable/);
 });
+test('AI server maintenance actions need their own confirmation phrase before leaving Core',async()=>{
+ const sent=[];const remote=new AiRemote({origin,fetcher:async(url,opts)=>{sent.push([url,JSON.parse(opts.body)]);return Response.json({action:JSON.parse(opts.body).action,restarting:true,executionAllowed:false});}});
+ assert.equal((await remote.nodeControl(key,'restart-gateway','RESTART_AI_GATEWAY')).restarting,true);
+ assert.deepEqual(sent,[[origin+'/v1/node-control',{action:'restart-gateway',confirmation:'RESTART_AI_GATEWAY'}]]);
+ for(const [a,c] of [['restart-gateway','FREE_AI_MODEL_MEMORY'],['shutdown','x'],['unload-models','yes']])await assert.rejects(remote.nodeControl(key,a,c),/Invalid AI server action/);
+ assert.equal(sent.length,1);
+ const status={node:'ai',version:{},cpu:{},memory:{},jobs:{},executionAllowed:false};
+ assert.deepEqual(await new AiRemote({origin,fetcher:async()=>Response.json(status)}).nodeStatus(key),status);
+ await assert.rejects(new AiRemote({origin,fetcher:async()=>Response.json({...status,executionAllowed:true})}).nodeStatus(key),/Invalid node status/);
+});
