@@ -13,7 +13,7 @@ trap cleanup EXIT
 # the size and the SHA-256 leave this script; a failure here never fails the backup itself.
 record(){
   local action=$1 file=$2 name size sum
-  name=$(basename "$file" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-200)
+  name=$(basename "$file"); name=$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-200)
   size=$(stat -c %s "$file"); sum=$(sha256sum "$file" | cut -d' ' -f1)
   [[ "$size" =~ ^[0-9]+$ && "$sum" =~ ^[0-9a-f]{64}$ ]] || return 0
   core exec -T -e QF_ACTION="$action" -e QF_NAME="$name" -e QF_SIZE="$size" -e QF_SUM="$sum" mysql sh -ec 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; exec mysql --protocol=socket -uroot quantflow -e "INSERT INTO backup_records (kind,action,file_name,size_bytes,sha256) VALUES (\"CORE\",\"$QF_ACTION\",\"$QF_NAME\",$QF_SIZE,\"$QF_SUM\")"' >/dev/null 2>&1 \
