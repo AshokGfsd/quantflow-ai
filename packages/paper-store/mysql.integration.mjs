@@ -11,6 +11,7 @@ import {StrategyStore} from '../strategy-store/index.mjs';
 import {exportStrategy} from '../strategy-store/files.mjs';
 import {DailySchedule} from '../automation/schedule.mjs';
 import {TelegramService,TEST_MESSAGE} from '../automation/telegram-setup.mjs';
+import {ConversationStore} from '../ai-conversations/index.mjs';
 import {TradingCalendar} from '../market-data/calendar.mjs';
 const pool=createPaperPool();
 const limits={maxOrderValue:100000n,maxPositionQuantity:100n,maxQuoteAgeMs:100};
@@ -295,4 +296,18 @@ test('Telegram setup: sealed token, one-time chat code, test message, delivery a
  await assert.rejects(env.setToken(token),/set in config.env/);
  await env.test();
  assert.deepEqual(calls.at(-1)[1].chat_id,'99');
+});
+test('saved AI conversations: titled from the first question, ordered turns, rename and delete',async()=>{
+ let t=1000;const store=new ConversationStore(pool,{clock:()=>t});
+ const first=await store.addTurn({conversationId:null,question:'  What is   VWAP?  ',answer:{text:'Volume-weighted average price.',model:'qwen3.5:4b',hidden:1}});
+ t=2000;await store.addTurn({conversationId:first.conversationId,question:'And its use?',answer:{text:'A benchmark for fills.'}});
+ const c=await store.get(first.conversationId);
+ assert.equal(c.title,'What is VWAP?');
+ assert.deepEqual(c.turns.map(x=>[x.seq,x.question,x.answer.text]),[[1,'What is   VWAP?','Volume-weighted average price.'],[2,'And its use?','A benchmark for fills.']]);
+ assert.equal(c.turns[0].answer.hidden,undefined);
+ assert.equal((await store.list()).find(x=>x.id===first.conversationId).turns,2);
+ await assert.rejects(store.addTurn({conversationId:'00000000-0000-0000-0000-000000000000',question:'x',answer:{text:'y'}}),/Invalid conversation/);
+ assert.equal((await store.rename(first.conversationId,'VWAP notes')).title,'VWAP notes');
+ await store.remove(first.conversationId);
+ await assert.rejects(store.get(first.conversationId),/Invalid conversation/);
 });

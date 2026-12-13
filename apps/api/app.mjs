@@ -30,6 +30,7 @@ import {liveReadiness} from '../../packages/live/readiness.mjs';
 import {ComplianceStore} from '../../packages/compliance/index.mjs';
 import {taxReport,taxCsv,financialYear} from '../../packages/paper-store/tax-export.mjs';
 import {resetPaperAccount,listResets,isArchiveId} from '../../packages/paper-store/reset.mjs';
+import {ConversationStore} from '../../packages/ai-conversations/index.mjs';
 import {currentMode,inRegularSession} from '../../packages/automation/modes.mjs';
 import {UpstoxTokenAutomation} from '../../packages/broker-adapters/token-request.mjs';
 import {fetchHistory} from '../../packages/market-data/history.mjs';
@@ -299,6 +300,14 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   const answer=await aiConnection.contextChat(v.model,v.prompt,context,v.fallbackModel,v.history);
   res.json({...answer,context});
  });
+ // Saved research conversations: on Core only, written when the owner has saving turned on.
+ const conversations=brokerPool?new ConversationStore(brokerPool,{clock}):null;
+ const needConversations=fn=>async(req,res)=>{if(!conversations)return res.status(503).json({error:'Database unavailable'});res.json(await fn(req));};
+ app.get('/api/ai/conversations',needConversations(()=>conversations.list()));
+ app.get('/api/ai/conversations/:id',needConversations(req=>conversations.get(req.params.id)));
+ app.post('/api/ai/conversations/turn',needConversations(req=>{const v=fields(req.body,['conversationId','question','answer']);return conversations.addTurn(v);}));
+ app.post('/api/ai/conversations/:id/rename',needConversations(req=>conversations.rename(req.params.id,fields(req.body,['title']).title)));
+ app.post('/api/ai/conversations/:id/remove',needConversations(req=>{fields(req.body,[]);return conversations.remove(req.params.id);}));
  app.post('/api/ai/chat-stream',async(req,res)=>{
   if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});
   const v=fields(req.body,['model','prompt',...['fallbackModel','history','contextScope','confirmation'].filter(k=>Object.hasOwn(req.body??{},k))]);

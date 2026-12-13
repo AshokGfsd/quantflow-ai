@@ -10,6 +10,12 @@ const suggestions=[
  ['layers','Explore strategy rules','Explain how entry and exit rules work in a rule-based paper trading strategy.']
 ];
 export default function AiWorkspace({api,onNavigate}){
+ const [saving,setSaving]=useState(()=>{try{return localStorage.getItem('qf-save-chats')==='1';}catch{return false;}}),[conversationId,setConversationId]=useState(null),[saved,setSaved]=useState([]);
+ async function refreshSaved(){try{setSaved(await api('ai/conversations'));}catch{setSaved([]);}}
+ useEffect(()=>{if(saving)refreshSaved();},[saving]);
+ function toggleSaving(on){setSaving(on);try{localStorage.setItem('qf-save-chats',on?'1':'0');}catch{}}
+ async function openSaved(id){const c=await api('ai/conversations/'+id);setMessages(c.turns.map(t=>({id:'saved-'+t.seq,question:t.question,answer:t.answer})));setConversationId(c.id);setChatError('');}
+ async function removeSaved(id){await api('ai/conversations/'+id+'/remove',{});if(id===conversationId)setConversationId(null);await refreshSaved();}
  const [view,setView]=useState('chat'),[status,setStatus]=useState(null),[statusError,setStatusError]=useState(''),[code,setCode]=useState(''),[model,setModel]=useState(''),[fallbackModel,setFallbackModel]=useState('');
  const [remember,setRemember]=useState(true);
  const [contextScope,setContextScope]=useState('none'),[consent,setConsent]=useState(false),[prompt,setPrompt]=useState(''),[messages,setMessages]=useState([]),[pending,setPending]=useState(null),[chatError,setChatError]=useState(''),[busy,setBusy]=useState(false),[toolsBusy,setToolsBusy]=useState(false);
@@ -20,7 +26,7 @@ export default function AiWorkspace({api,onNavigate}){
  function refresh(){return connection(async()=>apply(await api('ai/status')));}
  useEffect(()=>{void refresh();},[]);
  useEffect(()=>{if(view==='chat'&&transcript.current)transcript.current.scrollTop=transcript.current.scrollHeight;},[messages,pending,view,chatError]);
- function clearChat(){setMessages([]);setPrompt('');setChatError('');setConsent(false);setContextScope('none');composer.current?.focus();}
+ function clearChat(){setConversationId(null);setMessages([]);setPrompt('');setChatError('');setConsent(false);setContextScope('none');composer.current?.focus();}
  const stopper=useRef(null);
  async function send(e){
   e.preventDefault();
@@ -33,6 +39,7 @@ export default function AiWorkspace({api,onNavigate}){
    const answer=await streamChat(scope==='none'?payload:{...payload,contextScope:scope,confirmation:'SEND_PRIVATE_RESEARCH_CONTEXT'},{signal:controller.signal,onUpdate:a=>setPending(p=>p&&p.id===id?{...p,answer:a}:p)});
    if(!answer.text&&answer.error)throw Error(answer.error);
    setMessages(old=>[...old.slice(-19),{id,question,answer}]);setPrompt('');setConsent(false);
+   if(saving)api('ai/conversations/turn',{conversationId,question,answer}).then(r=>{setConversationId(r.conversationId);refreshSaved();}).catch(e=>setChatError('The answer is shown but was not saved: '+e.message));
   }catch(e){setChatError(e.message);setConsent(false);}finally{stopper.current=null;setPending(null);lock.current=false;setBusy(false);}
  }
  return <div className="ai-studio">
@@ -53,6 +60,8 @@ export default function AiWorkspace({api,onNavigate}){
     <div className="ai-config-row"><label>Model<select disabled={blocked||!models.length} value={model} onChange={e=>{setModel(e.target.value);if(fallbackModel===e.target.value)setFallbackModel('');}}>{!models.length&&<option value="">No installed model</option>}{models.map(m=><option key={m}>{m}</option>)}</select></label><label>Read-only context<select disabled={blocked} value={contextScope} onChange={e=>{setContextScope(e.target.value);setConsent(false);}}><option value="none">None — general research</option><option value="portfolio">Reconciled paper portfolio</option><option value="market">Observed market quotes</option><option value="decisions">Paper decision journal</option><option value="backtests">Saved historical backtests</option><option value="opportunities">Scanner ranking</option></select></label></div>
     <details className="ai-advanced"><summary>Advanced model settings</summary><label>Fallback model (optional)<select disabled={blocked} value={fallbackModel} onChange={e=>setFallbackModel(e.target.value)}><option value="">No fallback</option>{models.filter(m=>m!==model).map(m=><option key={m}>{m}</option>)}</select></label><p>One fallback attempt on model-service failure or timeout, not on authentication errors or busy requests.</p></details>
     <label className="ai-consent"><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/>Remember this conversation: send up to the last six exchanges to my paired AI server with each question.</label>
+    <label className="ai-consent"><input type="checkbox" checked={saving} onChange={e=>toggleSaving(e.target.checked)}/>Save conversations on the Trading Core so I can reopen them later. They are stored only on Core, never sent elsewhere, and can be deleted.</label>
+    {saving&&saved.length>0&&<details className="ai-saved"><summary>Saved conversations ({saved.length})</summary><ul aria-label="Saved conversations">{saved.map(c=><li key={c.id}><button type="button" className="secondary" onClick={()=>openSaved(c.id).catch(e=>setChatError(e.message))}>{c.title}</button> <small>{c.turns} exchange(s), {new Date(c.updatedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'})}</small> <button type="button" className="secondary" aria-label={'Delete '+c.title} onClick={()=>removeSaved(c.id).catch(e=>setChatError(e.message))}>Delete</button></li>)}</ul></details>}
     {contextScope!=='none'&&<label className="ai-consent"><input type="checkbox" disabled={blocked} checked={consent} onChange={e=>setConsent(e.target.checked)}/>Send the selected private research snapshot to my paired AI server. No broker credentials or order tools are included.</label>}
     <div className="ai-input-box"><label className="ai-input-label" htmlFor="research-question">Research question</label><textarea id="research-question" ref={composer} rows="3" placeholder="Ask QuantFlow about a strategy, risk or research result…" required maxLength={maxLength} disabled={blocked||!canChat} value={prompt} onChange={e=>setPrompt(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}}/><div className="ai-input-footer"><small>{prompt.length}/{maxLength} · Enter to send · Shift+Enter for new line</small><button type="submit" disabled={blocked||!canChat||!prompt.trim()||prompt.length>maxLength||(contextScope!=='none'&&!consent)}>{pending?'Processing…':'Send'}<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></div></div>
     <p className="ai-disclaimer">AI output can be inaccurate. No real-money orders or automatic conversation memory.</p>

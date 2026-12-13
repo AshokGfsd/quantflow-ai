@@ -158,3 +158,13 @@ test('strategy lifecycle: validated after a saved backtest, paused and resumed',
  assert.equal((await request(path+'/pause','POST',{expectedVersion:1,paused:false})).body.state,'PUBLISHED_PAPER');
  assert.equal((await request('/api/strategies','POST',{name:'Bad profile',config:{...config,profile:{segment:'NSE_FO'}}})).status,400);
 });
+test('saved AI conversations stay on Core and can be deleted',async()=>{
+ const login=await request('/api/login','POST',{password},null);cookie=login.cookie.split(';')[0];
+ const turn=await request('/api/ai/conversations/turn','POST',{conversationId:null,question:'Explain RSI',answer:{text:'A momentum oscillator.',model:'qwen3.5:4b'}});
+ assert.equal(turn.status,200);
+ assert.equal((await request('/api/ai/conversations/turn','POST',{conversationId:turn.body.conversationId,question:'',answer:{text:'x'}})).status,400);
+ const list=(await request('/api/ai/conversations')).body;assert.deepEqual(list.map(c=>[c.title,c.turns]),[['Explain RSI',1]]);
+ assert.equal((await request('/api/ai/conversations/'+turn.body.conversationId)).body.turns[0].answer.text,'A momentum oscillator.');
+ assert.equal((await request('/api/ai/conversations/'+turn.body.conversationId+'/remove','POST',{})).status,200);
+ assert.deepEqual((await request('/api/ai/conversations')).body,[]);
+});
