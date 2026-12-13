@@ -25,8 +25,15 @@ Spacing and control height tokens (`--space-1..6`, `--control-height`) come from
 - `prefers-reduced-transparency` and browsers without `backdrop-filter`: solid fill, no blur.
 - `forced-colors`: panels use system colours.
 
+## Components (`apps/web/src/glass/`)
+| Component | What it does | Used in |
+| --- | --- | --- |
+| `GlassSurface` | Panel with a material level (1 content to 4 overlay). With `interactive`, a highlight follows the pointer through CSS variables, with no React re-render. Off for touch and reduced motion. | Portfolio metric cards |
+| `LiquidTabs` | Radio group with one indicator that stretches over the distance and settles. Interruptible, keyboard operable (arrows, Home, End), jumps without motion when reduced motion is on. | Trading Terminal interval |
+| `LiquidCopy` | Copy button that reports "Copied" only after the clipboard accepted the text, and says why when it did not. | Upstox notifier webhook URL |
+
 ## Not yet done
-- Reusable glass components (surface, tabs, dialog, toast, switch) and shared spring-physics motion.
+- More components: dialog, toast, switch, split confirm, hold to confirm, slide to confirm, liquid search, stepper. Shared spring physics beyond the tab indicator.
 - Redesign of each page. Many tracker items ask for page-specific work.
 - Measured Core Web Vitals and screenshots at desktop, tablet and phone sizes. Browser tests run in CI only; no performance numbers have been collected.
 - Comparison with the zerowing.in PRISM and OPTIC references. A static fetch of the PRISM page shows nine micro-interactions built with vanilla web components, SDF maths and spring physics, and no stated licence for the download. How they look and feel cannot be judged from text, so none of their code was copied. Check their licence before reusing anything.

@@ -1,4 +1,5 @@
 import {InstrumentKeyPicker} from './InstrumentPicker.jsx';
+import LiquidTabs from './glass/LiquidTabs.jsx';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {indicatorSeries} from '../../../packages/strategy-engine/indicators.mjs';
 import {regimeSeries} from '../../../packages/strategy-engine/regime.mjs';
