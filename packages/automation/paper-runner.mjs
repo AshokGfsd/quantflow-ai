@@ -74,7 +74,7 @@ export class PaperRunner {
   const assignments=normalizeAssignments(input),basket=assignments.map(x=>x.instrument),{strategyId,version}=assignments[0],{confirmation}=input;
   const epoch=++this.controlEpoch;
   if(confirmation!=='ENABLE_PAPER_ONLY')throw Error('Invalid paper automation configuration');
-  if(!(await this.broker.status()).some(b=>b.provider==='upstox'&&b.authorized))throw Error('Invalid operation: Upstox authorization required');
+  if(!(await this.broker.status()).some(b=>b.provider==='upstox'&&(b.dataAuthorized??b.authorized)))throw Error('Invalid operation: Upstox authorization or an analytics token required');
   const generation=randomUUID();
   await tx(this.pool,async c=>{
    const [[a]]=await c.execute("SELECT * FROM paper_accounts WHERE id='owner' FOR UPDATE");

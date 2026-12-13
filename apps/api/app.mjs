@@ -28,6 +28,8 @@ import {liveReadiness} from '../../packages/live/readiness.mjs';
 import {ComplianceStore} from '../../packages/compliance/index.mjs';
 import {taxReport,taxCsv,financialYear} from '../../packages/paper-store/tax-export.mjs';
 import {currentMode} from '../../packages/automation/modes.mjs';
+import {UpstoxTokenAutomation} from '../../packages/broker-adapters/token-request.mjs';
+import {fetchHistory} from '../../packages/market-data/history.mjs';
 import {MemorySessions} from './sessions.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -82,6 +84,16 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const archiveScheduler=brokerPool&&broker&&aiConnection?new ArchiveScheduler({pool:brokerPool,broker,ai:aiConnection,withArchiveLock,clock}):null;
  if(automationEnabled)archiveScheduler?.start();
  app.disable('x-powered-by');
+ // Upstox token request: the notifier webhook is called by Upstox's servers, so it is registered before the
+ // same-origin check. It accepts only the secret URL, an outstanding request and a token for the same user.
+ const tokens=brokerPool&&brokerKey&&broker?new UpstoxTokenAutomation({pool:brokerPool,key:brokerKey,origin,clock,event:automation?automation.event.bind(automation):null,isAuthorized:async()=>(await broker.status()).some(b=>b.provider==='upstox'&&b.authorized)}):null;
+ if(broker&&tokens)broker.onAuthorized=(provider,profile)=>provider==='upstox'?tokens.recordUser(profile?.userId):null;
+ if(automationEnabled)tokens?.start();
+ app.post('/api/brokers/upstox/token-webhook/:secret',express.json({limit:'8kb',strict:true}),async(req,res)=>{
+  res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+  if(!tokens)return res.status(404).json({status:'error'});
+  try{await tokens.acceptWebhook(req.params.secret,req.body);res.json({status:'ok'});}catch{res.status(400).json({status:'error'});}
+ });
  app.use((req,res,next)=>{
   res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Cross-Origin-Resource-Policy':'same-origin','Permissions-Policy':'camera=(), microphone=(), geolocation=(), payment=(), usb=()','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
   if(secure)res.set('Strict-Transport-Security','max-age=31536000');
@@ -188,6 +200,11 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/market/start',(req,res)=>{if(!market)return res.status(503).json({error:'Broker connection unavailable'});res.json(market.start(fields(req.body,['instruments']).instruments));});
  app.post('/api/market/stop',async(req,res)=>{await pendingMatcher?.disarm();await runner?.disarm();res.json(market?market.stop():{state:'UNAVAILABLE',quotes:[],instruments:[]});});
  app.get('/api/brokers',async(req,res)=>res.json(broker?await broker.status():[]));
+ app.post('/api/brokers/upstox/analytics-token',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});const {token,expiresOn}=fields(req.body,['token','expiresOn']);res.json(await broker.setAnalyticsToken(token,expiresOn));});
+ app.post('/api/brokers/upstox/analytics-token/remove',async(req,res)=>{if(!broker)return res.status(503).json({error:'Broker connection unavailable'});fields(req.body,[]);res.json(await broker.removeAnalyticsToken());});
+ app.get('/api/brokers/upstox/token-request',async(req,res)=>{if(!tokens)return res.status(503).json({error:'Broker connection unavailable'});res.json(await tokens.status());});
+ app.post('/api/brokers/upstox/token-request/settings',async(req,res)=>{if(!tokens)return res.status(503).json({error:'Broker connection unavailable'});res.json(await tokens.configure(fields(req.body,Object.hasOwn(req.body??{},'rotate')?['enabled','requestTime','rotate']:['enabled','requestTime'])));});
+ app.post('/api/brokers/upstox/token-request',async(req,res)=>{if(!tokens)return res.status(503).json({error:'Broker connection unavailable'});fields(req.body,[]);res.json(await tokens.request('manual'));});
  if(broker){
   app.post('/api/brokers/:provider/setup',async(req,res)=>{const v=fields(req.body,['apiKey','apiSecret']);archiveScheduler?.disable();if(req.params.provider==='upstox'){await pendingMatcher?.disarm();await runner?.disarm();market.stop();}res.json(await broker.setup(req.params.provider,v));});
   app.post('/api/brokers/:provider/authorize',async(req,res)=>{archiveScheduler?.disable();if(req.params.provider==='upstox'){await pendingMatcher?.disarm();await runner?.disarm();market.stop();}const result=await broker.start(req.params.provider,req.sessionToken);res.cookie((secure?'__Host-':'')+'qf_oauth_'+req.params.provider,result.state,{httpOnly:true,secure,sameSite:'lax',path:'/',maxAge:300000});res.json({url:result.url});});
@@ -204,7 +221,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
     res.json(await transferArchive(batch,part=>aiConnection.archiveImport(part)));
    }finally{archiveBusy=false;}
   });
-  app.post('/api/brokers/:provider/history',async(req,res)=>res.json(await broker.access(req.params.provider,'historical',fields(req.body,['instrument','from','to','interval']))));
+  // Long ranges are split into the spans one broker request allows and fetched one after another.
+  app.post('/api/brokers/:provider/history',async(req,res)=>res.json(await fetchHistory(broker,req.params.provider,fields(req.body,['instrument','from','to','interval']),{today:new Date(clock()+19800000).toISOString().slice(0,10)})));
  }
  app.get('/api/ai/status',async(req,res)=>res.json(aiConnection?await aiConnection.status():{configured:false,paired:false,reachable:false,models:[]}));
  app.post('/api/ai/pair',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {code}=fields(req.body,['code']);candidateRunner?.disable();sentimentRunner?.disable();archiveScheduler?.disable();res.json(await aiConnection.pair(code));});

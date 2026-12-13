@@ -48,6 +48,19 @@ export function normalizeOrderBook(provider,resource,data){
   side:['BUY','SELL'].includes(o.transaction_type)?o.transaction_type:null,product:text(o.product,16),quantity:num(up?o.quantity:o.quantity??o.filled),pricePaise:paise(up?o.average_price:o.average_price)
  });
 }
+// Candle intervals and the longest date span (to minus from, in days) each broker returns in one request.
+// Upstox v3: 1–15 minutes one month, longer minutes and hours one quarter, days one decade, weeks unlimited.
+// Kite: minute 60 days, 3/5 minutes 100, 15/30 minutes 200, 60 minutes 400, day 2000; no weekly candles.
+export const HISTORY_INTERVALS=Object.freeze({
+ '1m':{label:'1 minute',upstox:['minutes','1'],zerodha:'minute',maxDays:{upstox:30,zerodha:59},since:'2022-01-01'},
+ '3m':{label:'3 minutes',upstox:['minutes','3'],zerodha:'3minute',maxDays:{upstox:30,zerodha:99},since:'2022-01-01'},
+ '5m':{label:'5 minutes',upstox:['minutes','5'],zerodha:'5minute',maxDays:{upstox:30,zerodha:99},since:'2022-01-01'},
+ '15m':{label:'15 minutes',upstox:['minutes','15'],zerodha:'15minute',maxDays:{upstox:30,zerodha:199},since:'2022-01-01'},
+ '30m':{label:'30 minutes',upstox:['minutes','30'],zerodha:'30minute',maxDays:{upstox:88,zerodha:199},since:'2022-01-01'},
+ '1h':{label:'1 hour',upstox:['hours','1'],zerodha:'60minute',maxDays:{upstox:88,zerodha:399},since:'2022-01-01'},
+ '1d':{label:'1 day',upstox:['days','1'],zerodha:'day',maxDays:{upstox:3600,zerodha:1999},since:'2000-01-01'},
+ '1w':{label:'1 week',upstox:['weeks','1'],zerodha:null,maxDays:{upstox:3600},since:'2000-01-01'},
+});
 export class BrokerAdapter {
  constructor(provider,fetcher=fetch,clock=Date.now){this.provider=providerCheck(provider);this.fetcher=fetcher;this.clock=clock;}
  async request(path,{method='GET',headers={},body}={}){
@@ -122,12 +135,13 @@ export class BrokerAdapter {
  async historical(config,token,input){
   const {instrument,from,to,interval}=input;
   const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
-  if(!date(from)||!date(to)||from>to||Date.parse(to)-Date.parse(from)>30*86400000||!['1m','5m','1d'].includes(interval))throw Error('Invalid historical request');
+  const spec=HISTORY_INTERVALS[interval],limit=spec?.maxDays[this.provider];
+  if(!date(from)||!date(to)||from>to||!limit||Date.parse(to)-Date.parse(from)>limit*86400000)throw Error('Invalid historical request');
   const up=this.provider==='upstox';
   if(up?!/^NSE_EQ\|[A-Z0-9]{12}$/.test(instrument):!/^[1-9][0-9]{0,11}$/.test(instrument))throw Error('Invalid instrument identifier');
   let path;
-  if(up){const [unit,period]=interval==='1d'?['days','1']:['minutes',interval==='1m'?'1':'5'];path='/v3/historical-candle/'+encodeURIComponent(instrument)+'/'+unit+'/'+period+'/'+to+'/'+from;}
-  else{const unit={'1m':'minute','5m':'5minute','1d':'day'}[interval];path='/instruments/historical/'+instrument+'/'+unit+'?'+new URLSearchParams({from:from+' 00:00:00',to:to+' 23:59:59'});}
+  if(up){const [unit,period]=spec.upstox;path='/v3/historical-candle/'+encodeURIComponent(instrument)+'/'+unit+'/'+period+'/'+to+'/'+from;}
+  else path='/instruments/historical/'+instrument+'/'+spec.zerodha+'?'+new URLSearchParams({from:from+' 00:00:00',to:to+' 23:59:59'});
   const r=await this.request(path,{headers:this.headers(config,token)});
   const candles=normalizeCandles(r);
   return {provider:this.provider,instrument,interval,from,to,candles,dataSource:'AUTHORIZED_HISTORICAL',retrievedAt:new Date().toISOString()};
