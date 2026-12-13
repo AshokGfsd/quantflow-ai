@@ -126,6 +126,8 @@ export class PaperRunner {
  // and then it can only block an entry (no score also blocks it); it never creates an order.
  async modelScore(instrument,candles){
   if(!this.model)return {status:'NOT_CONFIGURED',modelId:null};
+  // Shadow scoring for models under paper check; it cannot change this decision.
+  await this.model.observe?.(instrument,candles).catch(()=>{});
   let m=null;
   try{
    m=await this.model.load();if(!m)return {status:'NO_MODEL',modelId:null};
