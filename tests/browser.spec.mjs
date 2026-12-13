@@ -489,6 +489,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'Sign out'}).click();
  await expect(page.getByRole('heading',{name:'Research workspace'})).toBeVisible();
  // Sandbox: starts empty with no errors, picks a company, shows the exact order total. Nothing is submitted.
+ await page.setViewportSize({width:1440,height:900});
  await page.route('**/api/sandbox/status',route=>route.fulfill({json:{configured:true,available:true}}));
  await page.route('**/api/sandbox/commands',route=>route.request().method()==='GET'?route.fulfill({json:[]}):route.abort());
  await page.getByRole('button',{name:'Sandbox',exact:true}).click();
