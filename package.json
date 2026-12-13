@@ -13,6 +13,7 @@
     "build": "vite build apps/web",
     "start": "node --experimental-strip-types apps/api/server.mjs",
     "test:api": "node --experimental-strip-types --test apps/api/api.integration.mjs",
+    "test:outage": "node --experimental-strip-types --test apps/api/outage.integration.mjs",
     "hash:password": "node scripts/hash-password.mjs",
     "test:redis": "node --test apps/api/redis.integration.mjs",
     "test:browser": "playwright test tests/browser.spec.mjs --workers=1",
