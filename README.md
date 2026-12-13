@@ -42,6 +42,7 @@ No order is routed to a live broker. A strategy or model output cannot authorize
 - [Scheduled private historical synchronization](docs/ARCHIVE_SCHEDULE.md) and [read-only market depth / option chain](docs/MARKET_SNAPSHOTS.md).
 - [Emergency controls](docs/EMERGENCY_CONTROLS.md): stop new entries, pause strategies, cancel pending orders, close selected positions or exit all, each reported item by item.
 - [Notifications](docs/NOTIFICATIONS.md): broker login, AI server, price feed, risk limit, rejected order, reconciliation, training, storage and failed-update alerts, in-app and on Telegram.
+- [Saved AI conversations](docs/AI_CONVERSATIONS.md): optional, kept on the Trading Core only, reopen and delete.
 - [NSE trading calendar](docs/MARKET_CALENDAR.md): verified 2026 holidays from NSE circulars plus Upstox holiday sync; automated paper activity runs only on verified trading days.
 - [Post-training monitoring and validation calibration](docs/ML_MONITORING.md), with no automatic promotion or live execution.
 - [AI pairing restore](docs/AI_RECOVERY.md) and [offline research data recovery](docs/RESEARCH_RECOVERY.md). Check latest CI and perform actual host recovery drills before relying on these scripts.
