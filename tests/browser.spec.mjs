@@ -451,20 +451,6 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByText('Skipped: NSE_EQ|INE000000001 (No candles)')).toBeVisible();
  await ranking.getByRole('row').nth(1).getByRole('button',{name:'Why'}).click();
  await expect(page.getByRole('table',{name:'Score breakdown for NSE_EQ|INE002A01018'})).toContainText('Momentum1.40% over 20 candles18.3 of 25');
- // Sandbox: starts empty with no errors, picks a company, shows the exact order total. Nothing is submitted.
- await page.route('**/api/sandbox/status',route=>route.fulfill({json:{configured:true,available:true}}));
- await page.route('**/api/sandbox/commands',route=>route.request().method()==='GET'?route.fulfill({json:[]}):route.abort());
- await page.getByRole('button',{name:'Sandbox',exact:true}).click();
- const sandboxForm=page.locator('.sandbox-ticket');
- await expect(sandboxForm.getByLabel('Limit price (₹)')).toHaveValue('');
- await expect(sandboxForm.getByText('Enter at least')).toHaveCount(0);
- await expect(sandboxForm).not.toContainText('paise');
- await expect(sandboxForm.getByLabel('Instrument key')).toHaveCount(0);
- await sandboxForm.getByRole('combobox',{name:'Stock'}).fill('reliance');
- await page.getByRole('option',{name:'Reliance Industries Limited (RELIANCE)'}).click();
- await sandboxForm.getByLabel('Quantity').fill('3');
- await sandboxForm.getByLabel('Limit price (₹)').fill('125.50');
- await expect(sandboxForm.getByRole('status').filter({hasText:'Total order value'})).toContainText('₹376.50');
  for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
  await page.setViewportSize({width:1440,height:900});
  const before=historyRequests.length;
@@ -502,5 +488,20 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(comparison).toContainText('Holdout: lower log loss LightGBM. Walk-forward folds won on log loss: LightGBM 2, XGBoost 1, tie 0 of 3.');
  await page.getByRole('button',{name:'Sign out'}).click();
  await expect(page.getByRole('heading',{name:'Research workspace'})).toBeVisible();
+ // Sandbox: starts empty with no errors, picks a company, shows the exact order total. Nothing is submitted.
+ await page.route('**/api/sandbox/status',route=>route.fulfill({json:{configured:true,available:true}}));
+ await page.route('**/api/sandbox/commands',route=>route.request().method()==='GET'?route.fulfill({json:[]}):route.abort());
+ await page.getByRole('button',{name:'Sandbox',exact:true}).click();
+ const sandboxForm=page.locator('.sandbox-ticket');
+ await expect(sandboxForm.getByLabel('Limit price (₹)')).toHaveValue('');
+ await expect(sandboxForm.getByText('Enter at least')).toHaveCount(0);
+ await expect(sandboxForm).not.toContainText('paise');
+ await expect(sandboxForm.getByLabel('Instrument key')).toHaveCount(0);
+ await sandboxForm.getByRole('combobox',{name:'Stock'}).fill('reliance');
+ await page.getByRole('option',{name:'Reliance Industries Limited (RELIANCE)'}).click();
+ await sandboxForm.getByLabel('Quantity').fill('3');
+ await sandboxForm.getByLabel('Limit price (₹)').fill('125.50');
+ await expect(sandboxForm.getByRole('status').filter({hasText:'Total order value'})).toContainText('₹376.50');
+ await page.setViewportSize({width:1440,height:900});
  expect(errors).toEqual([]);
 });
