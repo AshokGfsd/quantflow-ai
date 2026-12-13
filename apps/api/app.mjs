@@ -16,6 +16,7 @@ import {AutomationCenter} from '../../packages/automation/control-center.mjs';
 import {DailySchedule,scheduleHandlers} from '../../packages/automation/schedule.mjs';
 import {SandboxService} from '../../packages/broker-adapters/sandbox.mjs';
 import {NewsStore} from '../../packages/news/index.mjs';
+import {FeedStore} from '../../packages/news/feeds.mjs';
 import express from 'express';
 import {MarketFeed} from '../../packages/market-data/upstox-feed.mjs';
 import {CalendarStore} from '../../packages/market-data/calendar-store.mjs';
@@ -74,6 +75,9 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  // Re-check the static IP every 6 hours when one is registered; the result is kept in memory.
  if(automationEnabled&&compliance){const t=setInterval(()=>void compliance.row().then(r=>r.settings.staticIps.primary?compliance.checkStaticIp():null).catch(()=>{}),6*3600000);t.unref?.();setTimeout(()=>void compliance.row().then(r=>r.settings.staticIps.primary?compliance.checkStaticIp():null).catch(()=>{}),15000).unref?.();}
  const news=brokerPool&&broker?new NewsStore(brokerPool,broker):null;
+ // Owner-added RSS/Atom sources (exchange announcements, regulator notices, news). Read every 30 minutes when automation is on.
+ const feeds=brokerPool?new FeedStore(brokerPool,{clock}):null;
+ if(automationEnabled&&feeds){const t=setInterval(()=>void feeds.refresh().catch(()=>{}),30*60000);t.unref?.();}
  const sentimentRunner=news&&aiConnection?new SentimentRunner({news,ai:aiConnection,clock}):null;if(automationEnabled)sentimentRunner?.start();
  const market=broker?new MarketFeed({authorize:()=>broker.marketFeedAuthorization()}):null;
  const calendar=brokerPool?new CalendarStore({pool:brokerPool,broker,clock}):null;
@@ -224,6 +228,11 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.post('/api/sandbox/review',async(req,res)=>{const v=fields(req.body,['id','confirmation']);res.json(await sandbox.review(v.id,v.confirmation));});
  }
  app.get('/api/news',async(req,res)=>res.json(news?await news.list():[]));
+ app.get('/api/news/feeds',async(req,res)=>{if(!feeds)return res.status(503).json({error:'News feeds unavailable'});res.json(await feeds.list());});
+ app.post('/api/news/feeds',async(req,res)=>{if(!feeds)return res.status(503).json({error:'News feeds unavailable'});res.json(await feeds.add(fields(req.body,['name','url','language','kind'])));});
+ app.post('/api/news/feeds/:id/enabled',async(req,res)=>{if(!feeds)return res.status(503).json({error:'News feeds unavailable'});res.json(await feeds.setEnabled(req.params.id,fields(req.body,['enabled']).enabled));});
+ app.post('/api/news/feeds/:id/remove',async(req,res)=>{if(!feeds)return res.status(503).json({error:'News feeds unavailable'});fields(req.body,[]);res.json(await feeds.remove(req.params.id));});
+ app.post('/api/news/feeds/refresh',async(req,res)=>{if(!feeds)return res.status(503).json({error:'News feeds unavailable'});const {id}=fields(req.body,['id']);res.json(await feeds.refresh(id??null));});
  app.get('/api/news/sentiment-status',async(req,res)=>res.json(sentimentRunner?.status()??{available:false,enabled:false,busy:false,last:null,executionAllowed:false}));
  app.post('/api/news/sentiment-enable',async(req,res)=>{if(!sentimentRunner)return res.status(503).json({error:'Sentiment worker unavailable'});res.json(await sentimentRunner.enable(fields(req.body,['confirmation']).confirmation));});
  app.post('/api/news/sentiment-disable',async(req,res)=>{fields(req.body,[]);res.json(sentimentRunner?.disable()??{available:false,enabled:false,executionAllowed:false});});

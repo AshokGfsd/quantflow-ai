@@ -17,6 +17,8 @@ import {Retention} from '../automation/retention.mjs';
 import {ClusterStore} from '../cluster/store.mjs';
 import {InstrumentStore} from '../market-data/instruments.mjs';
 import {TradingCalendar} from '../market-data/calendar.mjs';
+import {FeedStore} from '../news/feeds.mjs';
+import {NewsStore} from '../news/index.mjs';
 const pool=createPaperPool();
 const limits={maxOrderValue:100000n,maxPositionQuantity:100n,maxQuoteAgeMs:100};
 const now=10000, store=new MysqlPaperStore(pool,{clock:()=>now});
@@ -392,4 +394,30 @@ test('instruments seen in broker searches are kept and searchable locally',async
  assert.deepEqual(await store.search('%_'),[],'wildcards are literal');
  await assert.rejects(store.search('a'),/Invalid instrument search/);
  assert.deepEqual(await store.names(['NSE_EQ|INE467B01029','junk']),{'NSE_EQ|INE467B01029':{symbol:'TCS',name:'Tata Consultancy Services Limited'}});
+});
+
+test('news feeds store scored, language-tagged items and keep Tamil out of sentiment',async()=>{
+ const now=Date.now(),day=new Date(now).toUTCString();
+ const xml={'https://en.example.com/rss':`<rss><channel><item><title>Tata Consultancy Services Limited - Board Meeting</title><link>https://en.example.com/a</link><pubDate>${day}</pubDate><description>Dividend</description></item></channel></rss>`,
+  'https://ta.example.com/rss':`<rss><channel><item><title>டிசிஎஸ் பங்கு உயர்வு</title><link>https://ta.example.com/b</link><pubDate>${day}</pubDate></item></channel></rss>`};
+ const feeds=new FeedStore(pool,{clock:()=>now,fetcher:async url=>{if(!xml[url])throw Error('Feed answered HTTP 404');return xml[url];}});
+ await pool.execute("INSERT INTO instruments (instrument,exchange,segment,symbol,name,source,first_seen_ms,last_seen_ms) VALUES ('NSE_EQ|INE467B01029','NSE','NSE_EQ','TCS','Tata Consultancy Services Limited','TEST',?,?) ON DUPLICATE KEY UPDATE last_seen_ms=VALUES(last_seen_ms)",[String(now),String(now)]);
+ await feeds.add({name:'English',url:'https://en.example.com/rss',language:'en',kind:'EXCHANGE'});
+ await feeds.add({name:'Tamil',url:'https://ta.example.com/rss',language:'ta',kind:'NEWS'});
+ const listed=await feeds.add({name:'Missing',url:'https://missing.example.com/rss',language:'en',kind:'NEWS'});
+ await assert.rejects(feeds.add({name:'Again',url:'https://en.example.com/rss',language:'en',kind:'NEWS'}),/already added/);
+ assert.equal(listed.feeds.length,3);
+ const r=await feeds.refresh(null);
+ assert.deepEqual(r.results.map(x=>[x.name,x.items,x.error]),[['English',1,null],['Tamil',1,null],['Missing',0,'Feed answered HTTP 404']]);
+ assert.equal(r.feeds.find(f=>f.name==='Missing').lastError,'Feed answered HTTP 404');
+ const news=new NewsStore(pool,null,()=>now),rows=(await news.list()).filter(a=>a.source==='FEED');
+ const en=rows.find(a=>a.url==='https://en.example.com/a'),ta=rows.find(a=>a.url==='https://ta.example.com/b');
+ assert.equal(en.matchedInstrument,'NSE_EQ|INE467B01029');assert.equal(en.relevance,0.9);assert.equal(en.matchReason,'NAME_IN_TITLE');assert.equal(en.language,'en');
+ assert.equal(ta.language,'ta');assert.equal(ta.relevance,0);assert.equal(ta.instrument.startsWith('FEED|'),true);
+ const exported=await news.exportSentiment();
+ assert.ok(exported.some(x=>x.id===en.id));assert.ok(!exported.some(x=>x.id===ta.id),'Tamil is not sent to the English model');
+ const again=await feeds.refresh(null);assert.equal((await news.list()).filter(a=>a.source==='FEED').length,rows.length,'re-reading does not duplicate');
+ for(const f of again.feeds)await feeds.remove(f.id);
+ assert.equal((await news.list()).filter(a=>a.source==='FEED').length,0,'removing a feed removes its items');
+ await pool.execute("DELETE FROM instruments WHERE source='TEST'");
 });

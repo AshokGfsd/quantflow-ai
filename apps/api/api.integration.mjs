@@ -176,3 +176,14 @@ test('the owner account and its interface settings are kept on Core',async()=>{
  assert.equal((await request('/api/user/settings','POST',{passwordHash:'x'})).status,400);
  assert.deepEqual((await request('/api/user')).body.settings,{saveConversations:true,theme:'light'});
 });
+test('news feeds can be listed and refuse unsafe addresses',async()=>{
+ const login=await request('/api/login','POST',{password},null);cookie=login.cookie.split(';')[0];
+ const listed=(await request('/api/news/feeds')).body;
+ assert.ok(Array.isArray(listed.feeds));assert.ok(listed.presets.some(p=>p.url==='https://www.sebi.gov.in/sebirss.xml'));assert.equal(listed.executionAllowed,false);
+ for(const url of ['http://example.com/rss','https://127.0.0.1/rss','https://localhost/rss']){
+  const r=await request('/api/news/feeds','POST',{name:'x',url,language:'en',kind:'NEWS'});
+  assert.equal(r.status,400);assert.match(r.body.error,/^Invalid feed URL/);
+ }
+ assert.equal((await request('/api/news/feeds','POST',{name:'x',url:'https://example.com/rss',language:'en',kind:'NEWS',extra:1})).status,400);
+ assert.equal((await request('/api/news/feeds/zz/remove','POST',{})).status,400);
+});
