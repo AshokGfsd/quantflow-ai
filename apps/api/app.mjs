@@ -410,12 +410,12 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   try{res.json({...portfolioBacktest({...v,initialCapital:Number(integer(v.initialCapital))}),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
  });
  app.post('/api/research/backtest',async(req,res)=>{
-  const keys=['strategy','candles','initialCapital',...['strategyRef','costModel'].filter(k=>Object.hasOwn(req.body??{},k))];
+  const keys=['strategy','candles','initialCapital',...['strategyRef','costModel','assumptions','benchmark'].filter(k=>Object.hasOwn(req.body??{},k))];
   const v=fields(req.body,keys);
   if(!Array.isArray(v.candles)||v.candles.length>5000)throw Error('Invalid candle count (maximum 5000)');
   if(backtestBusy)return res.status(429).json({error:'Research busy'});
   backtestBusy=true;
-  try{const capital=Number(integer(v.initialCapital));res.json(backtests?await backtests.run({...v,initialCapital:capital}):{...backtest(v.strategy,v.candles,capital,v.costModel??null),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
+  try{const capital=Number(integer(v.initialCapital));res.json(backtests?await backtests.run({...v,initialCapital:capital}):{...backtest(v.strategy,v.candles,capital,v.costModel??null,{assumptions:v.assumptions??{},benchmark:v.benchmark??null}),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
  });
  app.use('/api',(req,res)=>res.status(404).json({error:'Endpoint unavailable'}));
  if(webDir)app.use(express.static(webDir,{index:'index.html',dotfiles:'deny',redirect:false}));
