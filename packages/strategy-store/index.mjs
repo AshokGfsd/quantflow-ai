@@ -68,10 +68,40 @@ export class StrategyStore {
    const r=await lock(c,id,expected);if(r.archived)throw Error('Invalid operation: strategy archived');
    const [[v]]=await c.execute('SELECT state,config FROM strategy_revisions WHERE strategy_id=? AND version=?',[id,expected]);
    validateStrategy(parse(v.config));
-   if(v.state==='DRAFT'){
+   if(v.state==='PAUSED')throw Error('Invalid operation: strategy paused; resume it instead');
+   if(v.state==='DRAFT'||v.state==='VALIDATED'){
     await c.execute("UPDATE strategy_revisions SET state='PUBLISHED_PAPER' WHERE strategy_id=? AND version=?",[id,expected]);
     await audit(c,id,expected,'PUBLISHED_PAPER');
    }
+  });
+  return this.get(id,expected);
+ }
+ // Validated: the rules pass the schema and this exact revision has at least one saved backtest.
+ async validate(id,expected){
+  idCheck(id);versionCheck(expected);
+  await transaction(this.pool,async c=>{
+   const r=await lock(c,id,expected);if(r.archived)throw Error('Invalid operation: strategy archived');
+   const [[v]]=await c.execute('SELECT state,config FROM strategy_revisions WHERE strategy_id=? AND version=?',[id,expected]);
+   if(v.state!=='DRAFT')throw Error('Invalid operation: only a draft can be validated');
+   validateStrategy(parse(v.config));
+   const [[run]]=await c.execute('SELECT id FROM backtest_runs WHERE strategy_id=? AND version=? LIMIT 1',[id,expected]);
+   if(!run)throw Error('Invalid operation: run and save a backtest of this revision first');
+   await c.execute("UPDATE strategy_revisions SET state='VALIDATED' WHERE strategy_id=? AND version=?",[id,expected]);
+   await audit(c,id,expected,'VALIDATED');
+  });
+  return this.get(id,expected);
+ }
+ // Paused: a published revision stops being eligible for paper automation until resumed.
+ async setPaused(id,expected,paused){
+  idCheck(id);versionCheck(expected);if(typeof paused!=='boolean')throw Error('Invalid pause flag');
+  await transaction(this.pool,async c=>{
+   const r=await lock(c,id,expected);if(r.archived)throw Error('Invalid operation: strategy archived');
+   const [[v]]=await c.execute('SELECT state FROM strategy_revisions WHERE strategy_id=? AND version=?',[id,expected]);
+   const from=paused?'PUBLISHED_PAPER':'PAUSED',to=paused?'PAUSED':'PUBLISHED_PAPER';
+   if(v.state===to)return;
+   if(v.state!==from)throw Error(paused?'Invalid operation: only a published revision can be paused':'Invalid operation: strategy not paused');
+   await c.execute('UPDATE strategy_revisions SET state=? WHERE strategy_id=? AND version=?',[to,id,expected]);
+   await audit(c,id,expected,paused?'PAUSED':'RESUMED');
   });
   return this.get(id,expected);
  }

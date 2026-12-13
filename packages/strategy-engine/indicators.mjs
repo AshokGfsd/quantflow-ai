@@ -3,12 +3,20 @@ import {adxSeries} from './regime.mjs';
 export const PERIOD_KINDS=['sma','ema','rsi','atr','volumeSma','highestHigh','lowestLow','momentum','bollingerUpper','bollingerLower','supertrend','macd','macdSignal','macdHistogram','adx','plusDi','minusDi'];
 export const RAW_KINDS=['close','open','high','low','volume','vwap'];
 export const MACD_KINDS=['macd','macdSignal','macdHistogram'];
+// Opening range of the regular NSE session (09:15 IST): high or low of the first `minutes`,
+// defined only once the range has closed, so a candle never sees its own future.
+export const RANGE_KINDS=['openingRangeHigh','openingRangeLow'];
+export const SESSION_OPEN_MINUTE=555;
+const IST_MS=19800000,DAY_MS=86400000,MIN_MS=60000;
+export const istMinute=ts=>Math.floor(((ts+IST_MS)%DAY_MS)/MIN_MS);
 export function validateOperand(v){
  if(!v||typeof v!=='object'||Array.isArray(v))throw Error('Invalid operand');
  const exact=keys=>Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
  const integer=(x,min,max)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
  if(v.kind==='constant'){if(!exact(['kind','value'])||!Number.isFinite(v.value)||Math.abs(v.value)>1e12)throw Error('Invalid constant');return;}
  if(RAW_KINDS.includes(v.kind)){if(!exact(['kind']))throw Error('Invalid operand');return;}
+ if(v.kind==='minuteOfDay'){if(!exact(['kind']))throw Error('Invalid operand');return;}
+ if(RANGE_KINDS.includes(v.kind)){if(!exact(['kind','minutes'])||!integer(v.minutes,5,120))throw Error('Invalid opening range: 5 to 120 minutes');return;}
  if(MACD_KINDS.includes(v.kind)){if(!exact(['kind','fast','slow','signal'])||!integer(v.fast,2,499)||!integer(v.slow,v.fast+1,500)||!integer(v.signal,2,500))throw Error('Invalid MACD parameters');return;}
  if(['bollingerUpper','bollingerLower','supertrend'].includes(v.kind)){if(!exact(['kind','period','multiplier'])||!integer(v.period,2,500)||typeof v.multiplier!=='number'||!Number.isFinite(v.multiplier)||v.multiplier<.1||v.multiplier>10)throw Error('Invalid indicator parameters');return;}
  if(!PERIOD_KINDS.includes(v.kind)||!exact(['kind','period'])||!integer(v.period,2,500))throw Error('Invalid indicator');
@@ -29,6 +37,16 @@ export function indicatorSeries(v,rows){
  validateOperand(v);const n=rows.length,p=v.period,close=rows.map(c=>c.close),out=Array(n).fill(null);
  if(v.kind==='constant')return out.fill(v.value);
  if(RAW_KINDS.includes(v.kind)&&v.kind!=='vwap')return rows.map(c=>c[v.kind]);
+ if(v.kind==='minuteOfDay')return rows.map(c=>istMinute(c.timestamp));
+ if(RANGE_KINDS.includes(v.kind)){
+  const high=v.kind==='openingRangeHigh',end=SESSION_OPEN_MINUTE+v.minutes;let day=null,value=null,complete=false;
+  for(let i=0;i<n;i++){const c=rows[i],d=Math.floor((c.timestamp+IST_MS)/DAY_MS),m=istMinute(c.timestamp);
+   if(d!==day){day=d;value=null;complete=false;}
+   if(m>=SESSION_OPEN_MINUTE&&m<end){value=value===null?(high?c.high:c.low):(high?Math.max(value,c.high):Math.min(value,c.low));continue;}
+   if(m>=end&&value!==null)complete=true;
+   out[i]=complete?value:null;}
+  return out;
+ }
  if(v.kind==='sma'||v.kind==='ema')return average(close,p,v.kind==='ema');
  if(v.kind==='volumeSma')return average(rows.map(c=>c.volume),p);
  if(v.kind==='highestHigh'||v.kind==='lowestLow')return extreme(rows.map(c=>v.kind==='highestHigh'?c.high:c.low),p,v.kind==='highestHigh');
