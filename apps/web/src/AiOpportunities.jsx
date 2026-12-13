@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {streamChat} from './chat-stream.mjs';
+import {InstrumentName, useInstrumentNames} from './InstrumentPicker.jsx';
 
 const rupees = p => p === null || p === undefined ? '—' : '₹' + (Number(p) / 100).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const pct = v => typeof v === 'number' ? (v >= 0 ? '+' : '−') + Math.abs(v * 100).toFixed(2) + '%' : '—';
@@ -34,7 +35,7 @@ export default function AiOpportunities({api, onNavigate, onChart}) {
     } catch (e) { setAnswers(a => ({...a, [id]: {text: '', error: e.message}})); } finally { setActive(''); stopper.current = null; }
   }
 
-  const results = scan?.results?.slice(0, TOP) ?? [], canAsk = Boolean(ai?.reachable && model && consent && !active);
+  const results = scan?.results?.slice(0, TOP) ?? [], names = useInstrumentNames(api, results.map(r => r.instrument)), canAsk = Boolean(ai?.reachable && model && consent && !active);
   const scannedAt = scan?.lastFinishedAt ? new Date(scan.lastFinishedAt).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short'}) + ' IST' : null;
   return <>
     <section className="ai-opportunities-intro">
@@ -54,7 +55,7 @@ export default function AiOpportunities({api, onNavigate, onChart}) {
     </section>
     {scan && !results.length && <section className="empty-state"><strong>No ranked instruments yet</strong><p>Run a scan first. Opportunities come from the scanner's latest results.</p>{onNavigate && <button onClick={() => onNavigate('Scanner')}>Open Scanner</button>}</section>}
     {results.length > 0 && <div className="opportunity-grid">{results.map(r => <article key={r.instrument} className="opportunity-card" aria-labelledby={'opp-' + r.rank}>
-      <header><small>#{r.rank}</small><h3 id={'opp-' + r.rank}>{r.instrument}</h3><strong aria-label={`Score ${r.score} of 100`}>{r.score.toFixed(1)}</strong></header>
+      <header><small>#{r.rank} of {results.length}</small><h3 id={'opp-' + r.rank}><InstrumentName names={names} instrument={r.instrument}/></h3><strong aria-label={`Score ${r.score} of 100`}>{r.score.toFixed(1)}</strong></header>
       <meter min="0" max="100" value={r.score} aria-hidden="true"/>
       <dl>
         <div><dt>Close</dt><dd>{rupees(r.close)} ({pct(r.changeFromPriorClose)})</dd></div>
