@@ -1,4 +1,5 @@
-import {InstrumentKeyPicker} from './InstrumentPicker.jsx';
+import {InstrumentKeyPicker, InstrumentName, useInstrumentNames} from './InstrumentPicker.jsx';
+import {labelForKey} from './instrument-search.mjs';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {indicatorSeries} from '../../../packages/strategy-engine/indicators.mjs';
 import {regimeSeries} from '../../../packages/strategy-engine/regime.mjs';
@@ -38,6 +39,7 @@ export default function TradingTerminal({api, onBacktest, initialInstrument = ''
   }, [data?.instrument]);
 
   const candles = data?.candles ?? [];
+  const names = useInstrumentNames(api, data ? [data.instrument] : []);
   const series = useMemo(() => OVERLAYS.filter(o => overlays.includes(o.id) && !(o.intraday && !INTRADAY.has(data?.interval))).flatMap(o => o.ops.map((op, k) => ({id: o.id + k, overlay: o.id, label: o.label, values: indicatorSeries(op, candles)}))), [candles, overlays, data?.interval]);
   const regime = useMemo(() => candles.length ? regimeSeries(candles).findLast(r => r) ?? null : null, [candles]);
   const livePaise = live ? Number(live.pricePaise) : null;
@@ -93,7 +95,7 @@ export default function TradingTerminal({api, onBacktest, initialInstrument = ''
       </form>
     </section>
     {L && <section className="terminal-chart" aria-labelledby="terminal-chart-heading">
-      <h2 id="terminal-chart-heading">{data.instrument} · {INTERVALS[data.interval].label}</h2>
+      <h2 id="terminal-chart-heading"><InstrumentName names={names} instrument={data.instrument}/> · {INTERVALS[data.interval].label}</h2>
       <div className="mini-metrics">
         <div><small>Last close</small><strong>{rupees(candles.at(-1).close)}</strong></div>
         <div><small>Live price</small><strong>{livePaise !== null ? rupees(livePaise) : 'Not in feed'}</strong></div>
@@ -103,7 +105,7 @@ export default function TradingTerminal({api, onBacktest, initialInstrument = ''
       <fieldset className="overlay-picker"><legend>Overlays</legend>{OVERLAYS.map(o => <label key={o.id} className={'overlay-' + o.id}><input type="checkbox" checked={overlays.includes(o.id)} disabled={o.intraday && !INTRADAY.has(data.interval)} onChange={e => setOverlays(v => e.target.checked ? [...v, o.id] : v.filter(x => x !== o.id))}/>{o.label}</label>)}</fieldset>
       <p className="chart-readout" aria-live="polite" data-testid="chart-readout">{timeLabel(candle.timestamp, data.interval)} · O {rupees(candle.open)} H {rupees(candle.high)} L {rupees(candle.low)} C {rupees(candle.close)} · Vol {candle.volume.toLocaleString('en-IN')}{change && ` · ${signed(change.change, change.percent)}`}</p>
       <div className="chart-frame" tabIndex={0} onKeyDown={key} aria-label="Chart controls: arrow keys move between candles, Shift with arrows pans, plus and minus zoom" aria-describedby="terminal-chart-heading">
-        <svg ref={svg} viewBox={`0 0 ${L.width} ${L.height}`} role="img" aria-label={`Candlestick chart, ${data.instrument}, ${w.count} candles`} onPointerMove={pointer} onPointerLeave={() => setCursor(null)}>
+        <svg ref={svg} viewBox={`0 0 ${L.width} ${L.height}`} role="img" aria-label={`Candlestick chart, ${labelForKey(names, data.instrument)}, ${w.count} candles`} onPointerMove={pointer} onPointerLeave={() => setCursor(null)}>
           {L.ticks.map(t => <g key={t} className="chart-grid"><line x1={L.left} x2={L.left + L.plotWidth} y1={L.y(t)} y2={L.y(t)}/><text x={L.width - L.right + 6} y={L.y(t) + 4}>{(t / 100).toLocaleString('en-IN', {maximumFractionDigits: 2})}</text></g>)}
           {timeTicks(L.slice, data.interval).map(t => <text key={t.index} className="chart-axis" x={L.x(t.index)} y={L.height - 8} textAnchor="middle">{t.label}</text>)}
           {L.slice.map((c, i) => <g key={c.timestamp} className={c.close >= c.open ? 'candle-up' : 'candle-down'}>

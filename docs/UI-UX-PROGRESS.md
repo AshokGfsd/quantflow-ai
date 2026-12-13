@@ -29,7 +29,7 @@ The UI redesign brief (liquid glass design system for every page) is a multi-wee
 | BUG-019 | Option Chain | Enhancement | Visualize estimated support and resistance levels alongside strike prices. | Pending |
 | BUG-020 | Option Chain | Enhancement | Compare delta, gamma, theta and vega across strikes for calls and puts. | Pending |
 | BUG-021 | Strategies | Enhancement | Show plain-language labels such as “crosses above” instead of crossAbove and “greater than” instead of gt. | Pending |
-| BUG-022 | Strategies | Enhancement | Enter and display prices and maximum order value in rupees. Convert to paise internally. | Partly implemented: fixed-value sizing in rupees (RupeeInput). Price limits and max order value still in paise; unverified in browser |
+| BUG-022 | Strategies | Enhancement | Enter and display prices and maximum order value in rupees. Convert to paise internally. | Implemented in PR: price constants and max order value in rupees; unverified until browser tests pass |
 | BUG-023 | Strategies | Enhancement | Show a plain-language summary of entry, exit and risk rules before saving the draft. | Pending |
 | BUG-024 | Strategies | Enhancement | Add a selectable SMC strategy to the builder. Use the attached RangeMap indicator (Pasted text(6).txt) as a reference for opening ranges, breakouts, retests and supply/demand zones. | Pending |
 | BUG-025 | Backtesting | Enhancement | Select a saved strategy version or an educational template directly. Keep JSON as an advanced option. | Pending |

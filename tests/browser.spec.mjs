@@ -32,7 +32,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('button',{name:'Paper orders',exact:true}).click();
  await page.getByLabel('Instrument identifier').fill('BROWSER_TEST');
  await page.getByLabel('Quantity',{exact:true}).fill('2');
- await page.getByLabel('Simulated price (paise)').fill('1000');
+ await page.getByLabel('Simulated price (₹)').fill('10');
  await page.getByRole('button',{name:'Submit paper order'}).click();
  await expect(page.getByText(/MANUAL_SIMULATION/)).toBeVisible();
  await page.getByRole('button',{name:'Portfolio',exact:true}).click();
@@ -320,6 +320,12 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByLabel('Filter by action, target or field').fill('');
  await page.getByRole('button',{name:'Open Risk & Research'}).click();
  await expect(page.locator('main h1')).toHaveText('Risk & Research');
+ // Limits are typed and shown in rupees; the saved paise values load as rupees.
+ await expect(page.getByLabel('Maximum open FIFO cost (₹)')).toHaveValue('50000');
+ await expect(page.getByLabel('Maximum daily realized loss (optional) (₹)')).toHaveValue('1000');
+ await expect(page.getByLabel('Maximum risk per trade (₹)')).toHaveValue('250');
+ await expect(page.getByLabel('Maximum daily marked loss, realized plus open positions (optional) (₹)')).toHaveValue('');
+ await expect(page.getByLabel('Maximum open FIFO cost (₹)')).not.toHaveAttribute('aria-invalid','true');
  for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
  await page.setViewportSize({width:1440,height:900});
  // Decision records show model probability, risk result and processing time.
@@ -402,8 +408,9 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByText('Selected:')).toContainText('Reliance Industries Limited');
  await page.getByRole('button',{name:'Load chart'}).click();
  expect(historyRequests[0]).toMatchObject({instrument:'NSE_EQ|INE002A01018',interval:'5m'});
- const terminal=page.getByRole('region',{name:'NSE_EQ|INE002A01018 · 5 minutes'});
- await expect(terminal.getByRole('img',{name:'Candlestick chart, NSE_EQ|INE002A01018, 120 candles'})).toBeVisible();
+ const terminal=page.getByRole('region',{name:'Reliance Industries Limited (RELIANCE) · 5 minutes'});
+ await expect(terminal).not.toContainText('NSE_EQ|');
+ await expect(terminal.getByRole('img',{name:'Candlestick chart, Reliance Industries Limited (RELIANCE), 120 candles'})).toBeVisible();
  await expect(terminal).toContainText('Live price₹2,521.00');
  await expect(terminal).toContainText('Candles shown120 of 200');
  await expect(terminal).toContainText('Regime (latest candle)trend up');
@@ -444,6 +451,20 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByText('Skipped: NSE_EQ|INE000000001 (No candles)')).toBeVisible();
  await ranking.getByRole('row').nth(1).getByRole('button',{name:'Why'}).click();
  await expect(page.getByRole('table',{name:'Score breakdown for NSE_EQ|INE002A01018'})).toContainText('Momentum1.40% over 20 candles18.3 of 25');
+ // Sandbox: starts empty with no errors, picks a company, shows the exact order total. Nothing is submitted.
+ await page.route('**/api/sandbox/status',route=>route.fulfill({json:{configured:true,available:true}}));
+ await page.route('**/api/sandbox/commands',route=>route.request().method()==='GET'?route.fulfill({json:[]}):route.abort());
+ await page.getByRole('button',{name:'Sandbox',exact:true}).click();
+ const sandboxForm=page.locator('.sandbox-ticket');
+ await expect(sandboxForm.getByLabel('Limit price (₹)')).toHaveValue('');
+ await expect(sandboxForm.getByText('Enter at least')).toHaveCount(0);
+ await expect(sandboxForm).not.toContainText('paise');
+ await expect(sandboxForm.getByLabel('Instrument key')).toHaveCount(0);
+ await sandboxForm.getByRole('combobox',{name:'Stock'}).fill('reliance');
+ await page.getByRole('option',{name:'Reliance Industries Limited (RELIANCE)'}).click();
+ await sandboxForm.getByLabel('Quantity').fill('3');
+ await sandboxForm.getByLabel('Limit price (₹)').fill('125.50');
+ await expect(sandboxForm.getByRole('status').filter({hasText:'Total order value'})).toContainText('₹376.50');
  for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}
  await page.setViewportSize({width:1440,height:900});
  const before=historyRequests.length;
