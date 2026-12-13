@@ -68,6 +68,7 @@ jobs:
       - run: npm run test:core-model
       - run: npm run build
       - run: npm run test:api
+      - run: npm run test:outage
       - run: npm run test:sandbox
       - run: npm run test:news
       - name: Configure disposable Redis password
