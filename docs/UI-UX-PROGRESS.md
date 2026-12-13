@@ -28,7 +28,7 @@ The UI redesign brief (liquid glass design system for every page) is a multi-wee
 | BUG-018 | Option Chain | Enhancement | Refresh the option chain automatically and show quote timestamps and stale data warnings. | Pending |
 | BUG-019 | Option Chain | Enhancement | Visualize estimated support and resistance levels alongside strike prices. | Pending |
 | BUG-020 | Option Chain | Enhancement | Compare delta, gamma, theta and vega across strikes for calls and puts. | Pending |
-| BUG-021 | Strategies | Enhancement | Show plain-language labels such as “crosses above” instead of crossAbove and “greater than” instead of gt. | Pending |
+| BUG-021 | Strategies | Enhancement | Show plain-language labels such as “crosses above” instead of crossAbove and “greater than” instead of gt. | Implemented in PR (plain operator labels); unverified until browser tests pass |
 | BUG-022 | Strategies | Enhancement | Enter and display prices and maximum order value in rupees. Convert to paise internally. | Partly implemented: fixed-value sizing in rupees (RupeeInput). Price limits and max order value still in paise; unverified in browser |
 | BUG-023 | Strategies | Enhancement | Show a plain-language summary of entry, exit and risk rules before saving the draft. | Pending |
 | BUG-024 | Strategies | Enhancement | Add a selectable SMC strategy to the builder. Use the attached RangeMap indicator (Pasted text(6).txt) as a reference for opening ranges, breakouts, retests and supply/demand zones. | Pending |
@@ -54,7 +54,7 @@ The UI redesign brief (liquid glass design system for every page) is a multi-wee
 | BUG-044 | AI Workspace | Enhancement | Distinguish gateway connectivity from model readiness. Show the failure reason when known and offer a retry with the retained question. | Pending |
 | BUG-045 | AI Workspace | UI/UX | Show which prior messages and research context will be sent for the next question. | Pending |
 | BUG-046 | AI Workspace | Model quality | Test explanations against examples that distinguish current decline from a prior peak and the largest peak-to-trough decline. | Pending |
-| BUG-047 | AI Opportunities | Enhancement | Show the number ranked, such as 1 of 1, and link to Scanner to add more stocks. | Pending |
+| BUG-047 | AI Opportunities | Enhancement | Show the number ranked, such as 1 of 1, and link to Scanner to add more stocks. | Implemented in PR ("#1 of N"); unverified until browser tests pass |
 | BUG-048 | AI Opportunities | Enhancement | Show the last completed candle timestamp next to the close and flag stale data. | Pending |
 | BUG-049 | AI Opportunities | Enhancement | Explain the missing prerequisites beside each disabled action, including consent and the number of results needed. | Pending |
 | BUG-050 | AI Opportunities | Enhancement | Allow users to select two or three companies and compare scores side by side without sending data to AI. | Pending |

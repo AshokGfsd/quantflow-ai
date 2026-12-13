@@ -453,7 +453,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect.poll(()=>historyRequests.length).toBe(before+1);
  // AI Opportunities: scanner results with an AI explanation that sees only the ranking snapshot.
  await page.getByRole('button',{name:'AI Opportunities',exact:true}).click();
- const card=page.getByRole('article',{name:'NSE_EQ|INE002A01018'});
+ const card=page.getByRole('article').filter({hasText:'#1 of'}).first();
  await expect(card).toContainText('Regimetrend up, normal volatility');
  await expect(card).toContainText('Momentum: 18.3 of 25');
  await expect(card.getByRole('button',{name:'Explain with AI'})).toBeDisabled();
