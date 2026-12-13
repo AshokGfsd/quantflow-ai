@@ -1,3 +1,4 @@
+import {InstrumentKeyListPicker} from './InstrumentPicker.jsx';
 import React, {useEffect, useRef, useState} from 'react';
 
 const rupees = p => p === null || p === undefined ? '—' : '₹' + (Number(p) / 100).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -33,7 +34,7 @@ export default function Scanner({api, onChart}) {
       <p>Ranks up to 25 NSE equities on closed 5-minute candles from Upstox history (the last 7 days plus today). Scheduled scans run on weekdays from 09:20 to 15:30 IST. To stay clear of paper automation, the scanner only calls Upstox between seconds 25 and 55 of each minute, so a scan of 25 instruments takes a few minutes. Settings reset when the Trading Core restarts.</p>
       {error && <p className="alert" role="alert">{error}</p>}
       {draft && <form className="terminal-form" onSubmit={save}>
-        <label>Instrument keys (one per line)<textarea name="instruments" rows={5} value={draft.instruments} onChange={e => setDraft({...draft, instruments: e.target.value})} placeholder="NSE_EQ|INE002A01018"/></label>
+        <InstrumentKeyListPicker api={api} label="Add a stock to the scan" keys={draft.instruments.split(/[\s,]+/).filter(Boolean)} onChange={keys => setDraft({...draft, instruments: keys.join('\n')})}/>
         {watchlists.length > 0 && <label>Fill from watchlist<select value="" onChange={e => { const w = watchlists.find(x => x.id === e.target.value); if (w) setDraft({...draft, instruments: w.instruments.filter(k => k.startsWith('NSE_EQ|')).slice(0, 25).join('\n')}); }}><option value="">Choose a watchlist</option>{watchlists.map(w => <option key={w.id} value={w.id}>{w.name} ({w.instruments.length})</option>)}</select></label>}
         <label>Scan every (minutes, 5–60)<input type="number" name="intervalMinutes" min="5" max="60" value={draft.intervalMinutes} onChange={e => setDraft({...draft, intervalMinutes: e.target.value})} required/></label>
         <label className="checkbox"><input type="checkbox" checked={draft.enabled} onChange={e => setDraft({...draft, enabled: e.target.checked})}/>Scan automatically during market hours</label>
