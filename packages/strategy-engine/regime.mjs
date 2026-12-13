@@ -78,14 +78,18 @@ export function regimeReport(rows, trades = [], raw) {
   const counts = {}; let labelled = 0;
   for (const r of series) if (r) { counts[label(r)] = (counts[label(r)] ?? 0) + 1; labelled++; }
   const byRegime = new Map(); let open = null;
+  // Partial fills: a round trip runs from the first buy until the position is flat again.
+  let held = 0n, flow = 0n;
   for (const t of trades) {
-    if (t.side === 'BUY') { open = t; continue; }
+    const value = BigInt(t.price) * BigInt(t.quantity), fee = BigInt(t.fee), qty = BigInt(t.quantity);
+    if (t.side === 'BUY') { if (!open) { open = t; flow = 0n; } held += qty; flow -= value + fee; continue; }
     if (t.side !== 'SELL' || !open) continue;
-    const r = series[index.get(open.signalTimestamp)] ?? null, key = label(r) ?? 'WARM_UP';
-    const pnl = BigInt(t.price) * BigInt(t.quantity) - BigInt(t.fee) - (BigInt(open.price) * BigInt(open.quantity) + BigInt(open.fee));
+    held -= qty; flow += value - fee;
+    if (held > 0n) continue;
+    const r = series[index.get(open.signalTimestamp)] ?? null, key = label(r) ?? 'WARM_UP', pnl = flow;
     const s = byRegime.get(key) ?? {regime: key, trades: 0, wins: 0, netPnl: 0n};
     s.trades++; if (pnl > 0n) s.wins++; s.netPnl += pnl; byRegime.set(key, s);
-    open = null;
+    open = null; held = 0n;
   }
   const last = series.findLast(r => r);
   return {

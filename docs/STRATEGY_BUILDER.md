@@ -55,3 +55,27 @@ A strategy may carry optional `filters`. They are checked only when the entry ru
 The model filter fails closed. Without a score (no approved model, a model for another instrument or interval, a scoring error) the entry is skipped and the decision record says why. The model can therefore veto an entry but never create one. Backtests on supplied candles have no model scores: the result's `filters.model` says `NOT_EVALUATED`, and every entry the filter gates is blocked. `filters.blockedEntries` counts the entries any filter stopped, with up to 20 examples. The scanner applies the filters too, so a model-filtered strategy does not signal there.
 
 The **ML probability filter** template is the 9/21 EMA crossover with a 0.55 model filter.
+
+## Strategy profile
+
+An optional `profile` sets how a strategy trades. Without one, a strategy behaves as before.
+
+| Field | Values | Effect |
+| --- | --- | --- |
+| `segment` | `NSE_EQ` | The only segment paper execution supports. |
+| `timeframe` | `1m`, `3m`, `5m`, `15m`, `30m`, `1h` | Paper automation groups the session's 1-minute candles into candles aligned to 09:15 IST and evaluates the rules only when one closes. Protective exits (stop, target, trailing) still run every minute. Backtests group 1-minute candles the same way; other spacings are used as given, with a warning when they don't match. |
+| `sizing` | `{"mode":"FIXED_QUANTITY"}` or `{"mode":"FIXED_VALUE","valuePaise":…}` | Fixed value buys as many whole shares as the value allows at the simulated entry price (none: the entry is rejected). `maxOrderValue` still applies. |
+| `maxTradesPerDay` | 1–100 | Entries filled per IST day for this strategy and instrument; further entry signals are skipped. |
+| `entryWindow` | `{"start":"09:30","end":"15:00"}` inside 09:15–15:30 | Entries only on signal candles that start inside the window. |
+| `eligibility` | `PAPER_ONLY` (default), `PAPER_AND_LIVE` | Records intent only. Live trading is locked in this release. |
+
+Exits are never held back by the window, the cap or the timeframe.
+
+## Lifecycle states
+
+Draft → **Validated** → Published for paper ⇄ **Paused**, plus Archived.
+
+- **Mark validated** needs at least one saved backtest of that exact revision (a backtest run with the strategy reference), and moves a draft to Validated.
+- **Publish for paper** works from Draft or Validated, so the revision history shows which published revisions were backtested first.
+- **Pause** takes a published revision out of paper automation: an armed runner disarms on its next check with "Strategy paused", and it cannot be armed again until **Resume**. A paused revision is resumed, not republished.
+- Every change is recorded in the strategy audit trail (migration 037 adds the states and the `VALIDATED`, `PAUSED` and `RESUMED` actions).

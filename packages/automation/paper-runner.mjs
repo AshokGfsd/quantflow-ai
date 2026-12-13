@@ -2,6 +2,7 @@ import {defaultProtection,validateProtection,protectionDecision} from './protect
 import {paperFee} from '../paper-engine/index.ts';
 import {randomUUID,createHash} from 'node:crypto';
 import {compileStrategy,validateCandles,validateStrategy} from '../strategy-engine/index.mjs';
+import {timeframeMinutes,closesBucket,aggregateCandles,entryQuantity} from '../strategy-engine/profile.mjs';
 import {indiaDayBounds} from '../decision-engine/risk.mjs';
 import {nseCalendar,istDate} from '../market-data/calendar.mjs';
 import {recordRiskLimit,riskLimitFrom} from './events.mjs';
@@ -49,22 +50,31 @@ export function freshQuote(feed,instrument,now){
  return q;
 }
 // modelProbability: the approved model's probability for the latest candle, used only by a strategy's model filter.
-export function decidePaper({strategy,candles,held,quote,now,protection={exitReason:null,entryBlocked:false},modelProbability=null}){
- const timestamp=candles.at(-1)?.timestamp;
+// entriesToday: automated entries already filled today for this strategy and instrument.
+export function decidePaper({strategy,candles:minuteCandles,held,quote,now,protection={exitReason:null,entryBlocked:false},modelProbability=null,entriesToday=0}){
+ const timestamp=minuteCandles.at(-1)?.timestamp;
  if(!Number.isSafeInteger(now)||timestamp!==Math.floor(now/MIN)*MIN-MIN)throw Error('Invalid operation: paper signal candle expired');
- const last=candles.length-1,{strategy:s,rawEntry,blocked,exit}=compileStrategy(strategy,candles,{modelProbability:i=>i===last?modelProbability:null}),i=last,c=candles[i],e=rawEntry(i),x=exit(i),quantity=held>0n?held:BigInt(s.quantity);
- let decision='HOLD',reason='No matching condition',order=null;
+ // A longer timeframe evaluates its rules only when its candle closes; protective exits still run every minute.
+ const minutes=timeframeMinutes(validateStrategy(strategy)),ready=closesBucket(timestamp,minutes);
+ let s=validateStrategy(strategy),c=minuteCandles.at(-1),e=false,x=false,filtered=[];
+ if(ready){
+  const candles=aggregateCandles(minuteCandles,minutes),last=candles.length-1,k=compileStrategy(strategy,candles,{modelProbability:i=>i===last?modelProbability:null});
+  s=k.strategy;c=candles[last];e=k.rawEntry(last);x=k.exit(last);filtered=e?k.blocked(last):[];
+ }
+ let decision='HOLD',reason=ready?'No matching condition':`Waiting for the ${s.profile.timeframe} candle to close`,order=null;
  if(held>0n&&(protection.exitReason||x)){decision='EXIT';reason=protection.exitReason||'Exit rule matched';}
  else if(held===0n&&e&&protection.entryBlocked){decision='SKIP';reason='Protective cooldown active';}
  else if(held===0n&&e&&x){decision='SKIP';reason='Conflicting entry and exit rules';}
- else if(held===0n&&e&&blocked(i).length){decision='SKIP';reason='Entry filter: '+blocked(i).join('; ');}
+ else if(held===0n&&e&&filtered.length){decision='SKIP';reason='Entry filter: '+filtered.join('; ');}
+ else if(held===0n&&e&&s.profile?.maxTradesPerDay&&entriesToday>=s.profile.maxTradesPerDay){decision='SKIP';reason=`Maximum ${s.profile.maxTradesPerDay} entries today reached`;}
  else if(held===0n&&e){decision='BUY';reason='Entry rule matched';}
  if(decision==='BUY'||decision==='EXIT'){
-  const buy=decision==='BUY',observed=BigInt(quote.pricePaise),slip=BigInt(s.slippageBps),price=buy?(observed*(10000n+slip)+9999n)/10000n:observed*(10000n-slip)/10000n;
-  if(price<=0n||price*quantity>BigInt(s.maxOrderValue)||quantity>BigInt(c.volume)){decision='REJECT';reason='Strategy order value or previous completed candle volume constraint';}
+  const buy=decision==='BUY',observed=BigInt(quote.pricePaise),slip=BigInt(s.slippageBps),price=buy?(observed*(10000n+slip)+9999n)/10000n:observed*(10000n-slip)/10000n,quantity=held>0n?held:entryQuantity(s,price>0n?price:1n);
+  if(quantity<=0n){decision='REJECT';reason='Position value is below the price of one share';}
+  else if(price<=0n||price*quantity>BigInt(s.maxOrderValue)||quantity>BigInt(c.volume)){decision='REJECT';reason='Strategy order value or previous completed candle volume constraint';}
   else order={side:buy?'BUY':'SELL',quantity,price,feeBps:s.feeBps};
  }
- return {decision,reason,order,candleTimestamp:c.timestamp,entryMatched:e,exitMatched:x,expiresAt:c.timestamp+2*MIN,observedPricePaise:quote.pricePaise,simulatedPricePaise:order?String(order.price):null,simulatedFeePaise:order?String(paperFee(order.price*order.quantity,order.feeBps)):null,executionAllowed:false};
+ return {decision,reason,order,candleTimestamp:timestamp,entryMatched:e,exitMatched:x,expiresAt:timestamp+2*MIN,observedPricePaise:quote.pricePaise,simulatedPricePaise:order?String(order.price):null,simulatedFeePaise:order?String(paperFee(order.price*order.quantity,order.feeBps)):null,executionAllowed:false};
 }
 export function decisionId(strategyId,version,instrument,timestamp){return 'auto-'+createHash('sha256').update(JSON.stringify([strategyId,version,instrument,timestamp])).digest('hex').slice(0,59);}
 async function tx(pool,fn){const c=await pool.getConnection();try{await c.beginTransaction();const r=await fn(c);await c.commit();return r;}catch(e){try{await c.rollback();}catch{c.destroy();}throw e;}finally{c.release();}}
@@ -170,14 +180,15 @@ export class PaperRunner {
    const id=decisionId(config.strategy_id,Number(config.version),config.instrument,candleTimestamp);
    const [[prior]]=await this.pool.execute('SELECT id FROM paper_auto_decisions WHERE id=?',[id]);if(prior)return;
    const strategy=await this.strategies.get(config.strategy_id,Number(config.version));
-   if(strategy.archived||strategy.state!=='PUBLISHED_PAPER'||strategy.currentVersion!==Number(config.version)){await this.disarm();this.lastError='Strategy revision changed; rearm required';return;}
+   if(strategy.archived||strategy.state!=='PUBLISHED_PAPER'||strategy.currentVersion!==Number(config.version)){await this.disarm();this.lastError=strategy.state==='PAUSED'?'Strategy paused; resume it and arm again':'Strategy revision changed; rearm required';return;}
    const account=await this.store.snapshot('owner'),held=BigInt(account.positions.find(p=>p.instrument===config.instrument)?.quantity??0);
    if(account.halted){await this.disarm();return;}
    const protection=await this.protectiveState(config,candles,held);
    if(config.generation!==this.activeGeneration)return;
    const decisionTime=this.clock();if(Math.floor(decisionTime/MIN)!==minute)throw Error('Invalid operation: paper signal expired during preparation');
    const model=await this.modelScore(config.instrument,candles),probability=model.status==='SCORED'?(model.calibratedProbability??model.rawProbability):null;
-   const q=freshQuote(this.market.snapshot(),config.instrument,this.clock()),d=decidePaper({strategy:strategy.config,candles,held,quote:q,now:this.clock(),protection,modelProbability:probability});
+   const [[{entries}]]=await this.pool.execute("SELECT COUNT(*) AS entries FROM paper_auto_decisions WHERE strategy_id=? AND instrument=? AND decision='BUY' AND state='FILLED' AND candle_timestamp_ms>=?",[config.strategy_id,config.instrument,String(candles[0].timestamp)]);
+   const q=freshQuote(this.market.snapshot(),config.instrument,this.clock()),d=decidePaper({strategy:strategy.config,candles,held,quote:q,now:this.clock(),protection,modelProbability:probability,entriesToday:Number(entries)});
    if(this.clock()>=d.expiresAt||config.generation!==this.activeGeneration)return;
    const decided=this.clock(),timing={dataMs:dataReady-start,decisionMs:decided-dataReady,processingMs:decided-start};
    const report={...d,order:undefined,protection,mode:'PAPER',dataSource:'AUTHORIZED_COMPLETED_CANDLES_AND_OBSERVED_LTPC',strategyId:strategy.id,version:strategy.version,modelId:model.modelId,model,risk:riskOutcome({order:d.order}),timing,processingMs:timing.processingMs,feesIncluded:true,executionAllowed:false};

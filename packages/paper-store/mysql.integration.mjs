@@ -11,6 +11,8 @@ import {StrategyStore} from '../strategy-store/index.mjs';
 import {exportStrategy} from '../strategy-store/files.mjs';
 import {DailySchedule} from '../automation/schedule.mjs';
 import {TelegramService,TEST_MESSAGE} from '../automation/telegram-setup.mjs';
+import {ConversationStore} from '../ai-conversations/index.mjs';
+import {AiConnection} from '../ai-client/remote.mjs';
 import {TradingCalendar} from '../market-data/calendar.mjs';
 const pool=createPaperPool();
 const limits={maxOrderValue:100000n,maxPositionQuantity:100n,maxQuoteAgeMs:100};
@@ -295,4 +297,43 @@ test('Telegram setup: sealed token, one-time chat code, test message, delivery a
  await assert.rejects(env.setToken(token),/set in config.env/);
  await env.test();
  assert.deepEqual(calls.at(-1)[1].chat_id,'99');
+});
+test('saved AI conversations: titled from the first question, ordered turns, rename and delete',async()=>{
+ let t=1000;const store=new ConversationStore(pool,{clock:()=>t});
+ const first=await store.addTurn({conversationId:null,question:'  What is   VWAP?  ',answer:{text:'Volume-weighted average price.',model:'qwen3.5:4b',hidden:1}});
+ t=2000;await store.addTurn({conversationId:first.conversationId,question:'And its use?',answer:{text:'A benchmark for fills.'}});
+ const c=await store.get(first.conversationId);
+ assert.equal(c.title,'What is VWAP?');
+ assert.deepEqual(c.turns.map(x=>[x.seq,x.question,x.answer.text]),[[1,'What is   VWAP?','Volume-weighted average price.'],[2,'And its use?','A benchmark for fills.']]);
+ assert.equal(c.turns[0].answer.hidden,undefined);
+ assert.equal((await store.list()).find(x=>x.id===first.conversationId).turns,2);
+ await assert.rejects(store.addTurn({conversationId:'00000000-0000-0000-0000-000000000000',question:'x',answer:{text:'y'}}),/Invalid conversation/);
+ assert.equal((await store.rename(first.conversationId,'VWAP notes')).title,'VWAP notes');
+ await store.remove(first.conversationId);
+ await assert.rejects(store.get(first.conversationId),/Invalid conversation/);
+});
+test('AI key rotation saves the new key before confirming and survives a failed confirmation',async()=>{
+ await pool.query('DELETE FROM ai_connections');
+ const keys=['a'.repeat(64),'b'.repeat(64),'c'.repeat(64)],used=[];let confirmFails=false,i=0;
+ const remote={pair:async()=>keys[0],models:async k=>{used.push(['models',k]);return ['qwen3.5:4b'];},
+  rotateKey:async k=>{used.push(['rotate',k]);return keys[++i];},
+  confirmRotation:async k=>{used.push(['confirm',k]);if(confirmFails)throw Error('down');return {rotated:true};},
+  pairingEvents:async k=>({key:{paired:true,keyCreatedAt:1,rotationPending:false},events:[{at:1000,event:'ROTATED',detail:null}]})};
+ const ai=new AiConnection({pool,origin:'https://ai.example.com',master:Buffer.alloc(32,9),remote});
+ await ai.pair('x'.repeat(43));
+ assert.deepEqual(await ai.rotate(),{rotated:true,confirmPending:false});
+ assert.deepEqual(used.slice(-2),[['rotate',keys[0]],['confirm',keys[1]]]);
+ assert.equal(await ai.key(),keys[1]);
+ confirmFails=true;
+ assert.deepEqual(await ai.rotate(),{rotated:false,confirmPending:true});
+ assert.equal(await ai.key(),keys[2],'the new key is kept; the gateway accepts it while the rotation is pending');
+ let audit=await ai.pairingAudit();
+ assert.deepEqual([audit.paired,audit.confirmPending,audit.keyAgeDays,audit.gateway.events[0].event],[true,true,0,'ROTATED']);
+ confirmFails=false;
+ assert.deepEqual(await ai.confirmRotation(),{rotated:true,confirmPending:false});
+ assert.deepEqual(used.at(-1),['confirm',keys[2]]);
+ audit=await ai.pairingAudit();assert.equal(audit.confirmPending,false);
+ await ai.disconnect();
+ assert.equal((await ai.pairingAudit()).paired,false);
+ await assert.rejects(ai.rotate(),/AI not paired/);
 });
