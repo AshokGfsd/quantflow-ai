@@ -1,7 +1,7 @@
 import React, {useEffect, useState} from 'react';
 
 const ist = t => new Date(t).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'medium'});
-const KIND = {LOGIN_SUCCEEDED: 'Signed in', LOGIN_FAILED: 'Sign-in failed', LOGIN_LIMITED: 'Sign-in throttled', LOGOUT: 'Signed out', ORIGIN_REJECTED: 'Request from another site rejected', SESSION_REJECTED: 'Request without a valid session', WEBHOOK_REJECTED: 'Webhook delivery rejected'};
+const KIND = {AI_PAIRED: 'AI server paired', AI_DISCONNECTED: 'AI server disconnected', AI_KEY_ROTATED: 'AI pairing key rotated', AI_KEY_ROTATION_PENDING: 'AI key rotation awaiting confirmation', LOGIN_SUCCEEDED: 'Signed in', LOGIN_FAILED: 'Sign-in failed', LOGIN_LIMITED: 'Sign-in throttled', LOGOUT: 'Signed out', ORIGIN_REJECTED: 'Request from another site rejected', SESSION_REJECTED: 'Request without a valid session', WEBHOOK_REJECTED: 'Webhook delivery rejected'};
 
 // Sign-in and rejected-request events, and the audit log of changes made through the dashboard or API.
 export default function AuditViews({api}) {
