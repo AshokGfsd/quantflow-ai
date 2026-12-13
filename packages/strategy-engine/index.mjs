@@ -3,6 +3,7 @@ import {validateOperand,indicatorSeries} from './indicators.mjs';
 import {validateAssumptions,halfSpreadBps,benchmarkReturn} from './assumptions.mjs';
 import {validateProfile,timeframeMinutes,aggregateCandles,candleSpacing,entryQuantity,windowBlock,istDay} from './profile.mjs';
 import {reportMetrics} from './metrics.mjs';
+import {actionWarnings} from './corporate-actions.mjs';
 import {equityCharges,validateCostModel,emptyCharges,addCharges,chargesView,costModelAssumption} from '../paper-engine/charges.mjs';
 // Deterministic, long-only research engine. Prices and balances are integer paise.
 const int = (x, min, max) => Number.isSafeInteger(x) && x >= min && x <= max;
@@ -102,6 +103,7 @@ export function backtest(raw, input, initialCapital, costModel = null, {modelPro
   let rows=input, aggregatedFrom=null;
   if(minutes>1&&spacing===1){rows=aggregateCandles(input,minutes);aggregatedFrom='1m';validateCandles(rows);}
   else if(spacing!==null&&spacing!==minutes)warnings.push(`Candles are ${spacing} minutes apart but the strategy timeframe is ${minutes} minutes; results use the candles as given.`);
+  warnings.push(...actionWarnings(input));
   if(benchmark!==null)validateCandles(benchmark);
   const model=costModel===null?null:validateCostModel(costModel);
   const {strategy:s,entry,rawEntry,blocked,exit}=compileStrategy(raw,rows,modelProbability?{modelProbability}:{});
