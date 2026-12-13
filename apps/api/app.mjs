@@ -17,6 +17,7 @@ import {DailySchedule,scheduleHandlers} from '../../packages/automation/schedule
 import {SandboxService} from '../../packages/broker-adapters/sandbox.mjs';
 import {NewsStore} from '../../packages/news/index.mjs';
 import {FeedStore} from '../../packages/news/feeds.mjs';
+import {loadArchiveCandles} from '../../packages/research/archive-range.mjs';
 import express from 'express';
 import {MarketFeed} from '../../packages/market-data/upstox-feed.mjs';
 import {CalendarStore} from '../../packages/market-data/calendar-store.mjs';
@@ -316,6 +317,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/ml/core-model/sync',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.sync(fields(req.body,['confirmation']).confirmation));});
  app.get('/api/ml/core-model/registry',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.registry());});
  app.post('/api/ml/core-model/activate',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});const v=fields(req.body,['id','confirmation']);res.json(await coreModel.activate(v.id,v.confirmation));});
+ app.get('/api/ml/core-model/registry/:id/paper-check',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)throw Error('Invalid model registry entry');res.json(await coreModel.paperCheck(id));});
+ app.post('/api/ml/core-model/reject',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.reject(fields(req.body,['id']).id));});
  app.post('/api/ml/core-model/remove',async(req,res)=>{fields(req.body,[]);if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.remove());});
  app.post('/api/ml/core-predict',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.predict(fields(req.body,['provider','instrument','interval','from','to'])));});
  app.get('/api/ai/ml/candidate-status',async(req,res)=>res.json(candidateRunner?.status()??{available:false,enabled:false,policy:null,busy:false,last:null,executionAllowed:false}));
@@ -332,6 +335,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
    res.json(await aiConnection.ml(action,fields(body,keys)));
   });
  }
+ app.post('/api/ai/archive/candles',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const v=fields(req.body,['provider','instrument','interval','first','last']);res.json(await loadArchiveCandles(aiConnection,v));});
  app.get('/api/ai/archive-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.archiveStatus());});
  app.get('/api/ai/model-status',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.modelStatus());});
  app.post('/api/ai/model-settings',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.modelSettings(fields(req.body,['model','contextLength','maxTokens','timeoutSeconds'])));});
@@ -464,12 +468,14 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   try{res.json({...portfolioBacktest({...v,initialCapital:Number(integer(v.initialCapital))}),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
  });
  app.post('/api/research/backtest',async(req,res)=>{
-  const keys=['strategy','candles','initialCapital',...['strategyRef','costModel','assumptions','benchmark'].filter(k=>Object.hasOwn(req.body??{},k))];
+  const keys=['strategy','initialCapital',...['candles','archive','strategyRef','costModel','assumptions','benchmark'].filter(k=>Object.hasOwn(req.body??{},k))];
   const v=fields(req.body,keys);
-  if(!Array.isArray(v.candles)||v.candles.length>5000)throw Error('Invalid candle count (maximum 5000)');
+  if((v.candles===undefined)===(v.archive===undefined))throw Error('Invalid backtest data: give candles or an archive range, not both');
+  if(v.candles!==undefined&&(!Array.isArray(v.candles)||v.candles.length>5000))throw Error('Invalid candle count (maximum 5000)');
+  if(v.archive!==undefined&&(!aiConnection||!backtests))return res.status(503).json({error:'AI origin not configured'});
   if(backtestBusy)return res.status(429).json({error:'Research busy'});
   backtestBusy=true;
-  try{const capital=Number(integer(v.initialCapital));res.json(backtests?await backtests.run({...v,initialCapital:capital}):{...backtest(v.strategy,v.candles,capital,v.costModel??null,{assumptions:v.assumptions??{},benchmark:v.benchmark??null}),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
+  try{const capital=Number(integer(v.initialCapital));let source=null;if(v.archive!==undefined){const a=await loadArchiveCandles(aiConnection,v.archive);v.candles=a.candles;source=a.source;delete v.archive;}res.json(backtests?await backtests.run({...v,source,initialCapital:capital}):{...backtest(v.strategy,v.candles,capital,v.costModel??null,{assumptions:v.assumptions??{},benchmark:v.benchmark??null}),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
  });
  app.use('/api',(req,res)=>res.status(404).json({error:'Endpoint unavailable'}));
  if(webDir)app.use(express.static(webDir,{index:'index.html',dotfiles:'deny',redirect:false}));
