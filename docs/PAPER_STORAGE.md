@@ -17,3 +17,23 @@ This remains a paper-only library with caller-supplied quotes (trusted internal 
 - `paper_account_resets` (migration 036) records each reset: when it happened, the fill count, the open positions and pending orders moved, the final cash and the new capital. A `PAPER_ACCOUNT_RESET` notification is raised.
 - Archived ledgers stay readable: `GET /api/paper/history?account=owner:archived:<ms>` and `GET /api/paper/tax-export?account=…`. The Settings page lists past resets with a tax CSV for each. Only archive IDs recorded in `paper_account_resets` are accepted.
 - The reset is refused while paper automation or pending matching is armed. Use Stop All first.
+
+## Retention and database storage
+
+**Settings → Data and storage** shows the database size (MySQL's table statistics) and its largest tables. It also sets how long operational records are kept:
+
+| Records | Default | Minimum |
+| --- | --- | --- |
+| Notifications (and their Telegram delivery records) | 180 days | 30 |
+| News articles and their sentiment | 90 days | 7 |
+| Paper decisions that produced no order (hold, skip) | 180 days | 30 |
+| Saved research scans | 180 days | 30 |
+| Archive sync run history | 180 days | 30 |
+| Broker sandbox command history | 180 days | 30 |
+| Daily activity reports | 730 days | 90 |
+
+Core removes older records once a day, and **Remove old records now** runs it immediately. Settings are stored in `data_retention` (migration 040).
+
+These are never removed by retention: the paper ledger (fills, positions, pending orders, account resets), strategy revisions and their audit trail, saved backtests (capped at 100), filled or risk-blocked decisions, the audit log and security events (365 days, as before), and saved AI conversations (you delete those).
+
+An optional database quota in GiB raises one `DATABASE_QUOTA_NEAR` notification a day once the database reaches 80% of it. Historical candles are not in MySQL: they live in the AI server's private archive as compressed Parquet, and the Cluster page shows that server's disk.

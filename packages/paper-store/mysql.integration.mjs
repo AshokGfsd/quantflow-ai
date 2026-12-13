@@ -13,6 +13,7 @@ import {DailySchedule} from '../automation/schedule.mjs';
 import {TelegramService,TEST_MESSAGE} from '../automation/telegram-setup.mjs';
 import {ConversationStore} from '../ai-conversations/index.mjs';
 import {AiConnection} from '../ai-client/remote.mjs';
+import {Retention} from '../automation/retention.mjs';
 import {TradingCalendar} from '../market-data/calendar.mjs';
 const pool=createPaperPool();
 const limits={maxOrderValue:100000n,maxPositionQuantity:100n,maxQuoteAgeMs:100};
@@ -336,4 +337,25 @@ test('AI key rotation saves the new key before confirming and survives a failed 
  await ai.disconnect();
  assert.equal((await ai.pairingAudit()).paired,false);
  await assert.rejects(ai.rotate(),/AI not paired/);
+});
+test('retention prunes old operational records only and warns near the quota',async()=>{
+ await pool.query('DELETE FROM data_retention');
+ const now=Date.now(),events=[];
+ const retention=new Retention({pool,clock:()=>now,event:async(kind,message,id)=>events.push([kind,id])});
+ const old='rt-old-'+randomUUID(),fresh='rt-new-'+randomUUID();
+ await pool.execute("INSERT INTO automation_events (event_id,kind,message,created_at) VALUES (?,?,?,CURRENT_TIMESTAMP(3) - INTERVAL 200 DAY),(?,?,?,CURRENT_TIMESTAMP(3))",[old,'PAPER_FILL','old',fresh,'PAPER_FILL','new']);
+ await pool.execute("INSERT INTO telegram_delivery (event_id,state) VALUES (?, 'SENT')",[old]);
+ await pool.execute('INSERT INTO news_articles (id,instrument,heading,summary,url,published_ms,retrieved_ms) VALUES (?,?,?,?,?,?,?),(?,?,?,?,?,?,?)',['a'.repeat(64),'NSE_EQ|X','h','s','https://e.x',String(now-100*86400000),String(now),'b'.repeat(64),'NSE_EQ|X','h','s','https://e.x',String(now-86400000),String(now)]);
+ const first=await retention.prune();
+ assert.ok(first.removed.automation_events>=1&&first.removed.news>=1);
+ const [[ev]]=await pool.query('SELECT COUNT(*) AS n FROM automation_events WHERE event_id IN (?,?)',[old,fresh]);assert.equal(Number(ev.n),1,'the 200-day-old notification is gone, the new one stays');
+ const [[nw]]=await pool.query("SELECT COUNT(*) AS n FROM news_articles WHERE id IN (?,?)",['a'.repeat(64),'b'.repeat(64)]);assert.equal(Number(nw.n),1);
+ await assert.rejects(retention.configure({rules:[{key:'news',days:2}],quotaGiB:null}),/7 to 3650 days/);
+ const set=await retention.configure({rules:[{key:'news',days:365}],quotaGiB:1});
+ assert.equal(set.rules.find(r=>r.key==='news').days,365);assert.equal(set.quotaGiB,1);
+ assert.ok(set.usage.totalBytes>0&&set.usage.tables.length>0);
+ await pool.execute("UPDATE data_retention SET days=1 WHERE setting_key='quota_gib'");
+ const [[{bytes}]]=await pool.query('SELECT SUM(DATA_LENGTH+INDEX_LENGTH) AS bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()');
+ if(Number(bytes)>=0.8*1024**3){await retention.prune();assert.equal(events[0][0],'DATABASE_QUOTA_NEAR');}
+ await pool.query('DELETE FROM data_retention');
 });

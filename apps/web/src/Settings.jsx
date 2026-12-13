@@ -1,3 +1,4 @@
+import StorageSettings from './StorageSettings.jsx';
 import TelegramSetup from './TelegramSetup.jsx';
 import React, {useEffect, useState} from 'react';
 import {ThemePicker} from './TerminalShell.jsx';
@@ -53,6 +54,7 @@ export default function Settings({api, theme, onTheme, account, onNavigate, onAc
       <TelegramSetup api={api}/>
       {go('Automation')}
     </section>
+    <StorageSettings api={api}/>
     <section aria-labelledby="settings-security"><h2 id="settings-security">Sign-in and security</h2>
       <div className="table-scroll"><table aria-label="Security settings"><tbody>
         <tr><td>Authenticator code at sign-in</td><td>{health === null ? '…' : health?.totpRequired ? 'Required' : 'Not required'}</td></tr>

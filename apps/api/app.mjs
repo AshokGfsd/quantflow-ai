@@ -31,6 +31,7 @@ import {ComplianceStore} from '../../packages/compliance/index.mjs';
 import {taxReport,taxCsv,financialYear} from '../../packages/paper-store/tax-export.mjs';
 import {resetPaperAccount,listResets,isArchiveId} from '../../packages/paper-store/reset.mjs';
 import {ConversationStore} from '../../packages/ai-conversations/index.mjs';
+import {Retention} from '../../packages/automation/retention.mjs';
 import {currentMode,inRegularSession} from '../../packages/automation/modes.mjs';
 import {UpstoxTokenAutomation} from '../../packages/broker-adapters/token-request.mjs';
 import {fetchHistory} from '../../packages/market-data/history.mjs';
@@ -111,6 +112,9 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  }
  const schedule=center?new DailySchedule({pool:brokerPool,clock,linked:linkedJobs,handlers:scheduleHandlers({center,broker,store,runner,market,pendingMatcher,candidateRunner,ai:aiConnection,event:automation.event.bind(automation),clock})}):null;
  if(automationEnabled)void schedule?.start().catch(()=>{});
+ // Retention and database storage (§12): daily prune of operational records only.
+ const retention=brokerPool?new Retention({pool:brokerPool,clock,event:automation?automation.event.bind(automation):null}):null;
+ if(automationEnabled)retention?.start();
  app.post('/api/brokers/upstox/token-webhook/:secret',express.json({limit:'8kb',strict:true}),async(req,res)=>{
   res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
   if(!tokens)return res.status(404).json({status:'error'});
@@ -192,6 +196,9 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.post('/api/automation/center/start',async(req,res)=>res.json(await center.startAll(fields(req.body,['operations','confirmation']))));
   app.post('/api/automation/center/stop',async(req,res)=>{fields(req.body,[]);res.json(await center.stopAll());});
   // Daily schedule (§29): configurable times on NSE trading days, with run history.
+  app.get('/api/storage',async(req,res)=>res.json(await retention.status()));
+  app.post('/api/storage/retention',async(req,res)=>res.json(await retention.configure(fields(req.body,['rules','quotaGiB']))));
+  app.post('/api/storage/prune',async(req,res)=>{fields(req.body,[]);await retention.prune();res.json(await retention.status());});
   app.get('/api/automation/jobs',async(req,res)=>res.json(await schedule.status()));
   app.post('/api/automation/jobs',async(req,res)=>res.json(await schedule.configure(fields(req.body,['jobs']).jobs)));
   app.post('/api/automation/jobs/run',async(req,res)=>res.json(await schedule.runNow(fields(req.body,['key']).key)));
