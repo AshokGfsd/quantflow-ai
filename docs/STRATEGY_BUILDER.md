@@ -38,6 +38,7 @@ Every action is recorded in the strategy audit log as `CREATED`, `REVISED`, `PUB
 ## Opening range and time of day
 
 - `openingRangeHigh` / `openingRangeLow` with `minutes` (5–120): the high or low of the regular NSE session's first minutes from 09:15 IST, built from candles that start inside the range. The value appears only on candles that start after the range has closed, so a candle never sees its own future, and it resets each day. Use intraday candles whose interval divides the range (1, 3, 5 or 15 minutes for a 15-minute range); on daily candles it stays empty and the rule never matches.
+- `rangemapLong` / `rangemapShort` with `minutes` (5–120): RangeMap breakout-and-retest signals, 1 on the confirming candle. See [RANGEMAP.md](RANGEMAP.md).
 - `minuteOfDay`: the candle's start time as minutes since midnight IST (09:15 is 555, 15:15 is 915), for time-based exits.
 
 The **Opening range breakout** template buys when the close crosses above the 15-minute opening-range high and exits when it crosses below the opening-range low or at 15:15 IST.

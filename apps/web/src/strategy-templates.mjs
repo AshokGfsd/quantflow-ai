@@ -14,6 +14,8 @@ export const templates={
  'Momentum':cross(period('momentum',10),constant(0)),
  // Intraday: buy a close above the first 15 minutes' high; exit below its low or at 15:15 IST (minute 915).
  'Opening range breakout':{entry:condition(close,'crossAbove',operand('openingRangeHigh',{minutes:15})),exit:{any:[condition(close,'crossBelow',operand('openingRangeLow',{minutes:15})),condition(operand('minuteOfDay'),'gte',constant(915))]},profile:{maxTradesPerDay:1,entryWindow:{start:'09:30',end:'14:30'}}},
+ // RangeMap (owner's indicator, default settings): buy a breakout above a 15-minute opening-range level that is retested and confirmed by a bullish candle; exit on the opposite confirmed signal or at 15:15 IST. Long only.
+ 'RangeMap breakout retest':{entry:condition(operand('rangemapLong',{minutes:15}),'gt',constant(0)),exit:{any:[condition(operand('rangemapShort',{minutes:15}),'gt',constant(0)),condition(operand('minuteOfDay'),'gte',constant(915))]},profile:{maxTradesPerDay:1,entryWindow:{start:'09:30',end:'14:30'}}},
  // Trend entry that the approved Core model must also back with at least 55% probability.
  'ML probability filter':{...cross(period('ema',9),period('ema',21)),filters:{model:{minProbability:0.55}}},
  'ADX trend filter':{entry:{all:[condition(period('adx',14),'gt',constant(25)),condition(period('plusDi',14),'crossAbove',period('minusDi',14))]},exit:condition(period('adx',14),'crossBelow',constant(20))}
