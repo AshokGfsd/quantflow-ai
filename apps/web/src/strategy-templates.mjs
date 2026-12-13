@@ -12,5 +12,9 @@ export const templates={
  'Bollinger mean reversion':{entry:condition(close,'crossAbove',operand('bollingerLower',{period:20,multiplier:2})),exit:condition(close,'crossAbove',period('sma',20))},
  'Volume expansion':{entry:{all:[condition(operand('volume'),'gt',period('volumeSma',20)),condition(close,'gt',period('ema',20))]},exit:condition(close,'crossBelow',period('ema',20))},
  'Momentum':cross(period('momentum',10),constant(0)),
+ // Intraday: buy a close above the first 15 minutes' high; exit below its low or at 15:15 IST (minute 915).
+ 'Opening range breakout':{entry:condition(close,'crossAbove',operand('openingRangeHigh',{minutes:15})),exit:{any:[condition(close,'crossBelow',operand('openingRangeLow',{minutes:15})),condition(operand('minuteOfDay'),'gte',constant(915))]}},
+ // Trend entry that the approved Core model must also back with at least 55% probability.
+ 'ML probability filter':{...cross(period('ema',9),period('ema',21)),filters:{model:{minProbability:0.55}}},
  'ADX trend filter':{entry:{all:[condition(period('adx',14),'gt',constant(25)),condition(period('plusDi',14),'crossAbove',period('minusDi',14))]},exit:condition(period('adx',14),'crossBelow',constant(20))}
 };

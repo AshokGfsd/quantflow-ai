@@ -48,14 +48,16 @@ export function freshQuote(feed,instrument,now){
  if(!q||q.stale||typeof q.pricePaise!=='string'||!/^[1-9][0-9]{0,9}$/.test(q.pricePaise)||!Number.isSafeInteger(q.lastTradeAt)||!Number.isSafeInteger(q.receivedAt)||q.lastTradeAt>now||q.receivedAt>now||now-q.lastTradeAt>10000||now-q.receivedAt>10000)throw Error('Invalid operation: fresh observed quote unavailable');
  return q;
 }
-export function decidePaper({strategy,candles,held,quote,now,protection={exitReason:null,entryBlocked:false}}){
+// modelProbability: the approved model's probability for the latest candle, used only by a strategy's model filter.
+export function decidePaper({strategy,candles,held,quote,now,protection={exitReason:null,entryBlocked:false},modelProbability=null}){
  const timestamp=candles.at(-1)?.timestamp;
  if(!Number.isSafeInteger(now)||timestamp!==Math.floor(now/MIN)*MIN-MIN)throw Error('Invalid operation: paper signal candle expired');
- const {strategy:s,entry,exit}=compileStrategy(strategy,candles),i=candles.length-1,c=candles[i],e=entry(i),x=exit(i),quantity=held>0n?held:BigInt(s.quantity);
+ const last=candles.length-1,{strategy:s,rawEntry,blocked,exit}=compileStrategy(strategy,candles,{modelProbability:i=>i===last?modelProbability:null}),i=last,c=candles[i],e=rawEntry(i),x=exit(i),quantity=held>0n?held:BigInt(s.quantity);
  let decision='HOLD',reason='No matching condition',order=null;
  if(held>0n&&(protection.exitReason||x)){decision='EXIT';reason=protection.exitReason||'Exit rule matched';}
  else if(held===0n&&e&&protection.entryBlocked){decision='SKIP';reason='Protective cooldown active';}
  else if(held===0n&&e&&x){decision='SKIP';reason='Conflicting entry and exit rules';}
+ else if(held===0n&&e&&blocked(i).length){decision='SKIP';reason='Entry filter: '+blocked(i).join('; ');}
  else if(held===0n&&e){decision='BUY';reason='Entry rule matched';}
  if(decision==='BUY'||decision==='EXIT'){
   const buy=decision==='BUY',observed=BigInt(quote.pricePaise),slip=BigInt(s.slippageBps),price=buy?(observed*(10000n+slip)+9999n)/10000n:observed*(10000n-slip)/10000n;
@@ -110,7 +112,8 @@ export class PaperRunner {
  async list(){const [r]=await this.pool.query('SELECT id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report,model_id,probability,risk_result,processing_ms FROM paper_auto_decisions ORDER BY created_at DESC,id LIMIT 200');return r.map(x=>({id:x.id,strategyId:x.strategy_id,version:Number(x.version),instrument:x.instrument,candleTimestamp:Number(x.candle_timestamp_ms),decision:x.decision,state:x.state,modelId:x.model_id??null,probability:x.probability==null?null:Number(x.probability),riskResult:x.risk_result??null,processingMs:x.processing_ms==null?null:Number(x.processing_ms),report:typeof x.report==='string'?JSON.parse(x.report):x.report}));}
  async record(id,config,decision,state,report){await this.pool.execute('INSERT IGNORE INTO paper_auto_decisions(id,strategy_id,version,instrument,candle_timestamp_ms,decision,state,report,model_id,probability,risk_result,processing_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',[id,config.strategy_id,config.version,config.instrument,String(report.candleTimestamp),decision,state,JSON.stringify(report),...decisionColumns(report)]);}
  // The approved Core model's probability for this candle, when it was trained on this instrument's 1-minute series.
- // Advisory only: it is recorded with the decision and never changes it.
+ // Recorded with every decision. It changes a decision only for a strategy with a model filter,
+ // and then it can only block an entry (no score also blocks it); it never creates an order.
  async modelScore(instrument,candles){
   if(!this.model)return {status:'NOT_CONFIGURED',modelId:null};
   let m=null;
@@ -173,8 +176,8 @@ export class PaperRunner {
    const protection=await this.protectiveState(config,candles,held);
    if(config.generation!==this.activeGeneration)return;
    const decisionTime=this.clock();if(Math.floor(decisionTime/MIN)!==minute)throw Error('Invalid operation: paper signal expired during preparation');
-   const q=freshQuote(this.market.snapshot(),config.instrument,decisionTime),d=decidePaper({strategy:strategy.config,candles,held,quote:q,now:decisionTime,protection});
-   const model=await this.modelScore(config.instrument,candles);
+   const model=await this.modelScore(config.instrument,candles),probability=model.status==='SCORED'?(model.calibratedProbability??model.rawProbability):null;
+   const q=freshQuote(this.market.snapshot(),config.instrument,this.clock()),d=decidePaper({strategy:strategy.config,candles,held,quote:q,now:this.clock(),protection,modelProbability:probability});
    if(this.clock()>=d.expiresAt||config.generation!==this.activeGeneration)return;
    const decided=this.clock(),timing={dataMs:dataReady-start,decisionMs:decided-dataReady,processingMs:decided-start};
    const report={...d,order:undefined,protection,mode:'PAPER',dataSource:'AUTHORIZED_COMPLETED_CANDLES_AND_OBSERVED_LTPC',strategyId:strategy.id,version:strategy.version,modelId:model.modelId,model,risk:riskOutcome({order:d.order}),timing,processingMs:timing.processingMs,feesIncluded:true,executionAllowed:false};

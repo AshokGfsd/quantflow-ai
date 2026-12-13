@@ -1,4 +1,4 @@
-import {regimeReport} from './regime.mjs';
+import {regimeReport,regimeSeries,TRENDS,VOLATILITIES} from './regime.mjs';
 import {validateOperand,indicatorSeries} from './indicators.mjs';
 import {reportMetrics} from './metrics.mjs';
 import {equityCharges,validateCostModel,emptyCharges,addCharges,chargesView,costModelAssumption} from '../paper-engine/charges.mjs';
@@ -8,8 +8,27 @@ function fail(message) { throw new Error(message); }
 function object(x, keys) {
   if (!x || typeof x !== 'object' || Array.isArray(x) || Object.keys(x).some(k => !keys.includes(k))) fail('Invalid schema');
 }
+// Optional entry filters. They can only stop an entry, never create one, and never delay an exit.
+export function validateFilters(f) {
+  object(f, ['regime','liquidity','model']);
+  if (!Object.keys(f).length) fail('Invalid filters: add at least one or remove filters');
+  const list = (v, allowed) => Array.isArray(v) && v.length >= 1 && v.length <= allowed.length && new Set(v).size === v.length && v.every(x => allowed.includes(x));
+  if (f.regime !== undefined) {
+    object(f.regime, ['trends','volatilities']);
+    if (!Object.keys(f.regime).length || (f.regime.trends !== undefined && !list(f.regime.trends, TRENDS)) || (f.regime.volatilities !== undefined && !list(f.regime.volatilities, VOLATILITIES))) fail('Invalid regime filter');
+  }
+  if (f.liquidity !== undefined) {
+    object(f.liquidity, ['period','minAverageVolume']);
+    if (!int(f.liquidity.period,2,500) || !int(f.liquidity.minAverageVolume,1,1e12)) fail('Invalid liquidity filter');
+  }
+  if (f.model !== undefined) {
+    object(f.model, ['minProbability']);
+    if (typeof f.model.minProbability !== 'number' || !(f.model.minProbability >= 0.5 && f.model.minProbability <= 0.99)) fail('Invalid model filter: minimum probability 0.50–0.99');
+  }
+}
 export function validateStrategy(s) {
-  object(s, ['entry','exit','quantity','maxOrderValue','feeBps','slippageBps']);
+  object(s, ['entry','exit','quantity','maxOrderValue','feeBps','slippageBps','filters']);
+  if (s.filters !== undefined) validateFilters(s.filters);
   let nodes = 0;
   function condition(c, depth = 0) {
     if (++nodes > 64 || depth > 5) fail('Strategy too complex');
@@ -35,7 +54,8 @@ export function validateCandles(rows) {
     last = c.timestamp;
   }
 }
-export function compileStrategy(raw, rows) {
+// modelProbability(i): the approved model's probability for candle i, or null when it was not scored.
+export function compileStrategy(raw, rows, {modelProbability = () => null} = {}) {
   const s = validateStrategy(raw); validateCandles(rows);
   const cache=new Map();
   function series(v) {
@@ -51,13 +71,27 @@ export function compileStrategy(raw, rows) {
       switch(c.op){case 'gt':return a[i]>b[i];case 'lt':return a[i]<b[i];case 'gte':return a[i]>=b[i];case 'lte':return a[i]<=b[i];case 'crossAbove':return i>0&&a[i-1]!=null&&b[i-1]!=null&&a[i-1]<=b[i-1]&&a[i]>b[i];case 'crossBelow':return i>0&&a[i-1]!=null&&b[i-1]!=null&&a[i-1]>=b[i-1]&&a[i]<b[i];}
     };
   }
-  return {strategy:s,entry:predicate(s.entry),exit:predicate(s.exit)};
+  const f=s.filters??{}, regimes=f.regime?regimeSeries(rows):null, volume=f.liquidity?indicatorSeries({kind:'volumeSma',period:f.liquidity.period},rows):null;
+  // Every reason an entry at candle i is filtered out; empty when it may proceed.
+  function blocked(i) {
+    const out=[];
+    if(f.regime){const r=regimes[i];
+      if(!r)out.push('regime not known yet');
+      else{if(f.regime.trends&&!f.regime.trends.includes(r.trend))out.push('regime '+r.trend+' not allowed');
+        if(f.regime.volatilities&&(!r.volatility||!f.regime.volatilities.includes(r.volatility)))out.push('volatility '+(r.volatility??'not known yet')+' not allowed');}}
+    if(f.liquidity&&!(volume[i]>=f.liquidity.minAverageVolume))out.push(volume[i]==null?'average volume not known yet':'average volume '+Math.round(volume[i])+' below '+f.liquidity.minAverageVolume);
+    if(f.model){const p=modelProbability(i);if(typeof p!=='number'||!Number.isFinite(p))out.push('model probability not available');else if(p<f.model.minProbability)out.push('model probability '+p.toFixed(3)+' below '+f.model.minProbability);}
+    return out;
+  }
+  const rawEntry=predicate(s.entry);
+  return {strategy:s,entry:i=>rawEntry(i)&&blocked(i).length===0,rawEntry,blocked,exit:predicate(s.exit)};
 }
 const ceilDiv=(a,b)=>(a+b-1n)/b;
-export function backtest(raw, rows, initialCapital, costModel = null) {
+export function backtest(raw, rows, initialCapital, costModel = null, {modelProbability = null} = {}) {
   if (!int(initialCapital,1,1e12)) fail('Invalid initial capital');
   const model=costModel===null?null:validateCostModel(costModel);
-  const {strategy:s,entry,exit}=compileStrategy(raw,rows);
+  const {strategy:s,entry,rawEntry,blocked,exit}=compileStrategy(raw,rows,modelProbability?{modelProbability}:{});
+  const filtered=[];
   const charges=emptyCharges();
   let cash=BigInt(initialCapital), held=0n, cost=0n, pending=null, peak=cash, drawdown=0, wins=0, losses=0, entryCost=0n, realized=0n;
   const trades=[],equity=[],rejections=[];
@@ -77,9 +111,10 @@ export function backtest(raw, rows, initialCapital, costModel = null) {
     const mark=cash+held*BigInt(c.close); if(mark>peak)peak=mark;
     drawdown=Math.max(drawdown,Number(peak-mark)/Number(peak));
     equity.push({timestamp:c.timestamp,value:String(mark)});
-    if(i<rows.length-1) pending=held>0n?(exit(i)?'SELL':null):(entry(i)?'BUY':null);
+    if(i<rows.length-1) { pending=held>0n?(exit(i)?'SELL':null):(entry(i)?'BUY':null); if(held===0n&&!pending&&s.filters&&rawEntry(i))filtered.push({timestamp:c.timestamp,reasons:blocked(i)}); }
   }
   const final=BigInt(equity.at(-1).value);
   const result={initialCapital:String(initialCapital),finalEquity:String(final),netPnl:String(final-BigInt(initialCapital)),realizedPnl:String(realized),cash:String(cash),openQuantity:String(held),fees:String(cost),maxDrawdown:drawdown,wins,losses,trades,equity,rejections,costModel:model,...(model?{charges:chargesView(charges)}:{}),assumptions:'Research only; next-bar open with slippage; no forced final liquidation; prior-bar volume cap is not an execution guarantee. '+(model?costModelAssumption(model,rows[0].timestamp)+' The strategy feeBps is not used.':'Flat feeBps per fill; no statutory charge schedule.')};
-  return {...result,metrics:reportMetrics(result,rows),regimes:regimeReport(rows,trades)};
+  const filters=s.filters?{settings:s.filters,blockedEntries:filtered.length,examples:filtered.slice(0,20),...(s.filters.model&&!modelProbability?{model:'NOT_EVALUATED: no model scores for these candles, so every entry the model filter gates is blocked'}:{})}:null;
+  return {...result,...(filters?{filters}:{}),metrics:reportMetrics(result,rows),regimes:regimeReport(rows,trades)};
 }

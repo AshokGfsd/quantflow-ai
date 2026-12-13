@@ -211,8 +211,8 @@ export class AutomationCenter {
     if (!this.coreModel) return ['SKIP', 'Model scoring is unavailable on this Core.'];
     const m = await this.coreModel.status();
     return m.installed
-      ? ['PASS', `Approved model ${m.modelId} installed on Core. Its scores are advisory and never decide an order.`]
-      : ['SKIP', 'No approved model installed on Core. Paper decisions run without model scores, which are advisory only.'];
+      ? ['PASS', `Approved model ${m.modelId} installed on Core. Its scores can only block entries of strategies with a model filter.`]
+      : ['SKIP', 'No approved model installed on Core. Strategies with a model filter will skip every entry until one is installed.'];
   }
 
   async complianceCheck() {
