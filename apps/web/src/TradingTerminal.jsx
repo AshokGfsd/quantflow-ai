@@ -1,5 +1,6 @@
 import {InstrumentKeyPicker, InstrumentName, useInstrumentNames} from './InstrumentPicker.jsx';
 import {labelForKey} from './instrument-search.mjs';
+import LiquidTabs from './glass/LiquidTabs.jsx';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {indicatorSeries} from '../../../packages/strategy-engine/indicators.mjs';
 import {regimeSeries} from '../../../packages/strategy-engine/regime.mjs';
@@ -88,7 +89,7 @@ export default function TradingTerminal({api, onBacktest, initialInstrument = ''
       {error && <p className="alert" role="alert">{error}</p>}
       <form className="terminal-form" onSubmit={load}>
         <InstrumentKeyPicker api={api} label="Stock" value={form.instrument} onChange={k => update('instrument', k)}/>
-        <label>Interval<select name="interval" value={form.interval} onChange={e => update('interval', e.target.value)}>{Object.entries(INTERVALS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></label>
+        <LiquidTabs label="Interval" value={form.interval} onChange={v => update('interval', v)} options={Object.entries(INTERVALS).map(([k, v]) => ({value: k, label: v.label}))}/>
         <label>From<input type="date" name="from" value={form.from} max={form.to} onChange={e => update('from', e.target.value)} required/></label>
         <label>To<input type="date" name="to" value={form.to} max={today} onChange={e => update('to', e.target.value)} required/></label>
         <button disabled={busy}>{busy ? 'Loading…' : 'Load chart'}</button>

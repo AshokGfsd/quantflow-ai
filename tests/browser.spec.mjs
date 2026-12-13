@@ -37,6 +37,10 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByText(/MANUAL_SIMULATION/)).toBeVisible();
  await page.getByRole('button',{name:'Portfolio',exact:true}).click();
  await expect(page.getByText('₹980.00',{exact:true})).toBeVisible();
+ // Glass metric cards follow the pointer through CSS variables, not React state.
+ const metric=page.locator('.metrics .glass-surface').first();
+ await metric.hover();
+ await expect.poll(()=>metric.evaluate(el=>el.style.getPropertyValue('--gx'))).toMatch(/px$/);
  await expect(page.getByText('BROWSER_TEST',{exact:true})).toBeVisible();
  await page.reload();
  await expect(page.getByText('₹980.00',{exact:true})).toBeVisible();
@@ -307,6 +311,11 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(riskTable.getByRole('row',{name:'Price deviation from last trade 150 bps (1.50%)'})).toBeVisible();
  await expect(riskTable.getByRole('row',{name:'Marked loss per day Not set'})).toBeVisible();
  await expect(page.getByRole('table',{name:'Installation'}).getByRole('row',{name:'Live trading Locked'})).toBeVisible();
+ await page.getByLabel('Appearance').last().selectOption('glass');
+ await expect(page.locator('html')).toHaveAttribute('data-theme','glass');
+ // The glass theme keeps panels opaque enough to read and does not make the page scroll sideways.
+ const glass=await page.evaluate(()=>({fill:getComputedStyle(document.querySelector('main section')).backgroundColor,wide:document.documentElement.scrollWidth>document.documentElement.clientWidth}));
+ expect(glass.fill).toMatch(/^rgba?\(/);expect(glass.wide).toBe(false);
  await page.getByLabel('Appearance').last().selectOption('graphite');
  await expect(page.locator('html')).toHaveAttribute('data-theme','graphite');
  // Security events and audit log from this run's real actions (sign-in, paper account, strategies, compliance...).
@@ -406,6 +415,17 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await page.getByRole('combobox',{name:'Stock'}).fill('reliance');
  await page.getByRole('option',{name:'Reliance Industries Limited (RELIANCE)'}).click();
  await expect(page.getByText('Selected:')).toContainText('Reliance Industries Limited');
+ // Interval tabs: radio group, one indicator that ends up under the chosen tab, keyboard support.
+ const tabs=page.getByRole('radiogroup',{name:'Interval'});
+ await expect(tabs.getByRole('radio',{name:'5 minutes',exact:true})).toBeChecked();
+ await tabs.getByRole('radio',{name:'15 minutes',exact:true}).click();
+ await expect(tabs.getByRole('radio',{name:'15 minutes',exact:true})).toBeChecked();
+ await page.keyboard.press('ArrowRight');
+ await expect(tabs.getByRole('radio',{name:'30 minutes',exact:true})).toBeChecked();
+ await page.keyboard.press('Home');
+ await expect(tabs.getByRole('radio',{name:'1 minute',exact:true})).toBeChecked();
+ await tabs.getByRole('radio',{name:'5 minutes',exact:true}).click();
+ await expect.poll(()=>tabs.evaluate(el=>{const i=el.querySelector('.liquid-tabs-indicator').getBoundingClientRect(),r=el.querySelector('[aria-checked=true]').getBoundingClientRect();return Math.abs(i.left-r.left)<2&&Math.abs(i.width-r.width)<2;})).toBeTruthy();
  await page.getByRole('button',{name:'Load chart'}).click();
  expect(historyRequests[0]).toMatchObject({instrument:'NSE_EQ|INE002A01018',interval:'5m'});
  const terminal=page.getByRole('region',{name:'Reliance Industries Limited (RELIANCE) · 5 minutes'});
@@ -460,7 +480,7 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect.poll(()=>historyRequests.length).toBe(before+1);
  // AI Opportunities: scanner results with an AI explanation that sees only the ranking snapshot.
  await page.getByRole('button',{name:'AI Opportunities',exact:true}).click();
- const card=page.getByRole('article',{name:'NSE_EQ|INE002A01018'});
+ const card=page.getByRole('article').filter({hasText:'#1 of'}).first();
  await expect(card).toContainText('Regimetrend up, normal volatility');
  await expect(card).toContainText('Momentum: 18.3 of 25');
  await expect(card.getByRole('button',{name:'Explain with AI'})).toBeDisabled();

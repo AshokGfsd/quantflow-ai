@@ -370,6 +370,9 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
                         if not isinstance(result,dict) or result.get("executionAllowed") is not False:
                             raise ValueError("Invalid research response")
                         return result
+            except httpx.ConnectError:
+                # Nothing is listening: the optional worker was never started (deploy.sh research-enable / sentiment-enable) or has stopped.
+                raise HTTPException(503,"Local sentiment worker is not running" if sentiment else "Local research worker is not running") from None
             except (httpx.HTTPError,ValueError):
                 raise HTTPException(503,"Local research worker unavailable") from None
 
