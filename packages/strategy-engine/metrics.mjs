@@ -3,14 +3,19 @@ const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
 export function reportMetrics(result,rows){
  const initial=BigInt(result.initialCapital),final=BigInt(result.finalEquity);
  let entry=null,gain=0n,loss=0n,turnover=0n,slippage=0n,exposed=0,held=0n,peak=initial,closed=0,flat=0;
- const closedTrades=[],drawdowns=[],daily=new Map(),months=new Map(),fills=new Map(result.trades.map(t=>[t.timestamp,t]));
+ const closedTrades=[],drawdowns=[],daily=new Map(),months=new Map(),fills=new Map();
+ // A candle can hold more than one fill (an entry at the open and a stop later), and partial fills
+ // build or reduce a position over several candles; a round trip closes when the position is flat.
+ for(const t of result.trades){if(!fills.has(t.timestamp))fills.set(t.timestamp,[]);fills.get(t.timestamp).push(t);}
+ let roundTrip=0n,entryQuantity=0n;
  for(let i=0;i<rows.length;i++){
-  const c=rows[i],t=fills.get(c.timestamp),mark=BigInt(result.equity[i].value);
-  if(t){
+  const c=rows[i],mark=BigInt(result.equity[i].value);
+  for(const t of fills.get(c.timestamp)??[]){
    const qty=BigInt(t.quantity),price=BigInt(t.price),fee=BigInt(t.fee),value=qty*price;
    turnover+=value;const difference=price-BigInt(c.open);slippage+=(difference<0n?-difference:difference)*qty;
-   if(t.side==='BUY'){entry={timestamp:t.timestamp,cost:value+fee};held=qty;}
-   else{if(!entry)throw Error('Invalid backtest trade sequence');const pnl=value-fee-entry.cost;if(pnl>0n)gain+=pnl;else if(pnl<0n)loss-=pnl;else flat++;closed++;closedTrades.push({entryTimestamp:entry.timestamp,exitTimestamp:t.timestamp,quantity:t.quantity,realizedPnlPaise:String(pnl)});held=0n;entry=null;}
+   if(t.side==='BUY'){if(!entry){entry={timestamp:t.timestamp,cost:0n};entryQuantity=0n;}entry.cost+=value+fee;held+=qty;entryQuantity+=qty;}
+   else{if(!entry||qty>held)throw Error('Invalid backtest trade sequence');const share=qty===held?entry.cost:entry.cost*qty/held;entry.cost-=share;roundTrip+=value-fee-share;held-=qty;
+    if(held===0n){const pnl=roundTrip;if(pnl>0n)gain+=pnl;else if(pnl<0n)loss-=pnl;else flat++;closed++;closedTrades.push({entryTimestamp:entry.timestamp,exitTimestamp:t.timestamp,quantity:String(entryQuantity),realizedPnlPaise:String(pnl)});entry=null;roundTrip=0n;}}
   }
   if(held>0n)exposed++;
   if(mark>peak)peak=mark;

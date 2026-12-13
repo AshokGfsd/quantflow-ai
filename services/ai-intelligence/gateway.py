@@ -274,8 +274,9 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
         canonical = "\n".join([request.method, request.url.path, stamp, nonce, hashlib.sha256(body).hexdigest()]).encode()
         if pairing_state is not None:
             status = await asyncio.to_thread(pairing_state.verify, canonical, signature, nonce, int(stamp)+WINDOW, now)
-            if status != 200:
+            if status not in (200, 201):
                 raise HTTPException(status, "Request authentication or replay rejected")
+            request.state.key_slot = "next" if status == 201 else "current"
             return body
         expected = hmac.new(secret, canonical, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, signature):
@@ -436,6 +437,38 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
             raise HTTPException(403, "Pairing expired, invalid or already used")
         from fastapi.responses import JSONResponse
         return JSONResponse({"key": key, "scope": "research-only", "protocol": 1}, headers={"Cache-Control":"no-store"})
+
+    # Credential rotation: started with the current key, confirmed with the new one.
+    @app.post("/v1/pairing/rotate")
+    async def pairing_rotate(request: Request):
+        if pairing_state is None:
+            raise HTTPException(404, "Pairing unavailable")
+        body = await authenticated(request)
+        if body not in (b"", b"{}") or getattr(request.state, "key_slot", None) != "current":
+            raise HTTPException(400, "Invalid rotation request")
+        key = await asyncio.to_thread(pairing_state.rotate_start)
+        if not key:
+            raise HTTPException(409, "Not paired")
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"key": key, "protocol": 1, "scope": "research-only"}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/pairing/confirm")
+    async def pairing_confirm(request: Request):
+        if pairing_state is None:
+            raise HTTPException(404, "Pairing unavailable")
+        body = await authenticated(request)
+        if body not in (b"", b"{}") or getattr(request.state, "key_slot", None) != "next":
+            raise HTTPException(400, "Confirm the rotation with the new key")
+        if not await asyncio.to_thread(pairing_state.rotate_confirm):
+            raise HTTPException(409, "No rotation pending")
+        return {"rotated": True, **await asyncio.to_thread(pairing_state.key_info)}
+
+    @app.get("/v1/pairing/events")
+    async def pairing_events(request: Request):
+        if pairing_state is None:
+            raise HTTPException(404, "Pairing unavailable")
+        await authenticated(request)
+        return {"key": await asyncio.to_thread(pairing_state.key_info), "events": await asyncio.to_thread(pairing_state.events, 100)}
 
     @app.get("/health")
     async def health():

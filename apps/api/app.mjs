@@ -29,6 +29,8 @@ import {ClusterMonitor} from '../../packages/cluster/index.mjs';
 import {liveReadiness} from '../../packages/live/readiness.mjs';
 import {ComplianceStore} from '../../packages/compliance/index.mjs';
 import {taxReport,taxCsv,financialYear} from '../../packages/paper-store/tax-export.mjs';
+import {resetPaperAccount,listResets,isArchiveId} from '../../packages/paper-store/reset.mjs';
+import {ConversationStore} from '../../packages/ai-conversations/index.mjs';
 import {currentMode,inRegularSession} from '../../packages/automation/modes.mjs';
 import {UpstoxTokenAutomation} from '../../packages/broker-adapters/token-request.mjs';
 import {fetchHistory} from '../../packages/market-data/history.mjs';
@@ -265,8 +267,11 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.post('/api/brokers/:provider/history',async(req,res)=>res.json(await fetchHistory(broker,req.params.provider,fields(req.body,['instrument','from','to','interval']),{today:new Date(clock()+19800000).toISOString().slice(0,10)})));
  }
  app.get('/api/ai/status',async(req,res)=>res.json(aiConnection?await aiConnection.status():{configured:false,paired:false,reachable:false,models:[]}));
- app.post('/api/ai/pair',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {code}=fields(req.body,['code']);candidateRunner?.disable();sentimentRunner?.disable();archiveScheduler?.disable();res.json(await aiConnection.pair(code));});
- app.post('/api/ai/disconnect',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});candidateRunner?.disable();sentimentRunner?.disable();archiveScheduler?.disable();res.json(await aiConnection.disconnect());});
+ app.post('/api/ai/pair',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const {code}=fields(req.body,['code']);candidateRunner?.disable();sentimentRunner?.disable();archiveScheduler?.disable();const out=await aiConnection.pair(code);void audit?.security('AI_PAIRED',req,aiConnection.origin);res.json(out);});
+ app.post('/api/ai/disconnect',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});candidateRunner?.disable();sentimentRunner?.disable();archiveScheduler?.disable();const out=await aiConnection.disconnect();void audit?.security('AI_DISCONNECTED',req,aiConnection.origin);res.json(out);});
+ app.post('/api/ai/rotate-key',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});fields(req.body,[]);const out=await aiConnection.rotate();void audit?.security(out.rotated?'AI_KEY_ROTATED':'AI_KEY_ROTATION_PENDING',req,aiConnection.origin);res.json(out);});
+ app.post('/api/ai/confirm-rotation',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});fields(req.body,[]);const out=await aiConnection.confirmRotation();void audit?.security('AI_KEY_ROTATED',req,aiConnection.origin);res.json(out);});
+ app.get('/api/ai/pairing-audit',async(req,res)=>{if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});res.json(await aiConnection.pairingAudit());});
  app.get('/api/ml/core-model',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.status());});
  app.post('/api/ml/core-model/sync',async(req,res)=>{if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.sync(fields(req.body,['confirmation']).confirmation));});
  app.post('/api/ml/core-model/remove',async(req,res)=>{fields(req.body,[]);if(!coreModel)return res.status(503).json({error:'Database unavailable'});res.json(await coreModel.remove());});
@@ -298,6 +303,14 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   const answer=await aiConnection.contextChat(v.model,v.prompt,context,v.fallbackModel,v.history);
   res.json({...answer,context});
  });
+ // Saved research conversations: on Core only, written when the owner has saving turned on.
+ const conversations=brokerPool?new ConversationStore(brokerPool,{clock}):null;
+ const needConversations=fn=>async(req,res)=>{if(!conversations)return res.status(503).json({error:'Database unavailable'});res.json(await fn(req));};
+ app.get('/api/ai/conversations',needConversations(()=>conversations.list()));
+ app.get('/api/ai/conversations/:id',needConversations(req=>conversations.get(req.params.id)));
+ app.post('/api/ai/conversations/turn',needConversations(req=>{const v=fields(req.body,['conversationId','question','answer']);return conversations.addTurn(v);}));
+ app.post('/api/ai/conversations/:id/rename',needConversations(req=>conversations.rename(req.params.id,fields(req.body,['title']).title)));
+ app.post('/api/ai/conversations/:id/remove',needConversations(req=>{fields(req.body,[]);return conversations.remove(req.params.id);}));
  app.post('/api/ai/chat-stream',async(req,res)=>{
   if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});
   const v=fields(req.body,['model','prompt',...['fallbackModel','history','contextScope','confirmation'].filter(k=>Object.hasOwn(req.body??{},k))]);
@@ -325,6 +338,17 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   res.status(201).json(await store.snapshot('owner'));
  });
  app.get('/api/paper/account',async(req,res)=>res.json(await store.snapshot('owner')));
+ // Account reset: the old ledger moves to a halted archive account; automation must be stopped first.
+ app.post('/api/paper/account/reset',async(req,res)=>{
+  if(!brokerPool)return res.status(503).json({error:'Database unavailable'});
+  const guard=async()=>{if((await runner?.status())?.enabled||pendingMatcher?.status().enabled)throw Error('Invalid operation: stop paper automation and pending matching first (Stop All on Automation)');};
+  const out=await resetPaperAccount(brokerPool,fields(req.body,['cash','confirmation']),{clock,guard});
+  await automation?.event('PAPER_ACCOUNT_RESET',`Virtual account reset; ${out.fills} fill(s) archived as ${out.archivedAccountId}.`,'paper-reset:'+out.archivedAccountId).catch(()=>{});
+  res.json(out);
+ });
+ app.get('/api/paper/account/resets',async(req,res)=>res.json(brokerPool?await listResets(brokerPool):[]));
+ // Archived ledgers stay readable: ?account=owner:archived:<ms> for history and tax export.
+ const ledgerAccount=async q=>{if(q===undefined)return 'owner';if(!isArchiveId(q)||!brokerPool||!(await listResets(brokerPool)).some(r=>r.archivedAccountId===q))throw Error('Invalid archived account');return q;};
  app.get('/api/paper/valuation',async(req,res)=>{const book=await store.accounting('owner'),feed=market?.snapshot(),now=clock();res.json({...markPortfolio(book,feed,now),day:markDay(book,feed,now)});});
  app.get('/api/paper/export',async(req,res)=>res.json({mode:'PAPER',exportedAt:new Date(clock()).toISOString(),fills:await store.history('owner',{all:true})}));
  if(brokerPool)app.get('/api/system/health',async(req,res)=>res.json(await systemHealth({pool:brokerPool,market,ai:aiConnection,runner,clock})));
@@ -349,14 +373,14 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   if(result.fill)await automation?.event('PAPER_FILL','Pending simulated order slice filled.','paper:'+result.fill.orderId).catch(()=>{});
   res.json(result);
  });
- app.get('/api/paper/history',async(req,res)=>res.json(await store.history('owner')));
+ app.get('/api/paper/history',async(req,res)=>res.json(await store.history(await ledgerAccount(req.query.account))));
  // Trade-wise FIFO P&L of the paper ledger for one financial year, as JSON or CSV. Simulated trades; not a tax statement.
  app.get('/api/paper/tax-export',async(req,res)=>{
   const fy=typeof req.query.fy==='string'?req.query.fy:financialYear(clock()),format=req.query.format??'json';
   if(!['json','csv'].includes(format))throw Error('Invalid export format');
-  const report=taxReport(await store.history('owner',{all:true}),fy);
+  const account=await ledgerAccount(req.query.account),report=taxReport(await store.history(account,{all:true}),fy);
   if(format==='json')return res.json(report);
-  res.set('Content-Disposition',`attachment; filename="quantflow-paper-tax-${fy}.csv"`).type('text/csv; charset=utf-8').send(taxCsv(report));
+  res.set('Content-Disposition',`attachment; filename="quantflow-paper-tax-${fy}${account==='owner'?'':'-'+account.split(':').pop()}.csv"`).type('text/csv; charset=utf-8').send(taxCsv(report));
  });
  if(strategyStore){
   app.get('/api/strategies',async(req,res)=>res.json(await strategyStore.list()));
@@ -365,6 +389,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   app.get('/api/strategies/:id/versions',async(req,res)=>res.json(await strategyStore.versions(req.params.id)));
   app.post('/api/strategies/:id/revise',async(req,res)=>{const v=fields(req.body,['expectedVersion','config']);res.json(await strategyStore.revise(req.params.id,v.expectedVersion,v.config));});
   app.post('/api/strategies/:id/publish',async(req,res)=>{const v=fields(req.body,['expectedVersion']);res.json(await strategyStore.publish(req.params.id,v.expectedVersion));});
+  app.post('/api/strategies/:id/validate',async(req,res)=>{const v=fields(req.body,['expectedVersion']);res.json(await strategyStore.validate(req.params.id,v.expectedVersion));});
+  app.post('/api/strategies/:id/pause',async(req,res)=>{const v=fields(req.body,['expectedVersion','paused']);res.json(await strategyStore.setPaused(req.params.id,v.expectedVersion,v.paused));});
   app.post('/api/strategies/import',async(req,res)=>res.status(201).json(await strategyStore.importFile(fields(req.body,['file']).file)));
   app.get('/api/strategies/:id/export',async(req,res)=>res.json(exportStrategy(await strategyStore.get(req.params.id,req.query.version===undefined?undefined:Number(req.query.version)),clock())));
   app.post('/api/strategies/:id/duplicate',async(req,res)=>{const v=fields(req.body,['version','name']);res.status(201).json(await strategyStore.duplicate(req.params.id,v.version,v.name));});
@@ -396,12 +422,12 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   try{res.json({...portfolioBacktest({...v,initialCapital:Number(integer(v.initialCapital))}),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
  });
  app.post('/api/research/backtest',async(req,res)=>{
-  const keys=['strategy','candles','initialCapital',...['strategyRef','costModel'].filter(k=>Object.hasOwn(req.body??{},k))];
+  const keys=['strategy','candles','initialCapital',...['strategyRef','costModel','assumptions','benchmark'].filter(k=>Object.hasOwn(req.body??{},k))];
   const v=fields(req.body,keys);
   if(!Array.isArray(v.candles)||v.candles.length>5000)throw Error('Invalid candle count (maximum 5000)');
   if(backtestBusy)return res.status(429).json({error:'Research busy'});
   backtestBusy=true;
-  try{const capital=Number(integer(v.initialCapital));res.json(backtests?await backtests.run({...v,initialCapital:capital}):{...backtest(v.strategy,v.candles,capital,v.costModel??null),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
+  try{const capital=Number(integer(v.initialCapital));res.json(backtests?await backtests.run({...v,initialCapital:capital}):{...backtest(v.strategy,v.candles,capital,v.costModel??null,{assumptions:v.assumptions??{},benchmark:v.benchmark??null}),dataSource:'USER_SUPPLIED_HISTORICAL'});}finally{backtestBusy=false;}
  });
  app.use('/api',(req,res)=>res.status(404).json({error:'Endpoint unavailable'}));
  if(webDir)app.use(express.static(webDir,{index:'index.html',dotfiles:'deny',redirect:false}));

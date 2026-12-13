@@ -3,7 +3,7 @@
 // from fields whose names do not suggest a secret.
 import {isIP} from 'node:net';
 
-export const SECURITY_KINDS = Object.freeze(['LOGIN_SUCCEEDED', 'LOGIN_FAILED', 'LOGIN_LIMITED', 'LOGOUT', 'ORIGIN_REJECTED', 'SESSION_REJECTED', 'WEBHOOK_REJECTED']);
+export const SECURITY_KINDS = Object.freeze(['LOGIN_SUCCEEDED', 'LOGIN_FAILED', 'LOGIN_LIMITED', 'LOGOUT', 'ORIGIN_REJECTED', 'SESSION_REJECTED', 'WEBHOOK_REJECTED', 'AI_PAIRED', 'AI_DISCONNECTED', 'AI_KEY_ROTATED', 'AI_KEY_ROTATION_PENDING']);
 const SECRETISH = /token|secret|password|passphrase|key|code|totp|confirmation|cookie|auth|credential|signature|file/i;
 // POSTs that only read, run research or chat are not configuration changes.
 export const NOT_AUDITED = /^\/api\/(market\/(search|depth|option-chain)|brokers\/[a-z]+\/history$|ai\/(chat|chat-stream|context-chat|strategy|ml\/(predict|monitor))$|research\/(backtest|portfolio-backtest)|cluster\/heartbeat$|ml\/core-predict$|paper\/pending\/[^/]+\/evaluate$|login$|logout$)/;
