@@ -14,6 +14,7 @@ import Automation from './Automation.jsx';
 import React,{useCallback,useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
+import './glass.css';
 import StrategyLibrary from './StrategyLibrary.jsx';
 import AiWorkspace from './AiWorkspace.jsx';
 import Connections from './Connections.jsx';

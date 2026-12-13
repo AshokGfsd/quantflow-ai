@@ -307,6 +307,11 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(riskTable.getByRole('row',{name:'Price deviation from last trade 150 bps (1.50%)'})).toBeVisible();
  await expect(riskTable.getByRole('row',{name:'Marked loss per day Not set'})).toBeVisible();
  await expect(page.getByRole('table',{name:'Installation'}).getByRole('row',{name:'Live trading Locked'})).toBeVisible();
+ await page.getByLabel('Appearance').last().selectOption('glass');
+ await expect(page.locator('html')).toHaveAttribute('data-theme','glass');
+ // The glass theme keeps panels opaque enough to read and does not make the page scroll sideways.
+ const glass=await page.evaluate(()=>({fill:getComputedStyle(document.querySelector('main section')).backgroundColor,wide:document.documentElement.scrollWidth>document.documentElement.clientWidth}));
+ expect(glass.fill).toMatch(/^rgba?\(/);expect(glass.wide).toBe(false);
  await page.getByLabel('Appearance').last().selectOption('graphite');
  await expect(page.locator('html')).toHaveAttribute('data-theme','graphite');
  // Security events and audit log from this run's real actions (sign-in, paper account, strategies, compliance...).
