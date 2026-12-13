@@ -14,6 +14,7 @@ from jobqueue import BATCH, INTERACTIVE, MAX_QUEUED, NORMAL, JobQueue, memory_sn
 from test_gateway import KEY, NOW, headers
 
 GIB = 1024 ** 3
+REAL_ASYNC_CLIENT = httpx.AsyncClient
 
 
 def queue(free=None):
@@ -166,6 +167,46 @@ class GatewayMemoryTest(unittest.TestCase):
         self.assertEqual(set(jobs["lanes"]), {"model", "research", "sentiment"})
         self.assertIsNone(jobs["lanes"]["model"]["running"])
         self.assertIn("cpus", jobs)
+
+
+class ArchiveCandlesProxyTest(unittest.TestCase):
+    """/v1/archive/candles is a signed POST that is relayed to the private research worker."""
+    def client(self, worker):
+        import gateway
+        seen = []
+
+        def handler(request):
+            seen.append((request.method, request.url.path, request.headers.get("content-type"), json.loads(request.content or b"null")))
+            return worker(request)
+
+        gateway.httpx.AsyncClient = lambda **kw: REAL_ASYNC_CLIENT(**{**kw, "transport": httpx.MockTransport(handler)})
+        self.addCleanup(setattr, gateway.httpx, "AsyncClient", REAL_ASYNC_CLIENT)
+        client = TestClient(create_app(KEY, {"small:2b"}, httpx.MockTransport(lambda r: httpx.Response(200, json={"models": []})), lambda: NOW, memory=lambda: {"availableBytes": 8 * GIB, "totalBytes": 8 * GIB}))
+        client.__enter__()
+        self.addCleanup(client.__exit__, None, None, None)
+        return client, seen
+
+    def post(self, client, data):
+        raw = json.dumps(data).encode()
+        return client.post("/v1/archive/candles", content=raw, headers=headers("POST", "/v1/archive/candles", raw))
+
+    def test_signed_request_is_relayed_and_unsigned_is_refused(self):
+        req = {"provider": "upstox", "instrument": "NSE_EQ|INE848E01016", "interval": "1m", "first": "2026-12-09", "last": "2026-12-09"}
+        client, seen = self.client(lambda r: httpx.Response(200, json={"count": 0, "candles": [], "executionAllowed": False}))
+        r = self.post(client, req)
+        self.assertEqual((r.status_code, r.json()["executionAllowed"]), (200, False))
+        self.assertEqual(seen, [("POST", "/archive/candles", "application/json", req)])
+        self.assertIn(client.post("/v1/archive/candles", json=req).status_code, (401, 403))
+        self.assertEqual(len(seen), 1, "an unsigned request never reaches the worker")
+        self.assertEqual(client.get("/v1/archive/candles").status_code, 405)
+
+    def test_busy_invalid_and_unsafe_worker_answers(self):
+        client, _ = self.client(lambda r: httpx.Response(429, json={"error": "Research training busy"}))
+        self.assertEqual(self.post(client, {}).status_code, 429)
+        client, _ = self.client(lambda r: httpx.Response(422, json={"error": "x"}))
+        self.assertEqual(self.post(client, {}).status_code, 422)
+        client, _ = self.client(lambda r: httpx.Response(200, json={"count": 0, "candles": []}))
+        self.assertEqual(self.post(client, {}).status_code, 503, "a response without executionAllowed false is refused")
 
 
 class NodeStatusTest(unittest.TestCase):

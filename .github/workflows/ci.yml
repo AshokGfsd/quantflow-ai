@@ -171,6 +171,8 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest -v test_research.py test_walk_forward.py
+      - name: Archive and research worker tests
+        run: python -m unittest discover -v -s ../historical-archive
   deployment-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 20

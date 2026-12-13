@@ -18,6 +18,7 @@ import {ClusterStore} from '../cluster/store.mjs';
 import {InstrumentStore} from '../market-data/instruments.mjs';
 import {TradingCalendar} from '../market-data/calendar.mjs';
 import {FeedStore} from '../news/feeds.mjs';
+import {BacktestStore} from '../strategy-engine/store.mjs';
 import {NewsStore} from '../news/index.mjs';
 const pool=createPaperPool();
 const limits={maxOrderValue:100000n,maxPositionQuantity:100n,maxQuoteAgeMs:100};
@@ -420,4 +421,18 @@ test('news feeds store scored, language-tagged items and keep Tamil out of senti
  for(const f of again.feeds)await feeds.remove(f.id);
  assert.equal((await news.list()).filter(a=>a.source==='FEED').length,0,'removing a feed removes its items');
  await pool.execute("DELETE FROM instruments WHERE source='TEST'");
+});
+
+test('a backtest on archive candles is labeled owner imported and unverified, and the label is kept when the run is read back',async()=>{
+ const store=new BacktestStore(pool,null),close={kind:'close'},constant=value=>({kind:'constant',value});
+ const strategy={entry:{left:close,op:'gte',right:constant(100)},exit:{left:close,op:'lt',right:constant(100)},quantity:2,maxOrderValue:10000,feeBps:0,slippageBps:0};
+ const candles=[100,110,120,80,90].map((p,i)=>({timestamp:Date.parse('2026-12-09T09:15:00+05:30')+i*60000,open:p,high:p,low:p,close:p,volume:100}));
+ const source={kind:'OWNER_ARCHIVE',provider:'upstox',instrument:'NSE_EQ|INE848E01016',interval:'1m',first:'2026-12-09',last:'2026-12-09',count:5,provenance:'OWNER_IMPORTED_UNVERIFIED'};
+ const archived=await store.run({strategy,candles,initialCapital:1000000,source}),pasted=await store.run({strategy,candles,initialCapital:1000000});
+ assert.deepEqual([archived.dataSource,archived.archiveSource],['OWNER_ARCHIVE_UNVERIFIED',source]);
+ assert.deepEqual([pasted.dataSource,pasted.archiveSource],['USER_SUPPLIED_HISTORICAL',undefined]);
+ assert.equal(archived.datasetHash,pasted.datasetHash,'the same candles hash the same either way');
+ const saved=await store.get(archived.id);
+ assert.deepEqual([saved.result.dataSource,saved.result.archiveSource],['OWNER_ARCHIVE_UNVERIFIED',source]);
+ await store.remove(archived.id);await store.remove(pasted.id);
 });
