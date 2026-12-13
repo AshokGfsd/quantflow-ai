@@ -77,7 +77,8 @@ qf_require_docker(){
 
 # Installation report: no secrets, written next to the role's configuration.
 qf_report(){
-  local role=$1 url=$2 next=$3 file="runtime/$role/install-report.txt" tmp
+  local role=$1 url=$2 next=$3 file tmp
+  file="runtime/$role/install-report.txt"
   tmp=$(mktemp "runtime/$role/report.XXXXXX")
   {
     echo "QuantFlow AI installation report"
