@@ -411,14 +411,14 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByText('Selected:')).toContainText('Reliance Industries Limited');
  // Interval tabs: radio group, one indicator that ends up under the chosen tab, keyboard support.
  const tabs=page.getByRole('radiogroup',{name:'Interval'});
- await expect(tabs.getByRole('radio',{name:'5 minutes'})).toBeChecked();
- await tabs.getByRole('radio',{name:'15 minutes'}).click();
- await expect(tabs.getByRole('radio',{name:'15 minutes'})).toBeChecked();
+ await expect(tabs.getByRole('radio',{name:'5 minutes',exact:true})).toBeChecked();
+ await tabs.getByRole('radio',{name:'15 minutes',exact:true}).click();
+ await expect(tabs.getByRole('radio',{name:'15 minutes',exact:true})).toBeChecked();
  await page.keyboard.press('ArrowRight');
- await expect(tabs.getByRole('radio',{name:'30 minutes'})).toBeChecked();
+ await expect(tabs.getByRole('radio',{name:'30 minutes',exact:true})).toBeChecked();
  await page.keyboard.press('Home');
- await expect(tabs.getByRole('radio',{name:'1 minute'})).toBeChecked();
- await tabs.getByRole('radio',{name:'5 minutes'}).click();
+ await expect(tabs.getByRole('radio',{name:'1 minute',exact:true})).toBeChecked();
+ await tabs.getByRole('radio',{name:'5 minutes',exact:true}).click();
  await expect.poll(()=>tabs.evaluate(el=>{const i=el.querySelector('.liquid-tabs-indicator').getBoundingClientRect(),r=el.querySelector('[aria-checked=true]').getBoundingClientRect();return Math.abs(i.left-r.left)<2&&Math.abs(i.width-r.width)<2;})).toBeTruthy();
  await page.getByRole('button',{name:'Load chart'}).click();
  expect(historyRequests[0]).toMatchObject({instrument:'NSE_EQ|INE002A01018',interval:'5m'});
