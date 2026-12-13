@@ -93,3 +93,25 @@ test('archive candle requests are signed POSTs and the answer is checked',async(
  for(const bad of [{...ok,executionAllowed:true},{...ok,provenance:'VERIFIED'},{...ok,count:2},{...ok,candles:Array.from({length:5001},()=>ok.candles[0]),count:5001}])
   await assert.rejects(new AiRemote({origin:'https://ai.example.test',fetcher:answer(bad)}).archiveCandles(key,q),/Invalid archive candle response/);
 });
+
+test('a research worker that is not running is named, and every other failure stays generic',async()=>{
+ const refuse=detail=>new AiRemote({origin,fetcher:async()=>Response.json({detail},{status:503})});
+ await assert.rejects(refuse('Local research worker is not running').ml(key,'status'),e=>/^Invalid operation: the research worker is not running on the AI server; run \.\/deploy\.sh research-enable there$/.test(e.message));
+ await assert.rejects(refuse('Local sentiment worker is not running').sentimentStatus(key),e=>/sentiment-enable/.test(e.message));
+ for(const detail of ['Local research worker unavailable','something else',undefined])await assert.rejects(refuse(detail).ml(key,'status'),e=>e.message==='AI gateway unavailable or rejected request');
+ const notJson=new AiRemote({origin,fetcher:async()=>new Response('<html>',{status:503})});
+ await assert.rejects(notJson.ml(key,'status'),e=>e.message==='AI gateway unavailable or rejected request');
+ const wrongStatus=new AiRemote({origin,fetcher:async()=>Response.json({detail:'Local research worker is not running'},{status:500})});
+ await assert.rejects(wrongStatus.ml(key,'status'),e=>e.message==='AI gateway unavailable or rejected request','only a 503 carries the hint');
+});
+
+test('an unreachable AI server and a refused pairing key are told apart from a missing worker',async()=>{
+ const down=new AiRemote({origin,fetcher:async()=>{throw new TypeError('fetch failed');}});
+ await assert.rejects(down.ml(key,'status'),e=>/^Invalid operation: the AI server could not be reached/.test(e.message));
+ const timeout=new AiRemote({origin,fetcher:async()=>{throw new DOMException('timed out','TimeoutError');}});
+ await assert.rejects(timeout.archiveStatus(key),e=>/could not be reached/.test(e.message));
+ for(const status of [401,403]){const refused=new AiRemote({origin,fetcher:async()=>new Response('no',{status})});
+  await assert.rejects(refused.ml(key,'status'),e=>/rejected this Core's pairing key/.test(e.message)&&!/Core\.|secret/.test(e.message));}
+ const notRunning=new AiRemote({origin,fetcher:async()=>Response.json({detail:'Local research worker is not running'},{status:503})});
+ await assert.rejects(notRunning.ml(key,'status'),e=>/research-enable/.test(e.message));
+});

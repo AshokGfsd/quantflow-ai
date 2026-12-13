@@ -209,6 +209,29 @@ class ArchiveCandlesProxyTest(unittest.TestCase):
         self.assertEqual(self.post(client, {}).status_code, 503, "a response without executionAllowed false is refused")
 
 
+class WorkerNotRunningTest(ArchiveCandlesProxyTest):
+    """A worker that was never started names itself; other failures stay generic."""
+    def test_connection_refused_says_the_worker_is_not_running(self):
+        def refuse(request):
+            raise httpx.ConnectError("refused")
+        client, _ = self.client(refuse)
+        r = self.post(client, {})
+        self.assertEqual(r.status_code, 503)
+        self.assertEqual(r.json()["detail"], "Local research worker is not running")
+
+    def test_other_failures_stay_generic(self):
+        client, _ = self.client(lambda r: httpx.Response(500, json={"error": "boom"}))
+        r = self.post(client, {})
+        self.assertEqual((r.status_code, r.json()["detail"]), (503, "Local research worker unavailable"))
+
+    def test_ml_status_uses_the_same_message(self):
+        def refuse(request):
+            raise httpx.ConnectError("refused")
+        client, _ = self.client(refuse)
+        r = client.get("/v1/ml/status", headers=headers("GET", "/v1/ml/status", b""))
+        self.assertEqual((r.status_code, r.json()["detail"]), (503, "Local research worker is not running"))
+
+
 class NodeStatusTest(unittest.TestCase):
     def test_node_status_reports_health_without_secrets(self):
         def handler(request):

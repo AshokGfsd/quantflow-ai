@@ -436,3 +436,41 @@ test('a backtest on archive candles is labeled owner imported and unverified, an
  assert.deepEqual([saved.result.dataSource,saved.result.archiveSource],['OWNER_ARCHIVE_UNVERIFIED',source]);
  await store.remove(archived.id);await store.remove(pasted.id);
 });
+
+test('Upstox authorize: an explicit UDAPI100068 from Upstox is reported with the redirect URL to register; anything else lets the login proceed',async()=>{
+ const key=Buffer.alloc(32,9),configId=randomUUID(),sessionHash='a'.repeat(64);
+ await pool.query('DELETE FROM broker_token_automation');await pool.query('DELETE FROM broker_analytics_tokens');await pool.query('DELETE FROM broker_oauth');await pool.query('DELETE FROM broker_connections');
+ await pool.execute("INSERT INTO broker_connections (provider,config_id,encrypted_config) VALUES ('upstox',?,?)",[configId,seal({apiKey:'app-key-1',apiSecret:'s'},key,'upstox:config:'+configId)]);
+ let answer,asked=[];
+ const adapter={preflight:async url=>{asked.push(url);return answer;}};
+ const b=new BrokerService({pool,key,origin:'https://core.example.test',sessionStore:{valid:async()=>true},adapterFactory:()=>adapter});
+ answer={code:'UDAPI100068'};
+ await assert.rejects(b.start('upstox',sessionHash),e=>/Invalid operation: Upstox does not accept this API key with this redirect URL \(UDAPI100068\)/.test(e.message)&&e.message.includes('https://core.example.test/api/brokers/upstox/callback')&&!e.message.includes('app-key-1'));
+ assert.match(asked[0],/client_id=app-key-1&redirect_uri=https%3A%2F%2Fcore\.example\.test%2Fapi%2Fbrokers%2Fupstox%2Fcallback&response_type=code&state=/);
+ answer=null;const ok=await b.start('upstox',sessionHash);assert.match(ok.url,/^https:\/\/api\.upstox\.com\/v2\/login\/authorization\/dialog\?/);
+ answer={code:'UDAPI100999'};assert.match((await b.start('upstox',sessionHash)).url,/dialog/,'other codes do not block the login');
+});
+
+test('Upstox pasted access token: checked against the profile, sealed, expires at the documented 03:30 IST, never leaked',async()=>{
+ const key=Buffer.alloc(32,9),configId=randomUUID();let now=Date.parse('2026-12-14T10:00:00+05:30');
+ await pool.query('DELETE FROM broker_token_automation');await pool.query('DELETE FROM broker_analytics_tokens');await pool.query('DELETE FROM broker_oauth');await pool.query('DELETE FROM broker_connections');
+ const good='good-access-token-for-today-0123456789',used=[];let recorded=null;
+ const adapter={headers:(c,t)=>({Authorization:'Bearer '+t}),read:async(c,t,res)=>{used.push([res,t]);if(t!==good)throw Object.assign(Error('Broker authorization unavailable'),{brokerStatus:401});return res==='profile'?{userId:'U1',userName:'Owner',exchanges:[],products:[]}:[];}};
+ const b=new BrokerService({pool,key,origin:'https://core.example.test',sessionStore:{valid:async()=>true},clock:()=>now,adapterFactory:()=>adapter});
+ b.onAuthorized=async(p,profile)=>{recorded=[p,profile.userId];};
+ await assert.rejects(b.setAccessToken(good),/save the Upstox API key and secret first/);
+ await pool.execute("INSERT INTO broker_connections (provider,config_id,encrypted_config) VALUES ('upstox',?,?)",[configId,seal({apiKey:'app-key-1',apiSecret:'s'},key,'upstox:config:'+configId)]);
+ for(const bad of ['short',' '.repeat(30),'has space in token xxxxxxxxxxxxxxxx','x'.repeat(5000),null])await assert.rejects(b.setAccessToken(bad),/Invalid access token/);
+ const refused='not-accepted-token-0123456789abcdef';
+ await assert.rejects(b.setAccessToken(refused),e=>/did not accept this access token/.test(e.message)&&!e.message.includes(refused));
+ let s=(await b.status()).find(x=>x.provider==='upstox');assert.equal(s.authorized,false,'a refused token is never stored');
+ s=(await b.setAccessToken(good)).find(x=>x.provider==='upstox');
+ assert.equal(s.authorized,true);assert.equal(s.expiresAt,new Date(Date.parse('2026-12-15T03:30:00+05:30')).toISOString(),'expires at the next 03:30 IST, not later');
+ assert.deepEqual(recorded,['upstox','U1']);
+ const [[row]]=await pool.execute("SELECT encrypted_token FROM broker_connections WHERE provider='upstox'");
+ assert.ok(!Buffer.from(row.encrypted_token).includes(Buffer.from(good)),'stored encrypted, not as plain text');
+ assert.equal(unseal(row.encrypted_token,key,'upstox:token:'+configId),good);
+ used.length=0;await b.access('upstox','profile');assert.deepEqual(used.at(-1),['profile',good],'the stored token is the one used for requests');
+ now=Date.parse('2026-12-15T03:31:00+05:30');
+ assert.equal((await b.status()).find(x=>x.provider==='upstox').authorized,false,'expired after 03:30 IST');
+});

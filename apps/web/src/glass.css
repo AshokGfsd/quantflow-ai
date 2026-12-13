@@ -1,0 +1,46 @@
+/* Smoked glass theme. Opt-in through Settings > Appearance; the other themes are unchanged.
+   Tokens first, then the surfaces that use them. Solid fallbacks keep text readable when blur is unavailable. */
+:root[data-theme=glass]{
+  color-scheme:dark;
+  /* colour */
+  --bg:#05080d;--surface:#0f1722;--surface-alt:#0a111a;--sidebar:#0b121b;
+  --line:#2b3a4c;--line-strong:#5a7088;--ink:#eef3f9;--muted:#b4c2d3;
+  --accent:#8fe8d6;--accent-ink:#04201c;--active:#1d3a42;--active-ink:#c6f6ec;--secondary:#223246;
+  --warning:#ffd699;--warning-line:#7a6236;--error:#ffc9bd;--error-line:#7d5046;--up:#6fd6ab;--down:#f59a98;--ok:#6fd6ab;
+  /* glass */
+  --glass-fill:rgba(18,28,41,.62);--glass-fill-strong:rgba(14,22,33,.82);--glass-edge:rgba(255,255,255,.14);
+  --glass-edge-soft:rgba(255,255,255,.06);--glass-highlight:rgba(255,255,255,.10);
+  --glass-blur:18px;--glass-saturate:1.35;--glass-shadow:0 12px 36px rgba(0,0,0,.45);
+  /* motion */
+  --ease-spring:cubic-bezier(.2,.9,.25,1.15);--ease-out:cubic-bezier(.2,.8,.2,1);--dur-fast:120ms;--dur:220ms;
+  --radius-panel:18px;--radius-control:12px;
+}
+:root[data-theme=glass] body,:root[data-theme=glass]{background:
+  radial-gradient(900px 600px at 12% -8%,rgba(91,170,190,.22),transparent 60%),
+  radial-gradient(800px 560px at 96% 8%,rgba(120,110,200,.16),transparent 60%),
+  radial-gradient(900px 700px at 50% 112%,rgba(60,140,120,.14),transparent 60%),var(--bg);background-attachment:fixed}
+:root[data-theme=glass] section,:root[data-theme=glass] .terminal-sidebar,:root[data-theme=glass] .metrics>section{
+  background:var(--glass-fill-strong);border:1px solid var(--glass-edge);box-shadow:var(--glass-shadow),inset 0 1px 0 var(--glass-highlight)}
+:root[data-theme=glass] .terminal-sidebar{border-right:1px solid var(--glass-edge);border-radius:0}
+:root[data-theme=glass] input,:root[data-theme=glass] select,:root[data-theme=glass] textarea{
+  background:rgba(5,9,14,.62);border:1px solid var(--line-strong);transition:border-color var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out)}
+:root[data-theme=glass] input:focus-visible,:root[data-theme=glass] select:focus-visible,:root[data-theme=glass] textarea:focus-visible,
+:root[data-theme=glass] button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+:root[data-theme=glass] button{transition:transform var(--dur-fast) var(--ease-spring),background-color var(--dur-fast) var(--ease-out),box-shadow var(--dur) var(--ease-out)}
+:root[data-theme=glass] button:not(:disabled):hover{box-shadow:0 0 0 1px var(--glass-edge),0 6px 18px rgba(0,0,0,.35)}
+:root[data-theme=glass] button:not(:disabled):active{transform:scale(.97)}
+:root[data-theme=glass] .secondary{background:var(--secondary);border:1px solid var(--glass-edge-soft)}
+:root[data-theme=glass] .terminal-sidebar .nav-button.selected{background:var(--active);box-shadow:inset 0 1px 0 var(--glass-highlight)}
+:root[data-theme=glass] table th,:root[data-theme=glass] table td{border-color:var(--glass-edge-soft)}
+/* Blur only where the browser supports it and the person has not asked for less transparency. */
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  @media(prefers-reduced-transparency:no-preference){
+    :root[data-theme=glass] section,:root[data-theme=glass] .terminal-sidebar,:root[data-theme=glass] .metrics>section{
+      background:var(--glass-fill);-webkit-backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-saturate));backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-saturate))}
+    /* Nested sections would stack blurs and cost frames; only the outermost glass blurs. */
+    :root[data-theme=glass] section section{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--glass-fill-strong)}
+  }
+}
+@media(prefers-reduced-motion:reduce){:root[data-theme=glass] *{transition:none!important;animation:none!important}}
+@media(max-width:760px){:root[data-theme=glass]{--glass-blur:10px}}
+@media(forced-colors:active){:root[data-theme=glass] section,:root[data-theme=glass] .terminal-sidebar{background:Canvas;border-color:CanvasText;box-shadow:none;backdrop-filter:none}}

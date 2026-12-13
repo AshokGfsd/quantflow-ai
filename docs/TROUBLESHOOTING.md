@@ -24,6 +24,7 @@ Each entry is a symptom the code produces, what it means and what to check. Serv
 | Symptom | Meaning | Check |
 | --- | --- | --- |
 | "AI gateway unavailable or rejected request" | Core collapses every non-OK gateway answer into this one message. The cause may be a network failure, a bad signature, a busy worker or a refused path. | The gateway log shows the real status. `bash deploy.sh verify-ai --public-origin https://YOUR-AI-HOST`. |
+| ML Research shows "Worker: Unavailable", or News sentiment cannot run | The research and sentiment workers are optional services. They are not started by the installer's default install, and they never run together (memory). The dashboard now says "the research worker is not running on the AI server" when nothing is listening. | On the AI server run `./deploy.sh research-enable` (or `sentiment-enable`). `docker compose -f docker-compose.ai.yml --profile research ps` should show `research` healthy. Model Manager's "Research worker: idle" is only the gateway's job lane. |
 | 429 "AI worker busy" | The lane is full (at most 4 jobs wait per lane). | Retry later. See `AI_GATEWAY.md`. |
 | Signed requests refused after a clock change | The signature window is short and nonces are single use. | Fix the clock on both servers. |
 | An update fails with "history" refused | The AI server is older than Core. | Update the AI server first. |
@@ -50,3 +51,8 @@ Each entry is a symptom the code produces, what it means and what to check. Serv
 ## Backups
 
 Restore drills are in `BACKUP_RESTORE.md`, `AI_RECOVERY.md` and `RESEARCH_RECOVERY.md`. A backup you have not restored is not a backup you know works.
+| ML Research shows "Not enabled (configuration)" | The optional research worker is not running on the AI server. Run `./deploy.sh research-enable` there. This is a setting, not an outage. |
+| ML Research shows "Unreachable (outage or network)" | Core could not connect to the AI server (network error or timeout). Check the AI server is up and its HTTPS address works. |
+| ML Research shows "Pairing problem" | The AI server rejected Core's signed request (HTTP 401 or 403). Pair again in AI Workspace. |
+| "Operation unavailable; verify current state before retry" | Older Core builds show this for any AI server failure. Current builds name the cause. Update Core. |
+| Upstox login page says `UDAPI100068` (check client_id and redirect_uri) | Upstox's own wording: one or both do not match the app. The key sent as `client_id` is not the API key of the app that has this redirect URL registered, or the redirect URL is not registered exactly as Core sends it. | Compare against [docs/UPSTOX_AUDIT.md](UPSTOX_AUDIT.md): the key must be the app's API key (not an access or analytics token), and the redirect URL registered on that same app must equal the callback shown in Connections. Core does not reject unusual key shapes because Upstox does not document one. |

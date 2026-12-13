@@ -59,6 +59,11 @@ export function streamEvent(e,expectedModels){
  if(e.type==='error')return {type:'error',error:typeof e.error==='string'?e.error.slice(0,200):'AI answer failed'};
  throw Error('Invalid AI stream event');
 }
+class WorkerNotRunning extends Error{constructor(worker){super('worker not running');this.worker=worker;}}
+// Two more causes the owner can act on: the server cannot be reached at all, or it refused this Core's signature.
+class Named extends Error{constructor(message){super(message);}}
+const UNREACHABLE='Invalid operation: the AI server could not be reached (network error or timeout). Check that it is running and that its HTTPS address works from Core.';
+const REFUSED_KEY='Invalid operation: the AI server rejected this Core\'s pairing key. Pair again in AI Workspace.';
 export class AiRemote {
  constructor({origin,fetcher=fetch}){this.origin=validateOrigin(origin);this.fetcher=fetcher;}
  async request(path,method,body,key){
@@ -67,12 +72,19 @@ export class AiRemote {
   const headers=body===undefined?{}:{'Content-Type':'application/json'};
   if(key){checkKey(key);Object.assign(headers,signAIRequest({key:Buffer.from(key),method,path,body:bytes}));}
   try{
-   const response=await this.fetcher(this.origin+path,{method,headers,body:body===undefined?undefined:bytes,redirect:'error',signal:AbortSignal.timeout(['/v1/chat','/v1/strategy','/v1/model-control','/v1/context-chat','/v1/sentiment/classify','/v1/sentiment/status'].includes(path)?70000:['/v1/archive/status','/v1/archive/import','/v1/archive/candles','/v1/ml/status','/v1/ml/train','/v1/ml/candidate','/v1/ml/promote','/v1/ml/revoke','/v1/ml/predict','/v1/ml/monitor','/v1/ml/export'].includes(path)?15000:10000)});
-   if(!response.ok){await response.body?.cancel();throw Error('AI gateway rejected request');}
+   let response;try{response=await this.fetcher(this.origin+path,{method,headers,body:body===undefined?undefined:bytes,redirect:'error',signal:AbortSignal.timeout(['/v1/chat','/v1/strategy','/v1/model-control','/v1/context-chat','/v1/sentiment/classify','/v1/sentiment/status'].includes(path)?70000:['/v1/archive/status','/v1/archive/import','/v1/archive/candles','/v1/ml/status','/v1/ml/train','/v1/ml/candidate','/v1/ml/promote','/v1/ml/revoke','/v1/ml/predict','/v1/ml/monitor','/v1/ml/export'].includes(path)?15000:10000)});}catch{throw new Named(UNREACHABLE);}
+   if(!response.ok){
+    if(response.status===401||response.status===403){await response.body?.cancel();throw new Named(REFUSED_KEY);}
+    // The gateway names the one case worth telling the owner about: an optional worker that is not running.
+    let detail=null;if(response.status===503){try{detail=JSON.parse(await response.text().then(t=>t.slice(0,2000))).detail;}catch{}}else await response.body?.cancel();
+    if(detail==='Local research worker is not running')throw new WorkerNotRunning('research');
+    if(detail==='Local sentiment worker is not running')throw new WorkerNotRunning('sentiment');
+    throw Error('AI gateway rejected request');
+   }
    const chunks=[];let size=0;
    for await(const chunk of response.body){size+=chunk.length;if(size>2*1024*1024)throw Error('Oversized AI response');chunks.push(Buffer.from(chunk));}
    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  }catch{throw Error('AI gateway unavailable or rejected request');}
+  }catch(e){if(e instanceof Named)throw Error(e.message);if(e instanceof WorkerNotRunning)throw Error('Invalid operation: the '+e.worker+' worker is not running on the AI server; run ./deploy.sh '+e.worker+'-enable there');throw Error('AI gateway unavailable or rejected request');}
  }
  async pair(code){if(typeof code!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(code))throw Error('Invalid pairing code');const r=await this.request('/v1/pair','POST',{code});if(r.protocol!==1||r.scope!=='research-only')throw Error('Invalid AI pairing response');checkKey(r.key);return r.key;}
  async rotateKey(key){const r=await this.request('/v1/pairing/rotate','POST',{},key);if(r.protocol!==1||r.scope!=='research-only')throw Error('Invalid rotation response');checkKey(r.key);return r.key;}

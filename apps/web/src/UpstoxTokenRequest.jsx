@@ -1,3 +1,4 @@
+import LiquidCopy from './glass/LiquidCopy.jsx';
 import React, {useEffect, useState} from 'react';
 
 const ist = t => t ? new Date(t).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short'}) + ' IST' : '—';
@@ -24,6 +25,7 @@ export default function UpstoxTokenRequest({api, onAuthorized = () => {}}) {
     {message && <p role="status">{message}</p>}
     {s.configured && <>
       <label>Notifier webhook URL: set this in Upstox Developer → My Apps → your app<input readOnly value={s.notifierUrl} onFocus={e => e.target.select()}/></label>
+      <LiquidCopy text={s.notifierUrl} label="Copy webhook URL"/>
       <div className="mini-metrics">
         <div><small>Scheduled request</small><strong>{s.enabled ? `Daily at ${s.requestTime} IST on trading days` : 'Off'}</strong></div>
         <div><small>Last request</small><strong>{s.pending ? 'Waiting for your approval' : ist(s.lastRequestAt)}</strong></div>
