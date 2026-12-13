@@ -10,3 +10,13 @@ test('normalized historical candle prices and ascending timestamps',async()=>{co
 test('cutoffs use India time and encryption binds associated data',()=>{assert.equal(new Date(expiryCutoff('upstox',Date.parse('2026-12-09T02:30:00+05:30'))).toISOString(),'2026-12-08T22:00:00.000Z');const key=Buffer.alloc(32,1),blob=seal(config,key,'upstox');assert.deepEqual(unseal(blob,key,'upstox'),config);assert.throws(()=>unseal(blob,key,'zerodha'));});
 
 test('instrument search is authorized, bounded, NSE-only and does not expose raw provider records',async()=>{let calls=0;const a=new BrokerAdapter('upstox',async(url,opts)=>{calls++;const u=new URL(url);assert.equal(u.pathname,'/v2/instruments/search');assert.equal(u.searchParams.get('query'),'RELIANCE');assert.equal(u.searchParams.get('exchanges'),'NSE');assert.equal(u.searchParams.get('segments'),'EQ');assert.equal(u.searchParams.get('records'),'20');assert.equal(opts.headers.Authorization,'Bearer token');return Response.json({status:'success',data:[{segment:'NSE_EQ',instrument_key:'NSE_EQ|INE002A01018',trading_symbol:'RELIANCE',name:'Reliance',secret:'not-returned'},{segment:'NSE_FO',instrument_key:'NSE_FO|123',trading_symbol:'RELIANCE'},{segment:'NSE_EQ',instrument_key:'bad',trading_symbol:'BAD'}],meta_data:{page:{total_pages:2}}});});const r=await a.searchInstruments(config,'token',{query:'RELIANCE',page:1});assert.deepEqual(r.items,[{instrument:'NSE_EQ|INE002A01018',symbol:'RELIANCE',name:'Reliance'}]);assert.equal(r.hasNext,true);await assert.rejects(a.searchInstruments(config,'token',{query:'x',page:1}),/Invalid/);await assert.rejects(a.searchInstruments(config,'token',{query:'RELIANCE',page:101}),/Invalid/);assert.equal(calls,1);});
+
+test('Upstox preflight reports only an explicit UDAPI rejection and never throws', async () => {
+  const mk = f => new BrokerAdapter('upstox', f);
+  const reply = (status, body) => async () => ({status, body: {cancel: async () => {}}, text: async () => body});
+  assert.deepEqual(await mk(reply(401, '{"status":"error","errors":[{"errorCode":"UDAPI100068"}]}')).preflight('https://x/'), {code: 'UDAPI100068'});
+  assert.equal(await mk(reply(302, '')).preflight('https://x/'), null, 'a redirect to the login page is fine');
+  assert.equal(await mk(reply(200, '<html>login</html>')).preflight('https://x/'), null);
+  assert.equal(await mk(reply(401, 'something else')).preflight('https://x/'), null, 'no code, no verdict');
+  assert.equal(await mk(async () => { throw new Error('network'); }).preflight('https://x/'), null, 'a network failure never blocks the login');
+});

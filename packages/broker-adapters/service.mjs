@@ -35,7 +35,7 @@ export class BrokerService {
  async start(provider,sessionHash){
   providerCheck(provider);if(!stateFormat(sessionHash)||!await this.sessionStore.valid(sessionHash))throw Error('Invalid session');
   const state=randomBytes(32).toString('hex'),stateHash=hash(state);
-  return tx(this.pool,async c=>{
+  const started=await tx(this.pool,async c=>{
    const [[r]]=await c.execute('SELECT * FROM broker_connections WHERE provider=? FOR UPDATE',[provider]);
    if(!r)throw Error('Invalid operation: configure broker first');
    const config=unseal(r.encrypted_config,this.key,provider+':config:'+r.config_id);
@@ -44,6 +44,10 @@ export class BrokerService {
    await c.execute('UPDATE broker_connections SET flow_hash=? WHERE provider=?',[stateHash,provider]);
    return {state,url:authUrl(provider,config,this.callback(provider),state)};
   });
+  const adapter=provider==='upstox'?this.adapterFactory(provider):null;
+  const refused=adapter?.preflight?await adapter.preflight(started.url):null;
+  if(refused?.code==='UDAPI100068')throw Error('Invalid operation: Upstox does not accept this API key with this redirect URL (UDAPI100068). In the Upstox developer console, open the app that owns this API key and register exactly this redirect URL: '+this.callback(provider));
+  return started;
  }
  async finish(provider,state,cookie,code){
   providerCheck(provider);if(!equal(state,cookie))throw Error('Invalid OAuth state');
