@@ -32,6 +32,7 @@ import {taxReport,taxCsv,financialYear} from '../../packages/paper-store/tax-exp
 import {resetPaperAccount,listResets,isArchiveId} from '../../packages/paper-store/reset.mjs';
 import {ConversationStore} from '../../packages/ai-conversations/index.mjs';
 import {Retention} from '../../packages/automation/retention.mjs';
+import {ClusterStore} from '../../packages/cluster/store.mjs';
 import {currentMode,inRegularSession} from '../../packages/automation/modes.mjs';
 import {UpstoxTokenAutomation} from '../../packages/broker-adapters/token-request.mjs';
 import {fetchHistory} from '../../packages/market-data/history.mjs';
@@ -83,7 +84,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const watcher=automation?new HealthWatcher({broker,ai:aiConnection,market,store,event:automation.event.bind(automation),clock}):null;
  if(automationEnabled){automation?.start();runner?.start();pendingMatcher?.start();watcher?.start();}
  const scanner=broker&&strategyStore?new Scanner({broker,strategies:strategyStore,market,clock}):null;if(automationEnabled)scanner?.start();
- const cluster=new ClusterMonitor({ai:aiConnection??null,clock});if(automationEnabled)cluster.start();
+ const cluster=new ClusterMonitor({ai:aiConnection??null,clock,store:brokerPool?new ClusterStore(brokerPool,{clock}):null});if(automationEnabled)cluster.start();
  const app=express(),secure=url.protocol==='https:',cookieName=secure?'__Host-qf':'qf_local';
  let loginBusy=false,backtestBusy=false,archiveBusy=false;
  const withArchiveLock=async fn=>{if(archiveBusy)throw Error('Invalid operation: archive transfer busy');archiveBusy=true;try{return await fn();}finally{archiveBusy=false;}};

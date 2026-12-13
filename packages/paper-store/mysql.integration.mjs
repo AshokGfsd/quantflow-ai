@@ -14,6 +14,7 @@ import {TelegramService,TEST_MESSAGE} from '../automation/telegram-setup.mjs';
 import {ConversationStore} from '../ai-conversations/index.mjs';
 import {AiConnection} from '../ai-client/remote.mjs';
 import {Retention} from '../automation/retention.mjs';
+import {ClusterStore} from '../cluster/store.mjs';
 import {TradingCalendar} from '../market-data/calendar.mjs';
 const pool=createPaperPool();
 const limits={maxOrderValue:100000n,maxPositionQuantity:100n,maxQuoteAgeMs:100};
@@ -358,4 +359,24 @@ test('retention prunes old operational records only and warns near the quota',as
  const [[{bytes}]]=await pool.query('SELECT SUM(DATA_LENGTH+INDEX_LENGTH) AS bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()');
  if(Number(bytes)>=0.8*1024**3){await retention.prune();assert.equal(events[0][0],'DATABASE_QUOTA_NEAR');}
  await pool.query('DELETE FROM data_retention');
+});
+test('node health and backup records persist with availability over time',async()=>{
+ await pool.query('DELETE FROM service_health');await pool.query('DELETE FROM server_nodes');await pool.query('DELETE FROM backup_records');
+ let t=Date.parse('2026-12-14T10:00:00Z');const store=new ClusterStore(pool,{clock:()=>t});
+ for(let i=0;i<10;i++){await store.record('ai',{at:t-i*30000,ok:i!==3,latencyMs:i!==3?40+i:null,state:i!==3?'HEALTHY':'DEGRADED',detail:i===3?'timeout':null,status:{version:{gatewayCommit:'x'},cpu:{percent:5}}});}
+ await store.record('core',{at:t,ok:true,state:'HEALTHY',status:{version:{coreCommit:'y'}}});
+ const a=await store.availability('ai');
+ assert.deepEqual([a.day.checks,a.day.availability],[10,0.9]);
+ assert.equal(a.day.p50LatencyMs,45);
+ const nodes=await store.nodes();
+ assert.deepEqual(nodes.map(n=>[n.node,n.state]),[['ai','HEALTHY'],['core','HEALTHY']]);
+ assert.equal(nodes[0].lastSeenAt,t);assert.equal(nodes[0].info.cpu.percent,5);
+ await store.record('ai',{at:t+30000,ok:false,state:'UNREACHABLE',detail:'down'});
+ assert.equal((await store.nodes())[0].lastSeenAt,t,'a failed heartbeat keeps the last time it was seen');
+ let b=await store.backups();assert.deepEqual([b.records.length,b.overdue],[0,true]);
+ await pool.execute("INSERT INTO backup_records (kind,action,file_name,size_bytes,sha256,created_at) VALUES ('CORE','BACKUP','q.age',100,?,FROM_UNIXTIME(?))",['a'.repeat(64),Math.floor(t/1000)-86400]);
+ b=await store.backups();assert.deepEqual([b.records[0].fileName,b.overdue],['q.age',false]);
+ t+=8*86400000;store.prunedAt=0;await store.record('core',{at:t,ok:true,state:'HEALTHY'});
+ assert.equal((await store.availability('ai')).week.checks,0,'heartbeats older than 7 days are removed');
+ assert.equal((await store.backups()).overdue,true,'no backup for over a week');
 });
