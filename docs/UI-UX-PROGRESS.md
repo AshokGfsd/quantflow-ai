@@ -94,3 +94,15 @@ The UI redesign brief (liquid glass design system for every page) is a multi-wee
 | BUG-084 | Live Trading | UI/UX | Show broker expiry in IST with a time zone label. | Pending |
 | BUG-085 | Live Trading | Enhancement | Show remaining trading days and closed trades alongside current and required totals. | Pending |
 | BUG-086 | Live Trading | UI/UX | Separate user settings from unavailable platform features. Highlight that passing checks cannot enable real orders. | Pending |
+
+## UI redesign brief (UI-001)
+
+| Part | Status |
+| --- | --- |
+| Design tokens and Smoked glass theme (`glass.css`, Settings > Appearance) | Implemented; contrast unit test passes; browser check added, runs in CI only |
+| `docs/DESIGN-SYSTEM.md` | Written |
+| Glass component library and spring motion | Pending |
+| Page-by-page redesign | Pending |
+| zerowing.in PRISM and OPTIC analysis | Partly: PRISM page read as text only; interaction behaviour not assessed; OPTIC not read |
+| Screenshots and Core Web Vitals | Pending (no measurements taken) |
+| `UI-UX-AUDIT.md`, `INTERACTION-GUIDELINES.md`, `UI-UX-TEST-REPORT.md` | Pending |

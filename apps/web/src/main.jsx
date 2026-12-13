@@ -16,6 +16,7 @@ import {createRoot} from 'react-dom/client';
 import './style.css';
 import GlassSurface from './glass/GlassSurface.jsx';
 import './glass/glass-components.css';
+import './glass.css';
 import StrategyLibrary from './StrategyLibrary.jsx';
 import AiWorkspace from './AiWorkspace.jsx';
 import Connections from './Connections.jsx';
