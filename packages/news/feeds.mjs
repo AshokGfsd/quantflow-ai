@@ -52,8 +52,10 @@ export function guardedLookup(host,options,callback){
 }
 
 // ---------- Fetching ----------
-export function fetchFeed(url,{timeoutMs=15000,lookup=guardedLookup,requester=request}={}){
+export function fetchFeed(url,{timeoutMs=15000,totalMs=30000,lookup=guardedLookup,requester=request}={}){
  return new Promise((resolve,reject)=>{
+  let deadline=null;
+  const done=f=>x=>{clearTimeout(deadline);f(x);};resolve=done(resolve);reject=done(reject);
   const req=requester(validateFeedUrl(url),{method:'GET',lookup,timeout:timeoutMs,headers:{'user-agent':'QuantFlow-AI news reader','accept':'application/rss+xml, application/atom+xml, application/xml, text/xml'}},res=>{
    if(res.statusCode>=300&&res.statusCode<400){res.resume();return reject(Error('Feed redirected; add the final address instead'));}
    if(res.statusCode!==200){res.resume();return reject(Error('Feed answered HTTP '+res.statusCode));}
@@ -62,6 +64,8 @@ export function fetchFeed(url,{timeoutMs=15000,lookup=guardedLookup,requester=re
    res.on('end',()=>resolve(Buffer.concat(chunks).toString('utf8')));
    res.on('error',reject);
   });
+  // The socket timeout restarts with every byte, so a slow server could hold the read open; this ends it.
+  deadline=setTimeout(()=>req.destroy(Error('Feed took longer than 30 seconds')),totalMs);
   req.on('timeout',()=>req.destroy(Error('Feed timed out')));
   req.on('error',e=>reject(e.code==='EPRIVATE'?Error('Feed host resolves to a private address'):e));
   req.end();
