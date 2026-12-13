@@ -53,6 +53,29 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByRole('heading',{name:'Browser regression strategy · v1'})).toBeVisible();
  await page.getByRole('button',{name:'Publish for paper'}).click();
  await expect(page.getByText('Current revision: 1 · PUBLISHED_PAPER')).toBeVisible();
+ // Revision tools against the real deployment: new draft, compare, roll back, export, duplicate.
+ const revisionJson=page.getByLabel('Validated JSON revision');
+ await revisionJson.fill(JSON.stringify({...JSON.parse(await revisionJson.inputValue()),quantity:7},null,2));
+ await page.getByRole('button',{name:'Save as new draft'}).click();
+ await expect(page.getByRole('heading',{name:'Browser regression strategy · v2'})).toBeVisible();
+ await page.getByLabel('Compare v2 with').selectOption('1');
+ await expect(page.getByRole('table',{name:'Changes from v2 to v1'}).getByRole('row',{name:'quantity 7 1'})).toBeVisible();
+ await page.getByLabel('Choose revision').selectOption('1');
+ await page.getByRole('button',{name:'Roll back to v1 as a new draft'}).click();
+ await expect(page.getByText('Current revision: 3 · DRAFT')).toBeVisible();
+ const strategyDownload=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Export v3 as JSON'}).click();
+ const strategyFile=JSON.parse(readFileSync(await (await strategyDownload).path(),'utf8'));
+ expect([strategyFile.format,strategyFile.version,strategyFile.config.quantity]).toEqual(['quantflow-strategy',3,1]);
+ await page.getByLabel('Duplicate v3 as').fill('Browser regression copy');
+ await page.getByRole('button',{name:'Duplicate',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Browser regression copy · v1'})).toBeVisible();
+ await page.getByRole('row',{name:/^Browser regression strategy 3 /}).getByRole('button',{name:'Open'}).click();
+ // Wait for the original to finish opening, or the revision choice lands on the copy that is still shown.
+ await expect(page.getByRole('heading',{name:'Browser regression strategy · v3'})).toBeVisible();
+ await page.getByLabel('Choose revision').selectOption('1');
+ await expect(page.getByRole('heading',{name:'Browser regression strategy · v1'})).toBeVisible();
+ await expect(page.getByText('Current revision: 3 · PUBLISHED_PAPER')).toBeVisible();
  await page.getByRole('button',{name:'Backtest saved revision'}).click();
  await expect(page.getByLabel('Strategy JSON')).not.toHaveValue('');
  await page.getByLabel('Initial capital (paise)').fill('100000');
@@ -259,6 +282,15 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByRole('table',{name:'Installation'}).getByRole('row',{name:'Live trading Locked'})).toBeVisible();
  await page.getByLabel('Appearance').last().selectOption('graphite');
  await expect(page.locator('html')).toHaveAttribute('data-theme','graphite');
+ // Security events and audit log from this run's real actions (sign-in, paper account, strategies, compliance...).
+ await page.getByRole('region',{name:'Security events'}).getByRole('button',{name:'Refresh'}).click();
+ await expect(page.getByRole('table',{name:'Security events'}).getByRole('row',{name:/Signed in/}).first()).toBeVisible();
+ const auditTable=page.getByRole('table',{name:'Audit log'});
+ await expect(auditTable.getByRole('row',{name:/POST \/api\/strategies\/:id\/rollback id=\S+ expectedVersion=2, toVersion=1/})).toBeVisible();
+ await expect(auditTable).not.toContainText('/api/login');
+ await page.getByLabel('Filter by action, target or field').fill('duplicate');
+ await expect(auditTable.getByRole('row')).toHaveCount(2);
+ await page.getByLabel('Filter by action, target or field').fill('');
  await page.getByRole('button',{name:'Open Risk & Research'}).click();
  await expect(page.locator('main h1')).toHaveText('Risk & Research');
  for(const width of [1024,390]){await page.setViewportSize({width,height:900});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();}

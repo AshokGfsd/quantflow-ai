@@ -43,3 +43,21 @@ test('AI chat stream passes validated events and errors before streaming stay JS
   assert.match(busy.headers.get('content-type'),/application\/json/);assert.notEqual(busy.status,200);
  }finally{await new Promise(r=>server.close(r));}
 });
+test('model training waits for the market to close unless the owner overrides it',async()=>{
+ const origin='http://127.0.0.1:4000',password='training-hours-password',sent=[];let now=Date.parse('2026-12-14T10:00:00+05:30');
+ const aiConnection={ml:async(action,body)=>{sent.push([action,body]);return {started:true,executionAllowed:false};}};
+ const app=createApp({store:{},aiConnection,passwordHash:await hashPassword(password),origin,clock:()=>now});
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const base='http://127.0.0.1:'+server.address().port;
+ try{
+  const login=await fetch(base+'/api/login',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({password})});
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  const train=body=>fetch(base+'/api/ai/ml/train',{method:'POST',headers:{origin,cookie,'content-type':'application/json'},body:JSON.stringify(body)});
+  const job={id:'6f1c0a52-3d5e-4b8a-9a5e-0d7c4b2b9f11',series:{provider:'upstox',instrument:'NSE_EQ|INE002A01018',interval:'1m',from:'2026-11-01',to:'2026-11-30'},costBps:10};
+  const refused=await train(job);assert.equal(refused.status,400);assert.match((await refused.json()).error,/waits until the market closes/);
+  assert.equal((await train({...job,duringMarketHours:'yes'})).status,400,'the override must be a boolean');
+  assert.equal((await train({...job,duringMarketHours:true})).status,200);
+  assert.deepEqual(sent,[['train',job]],'the override is not forwarded to the AI server');
+  now=Date.parse('2026-12-14T16:00:00+05:30');assert.equal((await train(job)).status,200,'after the close training runs');
+  now=Date.parse('2026-12-13T11:00:00+05:30');assert.equal((await train(job)).status,200,'weekends are not market hours');
+ }finally{server.close();}
+});

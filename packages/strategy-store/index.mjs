@@ -1,3 +1,4 @@
+import {parseStrategyFile} from './files.mjs';
 import {randomUUID} from 'node:crypto';
 import {validateStrategy} from '../strategy-engine/index.mjs';
 const idCheck=id=>{if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id))throw Error('Invalid strategy ID');};
@@ -31,23 +32,33 @@ export class StrategyStore {
   idCheck(id);const [rows]=await this.pool.execute('SELECT version,state,created_at FROM strategy_revisions WHERE strategy_id=? ORDER BY version DESC LIMIT 200',[id]);
   return rows.map(r=>({version:Number(r.version),state:r.state,createdAt:r.created_at}));
  }
- async create(name,raw){
+ async create(name,raw,action='CREATED'){
   if(typeof name!=='string'||!name.trim()||name.trim().length>120)throw Error('Invalid strategy name');
   const config=validateStrategy(raw),id=randomUUID();
   await transaction(this.pool,async c=>{
    await c.execute('INSERT INTO strategy_library (id,name,current_version) VALUES (?,?,1)',[id,name.trim()]);
    await c.execute('INSERT INTO strategy_revisions (strategy_id,version,config) VALUES (?,1,?)',[id,JSON.stringify(config)]);
-   await audit(c,id,1,'CREATED');
+   await audit(c,id,1,action);
   });
   return this.get(id,1);
  }
- async revise(id,expected,raw){
+ // A new strategy (version 1, draft) with the rules of an existing revision.
+ async duplicate(id,version,name){versionCheck(version);const s=await this.get(id,version);return this.create(name,s.config,'DUPLICATED');}
+ async importFile(file){const {name,config}=parseStrategyFile(file);return this.create(name,config,'IMPORTED');}
+ // A new draft revision with the rules of an earlier one; history is kept, nothing is deleted.
+ async rollback(id,expected,toVersion){
+  idCheck(id);versionCheck(expected);versionCheck(toVersion);
+  if(toVersion>=expected)throw Error('Invalid rollback: choose an earlier revision');
+  const target=await this.get(id,toVersion);
+  return this.revise(id,expected,target.config,'ROLLED_BACK');
+ }
+ async revise(id,expected,raw,action='REVISED'){
   idCheck(id);versionCheck(expected);const config=validateStrategy(raw),next=expected+1;
   await transaction(this.pool,async c=>{
    const r=await lock(c,id,expected);if(r.archived)throw Error('Invalid operation: strategy archived');
    await c.execute('INSERT INTO strategy_revisions (strategy_id,version,config) VALUES (?,?,?)',[id,next,JSON.stringify(config)]);
    await c.execute('UPDATE strategy_library SET current_version=? WHERE id=?',[next,id]);
-   await audit(c,id,next,'REVISED');
+   await audit(c,id,next,action);
   });
   return this.get(id,next);
  }
