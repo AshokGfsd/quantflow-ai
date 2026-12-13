@@ -8,6 +8,7 @@ This page lists which restart and outage cases have an automated test, where it 
 | --- | --- | --- | --- |
 | **MySQL unreachable, then back** | `apps/api/outage.integration.mjs` (`npm run test:outage`) | Yes, in the MySQL job | A TCP proxy between Core and MySQL is cut and restored while Core keeps running. During the cut, `/api/ready` answers 503 within its deadline with no dependency detail, `/api/health` stays 200, and a data request fails with a generic 503 and no connection detail. After the proxy returns, readiness and data requests recover without restarting Core, the session still works, and the paper account (id and cash balance) is exactly as before. |
 | **Redis unreachable, then back** | `apps/api/redis-outage.integration.mjs` (`npm run test:redis-outage`) | Yes, in the MySQL job | Starts its own Redis and kills it. While it is down a session check, a new session and the failed-sign-in counter all fail, so sign-in is refused and never unthrottled. After it returns the client reconnects on its own and new sessions work. Its data is not kept on disk in the test, so the old session is gone and the owner signs in again. |
+| **Redis unreachable, whole API** | `apps/api/redis-api-outage.integration.mjs` (`npm run test:redis-api-outage`) | Yes, in the MySQL job | The API runs with Redis sessions and a Redis that is killed and started again. Readiness returns 503 within its deadline with no detail, liveness stays 200, an existing session and a new sign-in are both refused (no 200, no cookie, no connection detail in the answer), and after Redis returns readiness recovers, the old session is gone and a new sign-in works. |
 | Paper automation after a Core restart | `packages/automation/paper-runner.integration.mjs` | Yes | A new runner reports `requiresRearm`, does not rearm itself, and does not duplicate fills. |
 | Archive synchronisation after a restart | same file, and `packages/automation/archive-scheduler.test.mjs` | Yes | Daily claims persist, so repeated or restarted attempts do not transfer twice, and a restart needs approval again. |
 | Pending order matching after a restart | `packages/automation/pending-matcher.test.mjs` | Yes | No duplicate observation, no automatic rearm. |
@@ -21,7 +22,6 @@ This page lists which restart and outage cases have an automated test, where it 
 
 ## Gaps
 
-- **Redis outage at the API level.** The test above covers the session code. No test runs the whole API against a dead Redis, so what `/api/ready` reports and how each route answers is unchecked. The error handler turns an unexpected failure into a generic 503.
 - **AI server outage as a whole.** The AI client's failure handling is unit tested, and the control centre blocks start when the AI check fails. No test stops a real gateway under a running Core.
 - **Broker or Upstox outage.** Broker calls and the feed are tested with fakes only.
 - **Power loss or a killed MySQL process.** The MySQL outage test cuts the network connection. It does not kill MySQL during a write. Writes that matter use transactions, and the MySQL suite checks they commit or roll back as a unit.
