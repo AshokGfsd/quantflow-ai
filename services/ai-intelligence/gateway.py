@@ -381,6 +381,10 @@ def create_app(secret: bytes | None, models: set[str], transport=None, clock=tim
     async def archive_import(request: Request):
         return await research_request(request,"POST","/archive/import")
 
+    @app.post("/v1/archive/candles")
+    async def archive_candles(request: Request):
+        return await research_request(request,"POST","/archive/candles")
+
     @app.get("/v1/ml/status")
     async def ml_status(request: Request):
         return await research_request(request,"GET","/ml/status")

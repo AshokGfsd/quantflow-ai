@@ -8,7 +8,7 @@ const parse=v=>typeof v==='string'?JSON.parse(v):v;
 const validId=id=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id);
 export class BacktestStore {
  constructor(pool,strategies){this.pool=pool;this.strategies=strategies;}
- async run({strategy,candles,initialCapital,strategyRef=null,costModel=null,assumptions=null,benchmark=null}){
+ async run({strategy,candles,initialCapital,strategyRef=null,costModel=null,assumptions=null,benchmark=null,source=null}){
   const config=validateStrategy(strategy);validateCandles(candles);
   const model=costModel===null?null:validateCostModel(costModel);
   // Runs saved before cost models keep their original config shape, so their hashes still verify.
@@ -24,7 +24,7 @@ export class BacktestStore {
    if(hashInput(saved.config)!==hashInput(config))throw Error('Invalid strategy reference: draft differs from saved revision');
    ref={id:saved.id,version:saved.version};
   }
-  const id=randomUUID(),datasetHash=hashInput(candles),configHash=hashInput(runConfig),result={...backtest(config,candles,initialCapital,model,{assumptions:execution??{},benchmark}),id,datasetHash,configHash,strategyRef:ref,dataSource:'USER_SUPPLIED_HISTORICAL',engineVersion:'single-instrument-v3'};
+  const id=randomUUID(),datasetHash=hashInput(candles),configHash=hashInput(runConfig),result={...backtest(config,candles,initialCapital,model,{assumptions:execution??{},benchmark}),id,datasetHash,configHash,strategyRef:ref,dataSource:source?'OWNER_ARCHIVE_UNVERIFIED':'USER_SUPPLIED_HISTORICAL',...(source?{archiveSource:source}:{}),engineVersion:'single-instrument-v3'};
   const c=await this.pool.getConnection();
   try{await c.beginTransaction();await c.query('INSERT IGNORE INTO backtest_quota(id) VALUES (1)');await c.query('SELECT id FROM backtest_quota WHERE id=1 FOR UPDATE');const [[count]]=await c.query('SELECT COUNT(*) AS n FROM backtest_runs');if(Number(count.n)>=100)throw Error('Invalid operation: 100 saved runs reached; export and remove older runs');
    await c.execute('INSERT INTO backtest_runs(id,strategy_id,version,config,candles,result,dataset_hash,config_hash) VALUES (?,?,?,?,?,?,?,?)',[id,ref?.id??null,ref?.version??null,JSON.stringify(runConfig),JSON.stringify(candles),JSON.stringify(result),datasetHash,configHash]);await c.commit();
