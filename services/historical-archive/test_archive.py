@@ -61,6 +61,45 @@ class WorkerContractTest(unittest.TestCase):
             self.assertEqual(worker.dispatch("GET","/archive/status")[1]["rows"],2)
             self.assertEqual(worker.dispatch("POST","/orders",{})[0],404)
 
+class ArchiveRangeRouteTest(unittest.TestCase):
+    def worker(self,root):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"research-worker"))
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"ml-engine"))
+        from worker import ResearchWorker
+        return ResearchWorker(root)
+    def request(self,**over):
+        return {"provider":"upstox","instrument":KEY,"interval":"1m","first":"2026-12-09","last":"2026-12-09",**over}
+    def test_candle_range_route(self):
+        with tempfile.TemporaryDirectory() as root:
+            worker=self.worker(root)
+            self.assertEqual(worker.dispatch("POST","/archive/import",batch())[0],200)
+            code,out=worker.dispatch("POST","/archive/candles",self.request())
+            self.assertEqual(code,200)
+            self.assertEqual([c["close"] for c in out["candles"]],[100,110])
+            self.assertEqual((out["count"],out["provenance"],out["executionAllowed"]),(2,"OWNER_IMPORTED_UNVERIFIED",False))
+            self.assertEqual(set(out["candles"][0]),{"timestamp","open","high","low","close","volume"})
+            empty=worker.dispatch("POST","/archive/candles",self.request(first="2026-12-10",last="2026-12-10"))[1]
+            self.assertEqual((empty["count"],empty["candles"]),(0,[]))
+            for bad in ({"provider":"upstox"},self.request(extra=1),self.request(instrument="NSE_EQ|bad"),self.request(first="2026-12-11",last="2026-12-09"),self.request(first="2026-13-01"),self.request(interval="15m")):
+                with self.assertRaises(ValueError):
+                    worker.dispatch("POST","/archive/candles",bad)
+            self.assertEqual(worker.dispatch("GET","/archive/candles")[0],404)
+    def test_range_over_the_cap_is_refused_and_is_exact_at_the_cap(self):
+        import worker as w
+        with tempfile.TemporaryDirectory() as root:
+            worker=self.worker(root)
+            old,w.MAX_RANGE_ROWS=w.MAX_RANGE_ROWS,2
+            try:
+                worker.dispatch("POST","/archive/import",batch((100,110)))
+                self.assertEqual(worker.dispatch("POST","/archive/candles",self.request())[1]["count"],2)
+                worker.dispatch("POST","/archive/import",batch((100,110,120),0))
+                with self.assertRaisesRegex(ValueError,"more than 2 candles"):
+                    worker.dispatch("POST","/archive/candles",self.request())
+            finally:
+                w.MAX_RANGE_ROWS=old
+
 class TrainingWorkerTest(unittest.TestCase):
     def test_actual_training_job_persists_and_idempotent_replay(self):
         import sys,random,time,uuid
@@ -107,6 +146,20 @@ class TrainingWorkerTest(unittest.TestCase):
             self.assertFalse(trained["report"]["eligibleForLive"])
             self.assertFalse((worker.training.runs/"active-research.json").exists())
             self.assertEqual(worker.dispatch("POST","/ml/candidate",policy)[1]["state"],"WAIT_NEW_DATA")
+            with self.assertRaises(ValueError):worker.dispatch("GET","/ml/export")
+            import hashlib,json as _json
+            from unittest import mock
+            model_bytes=(worker.training.runs/saved["runId"]/"model.txt").read_bytes()
+            pointer={"id":saved["runId"],"modelSha256":hashlib.sha256(model_bytes).hexdigest(),"reviewedAt":"2026-12-12T00:00:00+00:00"}
+            (worker.training.runs/"active-research.json").write_text(_json.dumps(pointer))
+            with mock.patch("training.active",return_value=pointer):
+                exported=worker.dispatch("GET","/ml/export")[1]
+                self.assertEqual(exported["modelText"].encode("utf8"),model_bytes)
+                self.assertEqual(exported["series"],{"provider":"upstox","instrument":KEY,"interval":"1m"})
+                self.assertFalse(exported["executionAllowed"]);self.assertFalse(exported["eligibleForLive"])
+                self.assertLess(len(_json.dumps(exported)),2*1024*1024)
+            with mock.patch("training.active",return_value={**pointer,"modelSha256":"0"*64}):
+                with self.assertRaises(ValueError):worker.dispatch("GET","/ml/export")
             with self.assertRaises(ValueError):worker.dispatch("POST","/ml/train",{**request,"costBps":20})
             with self.assertRaises(ValueError):worker.dispatch("POST","/ml/promote",{"jobId":job["id"],"minTestRows":100,"maxBrier":.2,"confirmation":"LIVE"})
 

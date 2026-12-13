@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {transferArchive} from '../ai-client/archive-transfer.mjs';
 import {scheduleWindow} from './index.mjs';
+import {nseCalendar} from '../market-data/calendar.mjs';
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===keys.sort().join(',');
 export function validateSyncConfig(v){
  if(!exact(v,['enabled','time','series','confirmation'])||typeof v.enabled!=='boolean'||typeof v.time!=='string'||!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(v.time)||!Array.isArray(v.series)||v.series.length>5||v.enabled&&(v.series.length===0||v.time<'18:00'||v.confirmation!=='AUTHORIZE_DAILY_PRIVATE_ARCHIVE')||!v.enabled&&v.confirmation!==null)throw Error('Invalid archive schedule');
@@ -12,7 +13,7 @@ export function validateSyncConfig(v){
  return {enabled:v.enabled,time:v.time,series:v.series.map(s=>({...s}))};
 }
 export class ArchiveScheduler{
- constructor({pool,broker,ai,withArchiveLock,clock=Date.now}){Object.assign(this,{pool,broker,ai,withArchiveLock,clock});this.timer=null;this.running=null;this.generation=null;this.epoch=0;this.configuring=false;this.completedDay=null;this.lastError=null;}
+ constructor({pool,broker,ai,withArchiveLock,clock=Date.now,calendar=nseCalendar}){Object.assign(this,{pool,broker,ai,withArchiveLock,clock,calendar});this.timer=null;this.running=null;this.generation=null;this.epoch=0;this.configuring=false;this.completedDay=null;this.lastError=null;}
  async config(){const [[r]]=await this.pool.execute('SELECT config,generation FROM archive_sync_preferences WHERE id=1');return r?{...((typeof r.config==='string')?JSON.parse(r.config):r.config),generation:r.generation}:{enabled:false,time:'18:00',series:[],generation:null};}
  async status(){const p=await this.config();const [rows]=await this.pool.execute("SELECT DATE_FORMAT(run_day,'%Y-%m-%d') AS day,instrument,provider,bar_interval AS \`interval\`,state,confirmed_rows AS confirmedRows,started_at AS startedAt,finished_at AS finishedAt FROM archive_sync_runs ORDER BY run_day DESC,started_at DESC LIMIT 50");return {available:Boolean(this.timer),enabled:p.enabled&&p.generation===this.generation,requiresRearm:p.enabled&&p.generation!==this.generation,time:p.time,series:p.series,runs:rows,lastError:this.lastError,executionAllowed:false};}
  async configure(v){
@@ -33,7 +34,7 @@ export class ArchiveScheduler{
  }
  async run(generation){
   const p=await this.config();if(!p.enabled||p.generation!==generation||this.generation!==generation)return;
-  const {day,due}=scheduleWindow(this.clock(),p.time);if(!due||this.completedDay===day||[0,6].includes(new Date(day+'T12:00:00Z').getUTCDay()))return;
+  const {day,due}=scheduleWindow(this.clock(),p.time);if(!due||this.completedDay===day||!['TRADING','UNVERIFIED'].includes(this.calendar.day(day).status))return;
   await this.withArchiveLock(async()=>{
    if(this.generation!==generation)return;
    await this.ai.archiveStatus();

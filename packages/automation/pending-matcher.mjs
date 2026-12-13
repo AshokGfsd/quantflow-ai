@@ -1,4 +1,6 @@
 import {pendingId,terminal,observedQuote} from '../paper-store/pending.mjs';
+import {recordRiskLimit} from './events.mjs';
+import {istDate} from '../market-data/calendar.mjs';
 export class PendingMatcher{
  constructor({store,market,event,clock=Date.now}){Object.assign(this,{store,market,event,clock});this.epoch=0;this.ids=new Set();this.attempts=new Map();this.errors=new Map();this.cursor=0;this.timer=null;this.inflight=null;}
  status(){return {available:Boolean(this.timer),enabled:this.ids.size>0,orderIds:[...this.ids],blocked:[...this.errors].map(([id,message])=>({id,message})),mode:'PAPER',liveExecution:false,rearmAfterRestart:true};}
@@ -36,7 +38,7 @@ export class PendingMatcher{
      this.errors.delete(id);
      if(terminal(result.order.state)){this.ids.delete(id);this.attempts.delete(id);}
      if(result.fill)await this.event?.('PAPER_FILL','Automatically matched pending simulated slice.','paper:'+result.fill.orderId);
-    }catch{if(epoch===this.epoch)this.errors.set(id,'Paper matching blocked or unconfirmed; inspect order and ledger.');}
+    }catch(e){if(epoch===this.epoch){this.errors.set(id,'Paper matching blocked or unconfirmed; inspect order and ledger.');await recordRiskLimit(this.event,e,istDate(this.clock()));}}
    }
    if(epoch===this.epoch)this.cursor=(this.cursor+4)%ids.length;
   }catch{if(epoch===this.epoch){this.disable();}}

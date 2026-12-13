@@ -4,9 +4,13 @@ import {randomUUID} from 'node:crypto';
 // LTPC-only subset of the official V3 wire schema. Unknown full-depth and auction fields are ignored.
 const root=protobuf.parse("syntax=\"proto3\"; message Quote { double ltp=1; int64 ltt=2; int64 ltq=3; double cp=4; } message Feed { Quote ltpc=1; } message MarketInfo { map<string,int32> segmentStatus=1; } message Response { int32 type=1; map<string,Feed> feeds=2; int64 currentTs=3; MarketInfo marketInfo=4; }").root;
 export const wire=root.lookupType('Response');
-const isInstrument=s=>typeof s==='string'&&/^NSE_EQ\|[A-Z0-9]{12}$/.test(s);
+// NSE equities (ISIN), the main NSE indices and NSE F&O contracts (Upstox numeric token).
+// Paper trading still accepts equities only; indices and F&O are watched, never traded here.
+export const INDEX_KEYS=Object.freeze(['NSE_INDEX|Nifty 50','NSE_INDEX|Nifty Bank','NSE_INDEX|Nifty Fin Service','NSE_INDEX|Nifty Midcap 50','NSE_INDEX|Nifty IT','NSE_INDEX|India VIX']);
+export const instrumentKind=s=>typeof s!=='string'?null:/^NSE_EQ\|[A-Z0-9]{12}$/.test(s)?'EQUITY':INDEX_KEYS.includes(s)?'INDEX':/^NSE_FO\|[0-9]{1,10}$/.test(s)?'FUTURES_OPTIONS':null;
+const isInstrument=s=>instrumentKind(s)!==null;
 export function validateInstruments(keys){
- if(!Array.isArray(keys)||keys.length<1||keys.length>100||keys.some(k=>!isInstrument(k))||new Set(keys).size!==keys.length)throw Error('Invalid NSE equity instrument list');
+ if(!Array.isArray(keys)||keys.length<1||keys.length>100||keys.some(k=>!isInstrument(k))||new Set(keys).size!==keys.length)throw Error('Invalid instrument list: NSE equities (NSE_EQ|ISIN), the listed NSE indices or NSE F&O contracts (NSE_FO|token)');
  return [...keys];
 }
 export function validateFeedUrl(raw){
@@ -24,11 +28,12 @@ export function decodeFrame(buffer,allowed,now=Date.now()){
  const quotes=[];
  for(const [instrument,feed] of Object.entries(frame.feeds||{})){
   if(!allowed.has(instrument)||!feed.ltpc)continue;
-  const {ltp,ltt,ltq,cp}=feed.ltpc,tradeTs=ts(ltt);
+  // An index has no trades; when its frame carries no time, the frame's own time is used.
+  const {ltp,ltt,ltq,cp}=feed.ltpc,kind=instrumentKind(instrument),tradeTs=ts(ltt)??(kind==='INDEX'?currentTs:null);
   if(!Number.isFinite(ltp)||ltp<=0||ltp>10000000||!tradeTs||tradeTs>currentTs+5000)continue;
   const price=Math.round(ltp*100);
   if(Math.abs(ltp*100-price)>1e-5)continue;
-  quotes.push({instrument,pricePaise:String(price),previousClosePaise:Number.isFinite(cp)&&cp>0&&Math.abs(cp*100-Math.round(cp*100))<=1e-5?String(Math.round(cp*100)):null,lastTradeAt:tradeTs,lastQuantity:String(ltq),brokerTimestamp:currentTs,receivedAt:now,snapshot:frame.type===0});
+  quotes.push({instrument,kind,pricePaise:String(price),previousClosePaise:Number.isFinite(cp)&&cp>0&&Math.abs(cp*100-Math.round(cp*100))<=1e-5?String(Math.round(cp*100)):null,lastTradeAt:tradeTs,lastQuantity:String(ltq),brokerTimestamp:currentTs,receivedAt:now,snapshot:frame.type===0});
  }
  const marketStatus=frame.type===2&&frame.marketInfo?.segmentStatus?({0:'PRE_OPEN_START',1:'PRE_OPEN_END',2:'NORMAL_OPEN',3:'NORMAL_CLOSE',4:'CLOSING_START',5:'CLOSING_END'}[frame.marketInfo.segmentStatus.NSE_EQ]??'UNKNOWN'):null;
  return {quotes,marketStatus};

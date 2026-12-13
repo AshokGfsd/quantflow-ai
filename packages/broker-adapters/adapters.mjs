@@ -1,9 +1,10 @@
 import {depthInstrument,chainRequest,normalizeDepth,normalizeChain} from './market-snapshots.mjs';
+import {normalizeUpstoxHolidays} from '../market-data/calendar.mjs';
 import {createHash} from 'node:crypto';
 export const PROVIDERS=['upstox','zerodha'];
 const paths={
- upstox:{profile:'/v2/user/profile',funds:'/v3/user/get-funds-and-margin',holdings:'/v2/portfolio/long-term-holdings',positions:'/v2/portfolio/short-term-positions'},
- zerodha:{profile:'/user/profile',funds:'/user/margins',holdings:'/portfolio/holdings',positions:'/portfolio/positions'}
+ upstox:{profile:'/v2/user/profile',funds:'/v3/user/get-funds-and-margin',holdings:'/v2/portfolio/long-term-holdings',positions:'/v2/portfolio/short-term-positions',orders:'/v2/order/retrieve-all',trades:'/v2/order/trades/get-trades-for-day'},
+ zerodha:{profile:'/user/profile',funds:'/user/margins',holdings:'/portfolio/holdings',positions:'/portfolio/positions',orders:'/orders',trades:'/trades'}
 };
 const hosts={upstox:'https://api.upstox.com',zerodha:'https://api.kite.trade'};
 export function providerCheck(p){if(!PROVIDERS.includes(p))throw Error('Invalid broker provider');return p;}
@@ -31,6 +32,35 @@ export function normalizeCandles(r){
  if(candles.some((c,i)=>i>0&&c.timestamp===candles[i-1].timestamp))throw Error('Invalid duplicate candles');
  return candles;
 }
+// Today's broker order book or trade list, read-only, reduced to the fields the Orders page shows.
+export function normalizeOrderBook(provider,resource,data){
+ if(!Array.isArray(data)||data.length>2000)throw Error('Invalid broker '+resource+' response');
+ const text=(v,max=64)=>typeof v==='string'?v.slice(0,max):null,num=v=>typeof v==='number'&&Number.isFinite(v)?v:typeof v==='string'&&/^-?\d+(\.\d+)?$/.test(v)?Number(v):null;
+ const paise=v=>{const n=num(v);return n===null||n<0||n>10000000?null:String(Math.round(n*100));};
+ const time=v=>{if(typeof v!=='string')return null;const t=Date.parse(/[zZ]|[+-]\d{2}:?\d{2}$/.test(v)?v:v.replace(' ','T')+'+05:30');return Number.isFinite(t)?t:null;};
+ const up=provider==='upstox';
+ return data.filter(o=>o&&typeof o==='object').map(o=>resource==='orders'?{
+  orderId:text(o.order_id),time:time(up?(o.order_timestamp??o.exchange_timestamp):o.order_timestamp),symbol:text(up?o.trading_symbol??o.tradingsymbol:o.tradingsymbol),instrument:text(up?o.instrument_token:String(o.instrument_token??''),128),exchange:text(o.exchange,16),
+  side:['BUY','SELL'].includes(o.transaction_type)?o.transaction_type:null,product:text(o.product,16),orderType:text(o.order_type,16),quantity:num(o.quantity),filledQuantity:num(o.filled_quantity),
+  pricePaise:paise(o.price),averagePricePaise:paise(o.average_price),status:text(o.status,40),statusMessage:text(o.status_message,160),tag:text(o.tag,40)
+ }:{
+  tradeId:text(o.trade_id),orderId:text(o.order_id),time:time(up?(o.exchange_timestamp??o.order_timestamp):(o.fill_timestamp??o.exchange_timestamp)),symbol:text(up?o.trading_symbol??o.tradingsymbol:o.tradingsymbol),exchange:text(o.exchange,16),
+  side:['BUY','SELL'].includes(o.transaction_type)?o.transaction_type:null,product:text(o.product,16),quantity:num(up?o.quantity:o.quantity??o.filled),pricePaise:paise(up?o.average_price:o.average_price)
+ });
+}
+// Candle intervals and the longest date span (to minus from, in days) each broker returns in one request.
+// Upstox v3: 1–15 minutes one month, longer minutes and hours one quarter, days one decade, weeks unlimited.
+// Kite: minute 60 days, 3/5 minutes 100, 15/30 minutes 200, 60 minutes 400, day 2000; no weekly candles.
+export const HISTORY_INTERVALS=Object.freeze({
+ '1m':{label:'1 minute',upstox:['minutes','1'],zerodha:'minute',maxDays:{upstox:30,zerodha:59},since:'2022-01-01'},
+ '3m':{label:'3 minutes',upstox:['minutes','3'],zerodha:'3minute',maxDays:{upstox:30,zerodha:99},since:'2022-01-01'},
+ '5m':{label:'5 minutes',upstox:['minutes','5'],zerodha:'5minute',maxDays:{upstox:30,zerodha:99},since:'2022-01-01'},
+ '15m':{label:'15 minutes',upstox:['minutes','15'],zerodha:'15minute',maxDays:{upstox:30,zerodha:199},since:'2022-01-01'},
+ '30m':{label:'30 minutes',upstox:['minutes','30'],zerodha:'30minute',maxDays:{upstox:88,zerodha:199},since:'2022-01-01'},
+ '1h':{label:'1 hour',upstox:['hours','1'],zerodha:'60minute',maxDays:{upstox:88,zerodha:399},since:'2022-01-01'},
+ '1d':{label:'1 day',upstox:['days','1'],zerodha:'day',maxDays:{upstox:3600,zerodha:1999},since:'2000-01-01'},
+ '1w':{label:'1 week',upstox:['weeks','1'],zerodha:null,maxDays:{upstox:3600},since:'2000-01-01'},
+});
 export class BrokerAdapter {
  constructor(provider,fetcher=fetch,clock=Date.now){this.provider=providerCheck(provider);this.fetcher=fetcher;this.clock=clock;}
  async request(path,{method='GET',headers={},body}={}){
@@ -57,6 +87,7 @@ export class BrokerAdapter {
    const p=r.data;if(!p||typeof p.user_id!=='string')throw Error('Invalid broker profile');
    return {userId:p.user_id,userName:typeof p.user_name==='string'?p.user_name:null,exchanges:Array.isArray(p.exchanges)?p.exchanges:[],products:Array.isArray(p.products)?p.products:[]};
   }
+  if(resource==='orders'||resource==='trades')return normalizeOrderBook(this.provider,resource,r.data);
   // Return only documented portfolio/funds endpoints; recursively drop sensitive token/secret fields.
   const redact=value=>Array.isArray(value)?value.map(redact):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).filter(([k])=>!/(token|secret|password|api_key|email|phone)/i.test(k)).map(([k,v])=>[k,redact(v)])):value;
   return redact(r.data);
@@ -85,6 +116,12 @@ export class BrokerAdapter {
   const r=await this.request('/v2/option/chain?'+new URLSearchParams({instrument_key:request.underlying,expiry_date:request.expiry}),{headers:this.headers(config,token)});
   return normalizeChain(r,request,this.clock());
  }
+ // Current year's exchange holidays (Upstox GET /v2/market/holidays), reduced to NSE equity days.
+ async holidays(config,token,{year}={}){
+  if(this.provider!=='upstox')throw Error('Invalid holiday calendar provider');
+  const r=await this.request('/v2/market/holidays',{headers:this.headers(config,token)});
+  return normalizeUpstoxHolidays(r,year);
+ }
  async paperContext(config,token,{instrument,date}){
   if(this.provider!=='upstox'||typeof instrument!=='string'||!/^NSE_EQ\|[A-Z0-9]{12}$/.test(instrument)||typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('Invalid intraday context');
   const headers=this.headers(config,token);
@@ -98,12 +135,13 @@ export class BrokerAdapter {
  async historical(config,token,input){
   const {instrument,from,to,interval}=input;
   const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
-  if(!date(from)||!date(to)||from>to||Date.parse(to)-Date.parse(from)>30*86400000||!['1m','5m','1d'].includes(interval))throw Error('Invalid historical request');
+  const spec=HISTORY_INTERVALS[interval],limit=spec?.maxDays[this.provider];
+  if(!date(from)||!date(to)||from>to||!limit||Date.parse(to)-Date.parse(from)>limit*86400000)throw Error('Invalid historical request');
   const up=this.provider==='upstox';
   if(up?!/^NSE_EQ\|[A-Z0-9]{12}$/.test(instrument):!/^[1-9][0-9]{0,11}$/.test(instrument))throw Error('Invalid instrument identifier');
   let path;
-  if(up){const [unit,period]=interval==='1d'?['days','1']:['minutes',interval==='1m'?'1':'5'];path='/v3/historical-candle/'+encodeURIComponent(instrument)+'/'+unit+'/'+period+'/'+to+'/'+from;}
-  else{const unit={'1m':'minute','5m':'5minute','1d':'day'}[interval];path='/instruments/historical/'+instrument+'/'+unit+'?'+new URLSearchParams({from:from+' 00:00:00',to:to+' 23:59:59'});}
+  if(up){const [unit,period]=spec.upstox;path='/v3/historical-candle/'+encodeURIComponent(instrument)+'/'+unit+'/'+period+'/'+to+'/'+from;}
+  else path='/instruments/historical/'+instrument+'/'+spec.zerodha+'?'+new URLSearchParams({from:from+' 00:00:00',to:to+' 23:59:59'});
   const r=await this.request(path,{headers:this.headers(config,token)});
   const candles=normalizeCandles(r);
   return {provider:this.provider,instrument,interval,from,to,candles,dataSource:'AUTHORIZED_HISTORICAL',retrievedAt:new Date().toISOString()};

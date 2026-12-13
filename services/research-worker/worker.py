@@ -7,6 +7,21 @@ from archive import Archive
 from training import TrainingJobs
 
 MAX_BODY=32768
+MAX_RANGE_ROWS=5000  # the backtest limit; also keeps the signed response well under 2 MB
+def archive_candles(archive,body):
+    """Candles for one archived series and an IST date range. Read-only; the range is refused when too long."""
+    if not isinstance(body,dict) or set(body)!={"provider","instrument","interval","first","last"}:
+        raise ValueError("Invalid archive range request")
+    try:
+        rows=archive.candles(body["provider"],body["instrument"],body["interval"],body["first"],body["last"],limit=MAX_RANGE_ROWS)
+    except ValueError as exc:
+        if str(exc)=="Empty range":
+            return {"available":True,"provider":body["provider"],"instrument":body["instrument"],"interval":body["interval"],"first":body["first"],"last":body["last"],"count":0,"candles":[],"provenance":"OWNER_IMPORTED_UNVERIFIED","executionAllowed":False}
+        if str(exc).startswith("Export exceeds"):
+            raise ValueError("Range holds more than %d candles; choose fewer days"%MAX_RANGE_ROWS) from None
+        raise
+    return {"available":True,"provider":body["provider"],"instrument":body["instrument"],"interval":body["interval"],"first":body["first"],"last":body["last"],"count":len(rows),"candles":rows,"provenance":"OWNER_IMPORTED_UNVERIFIED","executionAllowed":False}
+
 class ResearchWorker:
     def __init__(self,root):
         self.root=Path(root)
@@ -28,9 +43,11 @@ class ResearchWorker:
             return 200,self.training.revoke(body)
         if (method,path)==("POST","/ml/monitor"):
             return 200,self.training.monitor(body)
+        if (method,path)==("GET","/ml/export"):
+            return 200,self.training.export()
         if (method,path)==("POST","/ml/predict"):
             return 200,self.training.inference(body)
-        if (method,path) not in {("GET","/archive/status"),("POST","/archive/import")}:
+        if (method,path) not in {("GET","/archive/status"),("POST","/archive/import"),("POST","/archive/candles")}:
             return 404,{"error":"Unknown research route"}
         if self.training.running is not None:
             return 429,{"error":"Research training busy"}
@@ -39,6 +56,8 @@ class ResearchWorker:
             if method=="GET":
                 rows=archive.inventory()
                 return 200,{"available":True,"seriesCount":len(rows),"rows":sum(r["rows"] for r in rows),"series":rows[:200],"truncated":len(rows)>200,"executionAllowed":False}
+            if path=="/archive/candles":
+                return 200,archive_candles(archive,body)
             if not isinstance(body,dict) or not isinstance(body.get("candles"),list) or len(body["candles"])>150:
                 raise ValueError("Bounded archive batch required")
             result=archive.import_batch(body)

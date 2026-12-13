@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {indiaDayBounds} from '../decision-engine/risk.mjs';
+import {nseCalendar,istDate} from '../market-data/calendar.mjs';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export const terminal=s=>['FILLED','CANCELLED','EXPIRED'].includes(s);
 export function pendingId(id){if(typeof id!=='string'||!uuid.test(id))throw Error('Invalid pending order ID');return id;}
@@ -16,9 +17,9 @@ export function validatePending(v){
 }
 export function pendingView(r){return {id:r.id,instrument:r.instrument,side:r.side,type:r.order_type,quantity:String(r.quantity),filledQuantity:String(r.filled_quantity),maxSlice:String(r.max_slice),thresholdPrice:String(r.threshold_price),feeBps:Number(r.fee_bps),slippageBps:Number(r.slippage_bps),ttlMinutes:Number(r.ttl_minutes),state:r.state,createdAt:Number(r.created_ms),expiresAt:Number(r.expires_ms),lastObservedAt:r.last_observed_ms==null?null:Number(r.last_observed_ms),fillCount:Number(r.fill_count),mode:'PAPER',liveExecution:false};}
 export function pendingFillId(id,count){return 'pend-'+createHash('sha256').update(JSON.stringify([id,count])).digest('hex').slice(0,59);}
-export function observedQuote(feed,instrument,now){
+export function observedQuote(feed,instrument,now,calendar=nseCalendar){
  const [day]=indiaDayBounds(now),weekday=new Date(day+19800000).getUTCDay();
- if(weekday===0||weekday===6||now<day+555*60000||now>=day+900*60000||feed?.state!=='CONNECTED'||feed.marketStatus!=='NORMAL_OPEN')return null;
+ if(weekday===0||weekday===6||!calendar.isTradingDay(istDate(now))||now<day+555*60000||now>=day+900*60000||feed?.state!=='CONNECTED'||feed.marketStatus!=='NORMAL_OPEN')return null;
  const q=feed.quotes?.find(x=>x.instrument===instrument);
  if(!q||q.stale||typeof q.pricePaise!=='string'||!/^[1-9][0-9]{0,9}$/.test(q.pricePaise)||!Number.isSafeInteger(q.lastTradeAt)||!Number.isSafeInteger(q.receivedAt)||q.lastTradeAt>now||q.receivedAt>now||now-q.lastTradeAt>10000||now-q.receivedAt>10000)return null;
  return q;

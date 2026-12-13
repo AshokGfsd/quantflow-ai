@@ -1,0 +1,13 @@
+CREATE TABLE IF NOT EXISTS telegram_settings (
+ id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+ token_id CHAR(36) NOT NULL,
+ encrypted_token VARBINARY(512) NOT NULL,
+ bot_username VARCHAR(32) NOT NULL,
+ chat_id VARCHAR(24) NULL,
+ chat_type VARCHAR(16) NULL,
+ chat_title VARCHAR(64) NULL,
+ verified_at_ms BIGINT NULL,
+ link_code_hash CHAR(64) NULL,
+ link_expires_ms BIGINT NULL,
+ updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+) ENGINE=InnoDB;

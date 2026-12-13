@@ -1,0 +1,1 @@
+ALTER TABLE ai_connections ADD COLUMN rotated_at TIMESTAMP(3) NULL, ADD COLUMN confirm_pending BOOLEAN NOT NULL DEFAULT FALSE;

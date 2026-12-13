@@ -93,6 +93,11 @@ def train(rows,cost_bps):
     calibrated=apply_calibration(pred,calibrator)
     report["calibration"]={**calibrator,"startTimestamp":rows[20+cal_boundary]["timestamp"],"labelEndTimestamp":rows[20+test_boundary-1]["timestamp"],"validationLabelEndTimestamp":rows[20+cal_boundary-1]["timestamp"],"testMetrics":metrics(y[te],calibrated,net[te]),"scope":"VALIDATION_FIT_UNTOUCHED_TEST_EVALUATION"}
     report["limitations"]="Raw and validation-fitted sigmoid scores are separate research estimates; calibration may worsen untouched test performance. No portfolio simulation, actual fills or deployment approval. Walk-forward folds are separate raw-score evaluations."
+    from xgboost_compare import fit_predict,compare
+    xgb_pred,xgb_rounds=fit_predict(FEATURES,x[tr],y[tr],x[va],y[va],x[te])
+    xgb_metrics=metrics(y[te],xgb_pred,net[te])
+    report["xgboost"]={"bestIteration":xgb_rounds,"metrics":xgb_metrics,"scope":"COMPARISON_ONLY"}
+    report["holdoutComparison"]=compare(report["lightgbm"],xgb_metrics)
     report["datasetEndTimestamp"]=rows[-1]["timestamp"]
     report["trainingReference"]={"mean":x[tr].mean(axis=0).tolist(),"std":x[tr].std(axis=0).tolist(),"rows":len(y[tr])}
     return model,report
@@ -102,6 +107,8 @@ def save_run(rows,cost_bps,root):
     model,report=train(rows,cost_bps)
     from walk_forward import walk_forward
     report['walkForward']=walk_forward(rows,cost_bps)
+    from xgboost_compare import summary
+    report['modelComparison']=summary(report.pop('holdoutComparison'),report['walkForward']['folds'])
     run_id=str(uuid.uuid4())
     tmp=Path(tempfile.mkdtemp(prefix=".run-",dir=root))
     try:
