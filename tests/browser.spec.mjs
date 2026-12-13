@@ -1,5 +1,6 @@
 import {test} from '@playwright/test';
 import {expect} from '@playwright/test';
+import {readFileSync} from 'node:fs';
 const base=process.env.QF_BROWSER_ORIGIN||'http://127.0.0.1:4000';
 test('real deployed dashboard: login, paper fill, persistence, pause, strategy and mobile viewport',async({page})=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -41,6 +42,9 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByText('₹980.00',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Pause paper execution'}).click();
  await expect(page.getByRole('button',{name:'Resume paper execution'})).toBeVisible();
+ await expect.poll(async()=>(await (await page.request.get(base+'/api/mode')).json()).mode).toBe('EMERGENCY_STOP');
+ await page.reload();
+ await expect(page.locator('.mode-indicator')).toHaveText(/^Paused/);
  await page.getByRole('button',{name:'Paper orders',exact:true}).click();
  await expect(page.getByRole('button',{name:'Submit paper order'})).toBeDisabled();
  await page.getByRole('button',{name:'Strategies',exact:true}).click();
@@ -226,8 +230,25 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(page.getByText('Locked (paper only)')).toBeVisible();
  const liveAdapter=page.locator('.readiness-list li').filter({hasText:'Live order placement built and tested'});
  await expect(liveAdapter).toContainText('Missing');
- await expect(page.locator('.readiness-list li').filter({hasText:'Static IP registered with the broker'})).toContainText('Not available yet');
+ await expect(page.locator('.readiness-list li').filter({hasText:'Static IP matches the registered one'})).toContainText('No static IP registered');
  await expect(page.locator('.readiness-list li').filter({hasText:'Upstox authorized'})).toContainText('Missing');
+ // Compliance settings against the real CI database: save, gate, review; the public IP check is mocked.
+ await page.route('**/api/compliance/static-ip-check',route=>route.fulfill({status:400,json:{error:'Invalid fixture: no outbound IP check in CI'}}));
+ const complianceRegion=page.getByRole('region',{name:'Compliance settings'});
+ await expect(complianceRegion).toContainText('Defaults (not saved)');
+ await complianceRegion.getByLabel('Registered static IP').fill('203.0.113.10');
+ await complianceRegion.getByLabel(/Maximum order actions per second/).fill('4');
+ await complianceRegion.getByLabel('Order tag (optional, sent with each sandbox order)').fill('QF_CI');
+ await complianceRegion.getByRole('button',{name:'Save compliance settings'}).click();
+ await expect(complianceRegion.getByRole('status')).toHaveText('Saved. Review the new settings below.');
+ await expect(complianceRegion.getByRole('list',{name:'Compliance gaps'})).toContainText('have not been reviewed');
+ await expect(complianceRegion.getByRole('button',{name:'Record review of revision 1'})).toBeDisabled();
+ await complianceRegion.getByLabel(/I have checked these settings/).check();
+ await complianceRegion.getByRole('button',{name:'Record review of revision 1'}).click();
+ await expect(complianceRegion).toContainText('Reviewed');
+ await expect(complianceRegion.getByRole('list',{name:'Compliance gaps'})).toContainText('Static IP not checked yet.');
+ await expect(page.locator('.readiness-list li').filter({hasText:'Compliance settings reviewed'})).toContainText('Done');
+ await expect(complianceRegion.getByLabel(/Maximum order actions per second/)).toHaveAttribute('max','10');
  // Settings: one place for preferences and a summary of account configuration.
  await page.route('**/api/paper/risk',route=>route.request().method()==='GET'?route.fulfill({json:{limits:{maxDailyOrders:20,maxOpenPositions:5,maxGrossCost:'5000000',maxDailyBuyValue:'5000000',maxDailyRealizedLoss:'100000',maxDailyMarkedLoss:null,maxInstrumentCost:null,maxOpenUnrealizedLoss:null,maxRiskPerTrade:'25000',maxOrdersPerMinute:2,maxPriceDeviationBps:150,maxConsecutiveLosses:3}}}):route.continue());
  await page.getByRole('button',{name:'Settings',exact:true}).click();
@@ -254,6 +275,16 @@ test('real deployed dashboard: login, paper fill, persistence, pause, strategy a
  await expect(journal.getByRole('row',{name:/BUY 62\.3% model-abc Passed 812 ms FILLED/})).toBeVisible();
  await expect(journal.getByRole('row',{name:/BUY Model is for another series Blocked Risk per trade limit reached 640 ms BLOCKED_OR_UNCONFIRMED/})).toBeVisible();
  await expect(journal.getByRole('row',{name:/HOLD Not recorded Not recorded — RECORDED/})).toBeVisible();
+ // Tax export from the real ledger of this run (paper fills made earlier in the test).
+ const tax=page.getByRole('region',{name:'Tax and accounting export'});
+ await expect(tax.getByRole('table',{name:/Paper P&L summary/})).toContainText('Intraday (bought and sold the same day)');
+ const download=page.waitForEvent('download');
+ await tax.getByRole('button',{name:'Download CSV'}).click();
+ const csvFile=await download;
+ expect(csvFile.suggestedFilename()).toMatch(/^quantflow-paper-tax-\d{4}-\d{2}\.csv$/);
+ const csvText=readFileSync(await csvFile.path(),'utf8');
+ expect(csvText.split('\n')[0]).toContain('Simulated paper trades');
+ expect(csvText).toContain('Financial year,Category,Instrument,Quantity');
  // Orders: paper fill from the real deployment, mocked automated decisions, then mocked broker orders and trades.
  await page.route('**/api/brokers',route=>route.fulfill({json:[{provider:'upstox',configured:true,authorized:true,expiresAt:'2026-12-13T00:00:00.000Z'},{provider:'zerodha',configured:false,authorized:false,expiresAt:null}]}));
  await page.route('**/api/brokers/upstox/data/orders',route=>route.fulfill({json:{provider:'upstox',source:'BROKER_READ_ONLY',data:[{orderId:'231212000123',time:1765511405000,symbol:'RELIANCE',side:'BUY',quantity:5,filledQuantity:5,pricePaise:'251050',averagePricePaise:'251045',status:'complete',orderType:'LIMIT',statusMessage:null}]}}));

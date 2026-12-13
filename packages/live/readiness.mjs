@@ -8,7 +8,7 @@ export function trackRecord(fills, accounting) {
   return {paperDays: days.size, closedTrades: fills.filter(f => f.side === 'SELL').length, realizedPnlPaise: accounting?.realizedPnlPaise ?? null, fills: fills.length};
 }
 
-export async function liveReadiness({totpRequired, broker, store, thresholds = DEFAULT_THRESHOLDS, clock = Date.now}) {
+export async function liveReadiness({totpRequired, broker, store, compliance = null, thresholds = DEFAULT_THRESHOLDS, clock = Date.now}) {
   const checks = [], add = (id, label, state, detail) => checks.push({id, label, state, detail});
   add('totp', 'Authenticator code required at sign-in', totpRequired ? 'PASS' : 'FAIL', totpRequired ? 'QF_TOTP_SECRET is set.' : 'Set QF_TOTP_SECRET on Core.');
   const brokers = broker ? await broker.status().catch(() => []) : [];
@@ -28,8 +28,15 @@ export async function liveReadiness({totpRequired, broker, store, thresholds = D
     const pnl = t.realizedPnlPaise === null ? null : BigInt(t.realizedPnlPaise);
     add('paper-pnl', 'Paper results not negative after charges', pnl === null ? 'FAIL' : pnl >= 0n ? 'PASS' : 'FAIL', pnl === null ? 'No realized result yet.' : `Realized paper P&L ${pnl >= 0n ? '' : '-'}₹${(Number(pnl < 0n ? -pnl : pnl) / 100).toLocaleString('en-IN', {minimumFractionDigits: 2})}.`);
   }
-  add('static-ip', 'Static IP registered with the broker', 'NOT_AVAILABLE', 'Not checked yet: the static IP check is a separate task (QF-046).');
-  add('compliance', 'Compliance settings reviewed', 'NOT_AVAILABLE', 'Not available yet: the compliance settings file is a separate task (QF-057).');
+  const c = compliance ? await compliance.status().catch(() => null) : null;
+  if (!c) {
+    add('static-ip', 'Static IP matches the registered one', 'FAIL', 'Compliance settings unavailable (database not configured).');
+    add('compliance', 'Compliance settings reviewed', 'FAIL', 'Compliance settings unavailable (database not configured).');
+  } else {
+    const ipReasons = c.gate.filter(r => /static IP|IP check|public IP/i.test(r));
+    add('static-ip', 'Static IP matches the registered one', ipReasons.length ? 'FAIL' : 'PASS', ipReasons.length ? ipReasons.join(' ') : `This server's public IP ${c.staticIp.observedIp} is registered.`);
+    add('compliance', 'Compliance settings reviewed', c.reviewed ? 'PASS' : 'FAIL', c.reviewed ? `Revision ${c.revision} reviewed; at most ${c.settings.maxOrdersPerSecond} order actions per second, limit orders only.` : 'Review the compliance settings on the Live Trading page.');
+  }
   add('live-adapter', 'Live order placement built and tested', 'FAIL', 'Not built. This installation cannot send a real order; that needs your explicit decision, broker sandbox testing and a static IP.');
   return {mode: 'LOCKED', liveExecution: false, checkedAt: clock(), passed: checks.filter(c => c.state === 'PASS').length, total: checks.length, checks, thresholds, executionAllowed: false};
 }
