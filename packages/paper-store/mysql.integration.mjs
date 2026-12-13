@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {createPaperPool} from './pool.mjs';
 import {migratePaper,verifySchema,migrationNames} from './migrate.mjs';
 import {MysqlPaperStore} from './index.mjs';
+import {ComplianceStore,DEFAULT_COMPLIANCE} from '../compliance/index.mjs';
 const pool=createPaperPool();
 const limits={maxOrderValue:100000n,maxPositionQuantity:100n,maxQuoteAgeMs:100};
 const now=10000, store=new MysqlPaperStore(pool,{clock:()=>now});
@@ -118,3 +119,23 @@ test('account cost model charges statutory fees on paper fills and reconciles',a
  const flat=await s.execute(id,order('flat-buy',1n),q(100n));assert.equal(flat.charges,null);assert.equal(flat.feePaise,'0');
  await assert.rejects(s.setCostModel(id,{kind:'FLAT'}),/Invalid cost model/);
 });
+test('compliance settings: defaults, optimistic saves, review cleared by changes, static IP gate',async()=>{
+ await pool.query('DELETE FROM compliance_settings');
+ let t=1_000_000;const fetcher=async()=>new Response('{"ip":"203.0.113.10"}');
+ const c=new ComplianceStore({pool,clock:()=>t,fetcher});
+ let s=await c.status();assert.equal(s.source,'DEFAULT');assert.equal(s.revision,0);assert.equal(s.reviewed,false);assert.ok(s.gate.length>=2);
+ const settings={...structuredClone(DEFAULT_COMPLIANCE),staticIps:{primary:'203.0.113.10',backup:null},maxOrdersPerSecond:2,orderTag:'QF1'};
+ await assert.rejects(c.review(0,'REVIEWED_COMPLIANCE_SETTINGS',''),/save the settings first/);
+ s=await c.save(settings,0);assert.equal(s.revision,1);assert.equal(s.source,'DATABASE');
+ await assert.rejects(c.save(settings,0),/changed elsewhere/);
+ await assert.rejects(c.save({...settings,maxOrdersPerSecond:20},1),/1–10/);
+ await assert.rejects(c.review(1,'yes',''),/confirmation/);
+ s=await c.review(1,'REVIEWED_COMPLIANCE_SETTINGS','Matched broker portal');assert.equal(s.reviewed,true);assert.equal(s.reviewedNote,'Matched broker portal');
+ assert.deepEqual(s.gate,['Static IP not checked yet.']);
+ s=await c.checkStaticIp();assert.equal(s.staticIp.matches,true);assert.deepEqual(s.gate,[]);
+ s=await c.save({...settings,notes:'changed'},1);assert.equal(s.revision,2);assert.equal(s.reviewed,false,'any change clears the review');assert.equal(s.staticIp,null);
+ assert.deepEqual((await c.exportFile()).settings.notes,'changed');
+ assert.equal(await c.orderTag(),'QF1');
+ await c.takeOrderSlot();await c.takeOrderSlot();await assert.rejects(c.takeOrderSlot(),/2 per second/);t+=1000;await c.takeOrderSlot();
+});
+
