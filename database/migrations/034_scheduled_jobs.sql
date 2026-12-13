@@ -1,0 +1,18 @@
+CREATE TABLE IF NOT EXISTS scheduled_jobs (
+ job_key VARCHAR(32) NOT NULL PRIMARY KEY,
+ run_time CHAR(5) NOT NULL,
+ enabled BOOLEAN NOT NULL DEFAULT FALSE,
+ updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS scheduled_job_runs (
+ job_key VARCHAR(32) NOT NULL,
+ run_day DATE NOT NULL,
+ run_trigger ENUM('SCHEDULED','MANUAL') NOT NULL,
+ state ENUM('RUNNING','SUCCEEDED','WARNING','FAILED','SKIPPED') NOT NULL,
+ detail VARCHAR(1000) NULL,
+ started_at_ms BIGINT NOT NULL,
+ finished_at_ms BIGINT NULL,
+ PRIMARY KEY (job_key, run_day, run_trigger),
+ KEY (run_day),
+ KEY (started_at_ms)
+) ENGINE=InnoDB;
