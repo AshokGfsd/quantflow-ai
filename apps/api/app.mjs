@@ -34,6 +34,7 @@ import {ConversationStore} from '../../packages/ai-conversations/index.mjs';
 import {Retention} from '../../packages/automation/retention.mjs';
 import {ClusterStore} from '../../packages/cluster/store.mjs';
 import {InstrumentStore} from '../../packages/market-data/instruments.mjs';
+import {UserStore} from '../../packages/users/index.mjs';
 import {currentMode,inRegularSession} from '../../packages/automation/modes.mjs';
 import {UpstoxTokenAutomation} from '../../packages/broker-adapters/token-request.mjs';
 import {fetchHistory} from '../../packages/market-data/history.mjs';
@@ -93,6 +94,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  const archiveScheduler=brokerPool&&broker&&aiConnection?new ArchiveScheduler({pool:brokerPool,broker,ai:aiConnection,withArchiveLock,clock}):null;
  if(automationEnabled)archiveScheduler?.start();
  const audit=brokerPool?new AuditLog({pool:brokerPool,clock}):null;
+ const users=brokerPool?new UserStore(brokerPool,{clock}):null;
  if(automationEnabled&&audit){void audit.prune().catch(()=>{});setInterval(()=>void audit.prune().catch(()=>{}),86400000).unref?.();}
  app.disable('x-powered-by');
  // Upstox token request: the notifier webhook is called by Upstox's servers, so it is registered before the
@@ -151,6 +153,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
    await sessionStore.clearFailures();const token=randomBytes(32).toString('hex');
    await sessionStore.replace(sessionDigest(token),cookieOptions.maxAge/1000);
    void audit?.security('LOGIN_SUCCEEDED',req);
+   void users?.signedIn().catch(()=>{});
    res.cookie(cookieName,token,cookieOptions).json({authenticated:true});
   }finally{loginBusy=false;}
  });
@@ -169,6 +172,8 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
   req.sessionToken=token;next();
  });
  if(audit)app.use('/api',auditMiddleware(audit));
+ app.get('/api/user',async(req,res)=>{if(!users)return res.status(503).json({error:'Database unavailable'});res.json({...await users.profile(),settings:await users.settings()});});
+ app.post('/api/user/settings',async(req,res)=>{if(!users)return res.status(503).json({error:'Database unavailable'});res.json(await users.update(req.body));});
  app.get('/api/security/events',async(req,res)=>{if(!audit)return res.status(503).json({error:'Database unavailable'});res.json(await audit.securityEvents(200));});
  app.get('/api/audit-log',async(req,res)=>{if(!audit)return res.status(503).json({error:'Database unavailable'});res.json(await audit.entries(200));});
  if(automation){

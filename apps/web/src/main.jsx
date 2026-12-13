@@ -53,9 +53,12 @@ function App(){
  if(!authenticated)return <main className="login"><section><div className="eyebrow">QUANTFLOW AI / PRIVATE TERMINAL</div><h1>Research workspace</h1><p>Paper trading only. Live trading is unavailable.</p><form onSubmit={login}><Input label="Administrator password" name="password" type="password" autoComplete="current-password"/>{totpRequired&&<Input label="Authenticator code" name="totp" inputMode="numeric" autoComplete="one-time-code" maxLength="6" pattern="[0-9]{6}"/>}<button disabled={busy}>Sign in</button></form>{message&&<p role="alert">{message}</p>}<ThemePicker theme={theme} onTheme={setTheme}/></section></main>;
  return <Workspace theme={theme} onTheme={setTheme} onLogout={logout}/>;
 }
-function Workspace({theme,onTheme,onLogout}){
+function Workspace({theme,onTheme:setLocalTheme,onLogout}){
  const [workspaceEpoch]=useState(()=>sessionEpoch);
  const api=useCallback((path,body)=>{if(workspaceEpoch!==sessionEpoch)return Promise.reject(Error('Session changed.'));return requestApi(path,body);},[workspaceEpoch]);
+ // The theme is saved on the Core too, so it follows the owner to another browser.
+ const onTheme=useCallback(t=>{setLocalTheme(t);api('user/settings',{theme:t}).catch(()=>{});},[api,setLocalTheme]);
+ useEffect(()=>{api('user').then(u=>{if(u?.settings?.theme)setLocalTheme(u.settings.theme);}).catch(()=>{});},[api]);
  const [account,setAccount]=useState(null),[loading,setLoading]=useState(true),[tab,setTab]=useState(new URLSearchParams(location.search).has('broker')?'Connections':'Portfolio'),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[result,setResult]=useState(null);
  const [backtestCapital,setBacktestCapital]=useState(''),[strategyRef,setStrategyRef]=useState(null),[candleDraft,setCandleDraft]=useState(''),[strategyDraft,setStrategyDraft]=useState(''),[history,setHistory]=useState([]);
  const [orderId,setOrderId]=useState(''),[receipt,setReceipt]=useState(null);
