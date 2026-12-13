@@ -62,7 +62,7 @@ export function streamEvent(e,expectedModels){
 export class AiRemote {
  constructor({origin,fetcher=fetch}){this.origin=validateOrigin(origin);this.fetcher=fetcher;}
  async request(path,method,body,key){
-  if(!['/v1/pair','/v1/models','/v1/chat','/v1/model-status','/v1/model-control','/v1/model-settings','/v1/strategy','/v1/context-chat','/v1/archive/status','/v1/archive/import','/v1/ml/status','/v1/ml/train','/v1/ml/candidate','/v1/ml/promote','/v1/ml/revoke','/v1/ml/predict','/v1/ml/monitor','/v1/ml/export','/v1/sentiment/status','/v1/sentiment/classify'].includes(path))throw Error('Invalid AI endpoint');
+  if(!['/v1/pair','/v1/models','/v1/chat','/v1/model-status','/v1/model-control','/v1/model-settings','/v1/strategy','/v1/context-chat','/v1/archive/status','/v1/archive/import','/v1/ml/status','/v1/ml/train','/v1/ml/candidate','/v1/ml/promote','/v1/ml/revoke','/v1/ml/predict','/v1/ml/monitor','/v1/ml/export','/v1/sentiment/status','/v1/sentiment/classify','/v1/node-status'].includes(path))throw Error('Invalid AI endpoint');
   const bytes=body===undefined?Buffer.alloc(0):Buffer.from(JSON.stringify(body));
   const headers=body===undefined?{}:{'Content-Type':'application/json'};
   if(key){checkKey(key);Object.assign(headers,signAIRequest({key:Buffer.from(key),method,path,body:bytes}));}
@@ -78,6 +78,7 @@ export class AiRemote {
  async models(key){const r=await this.request('/v1/models','GET',undefined,key);if(!Array.isArray(r.models)||r.models.length>1000||r.models.some(m=>typeof m!=='string'||m.length>128))throw Error('Invalid AI model response');return r.models;}
  async sentimentStatus(key){const r=await this.request('/v1/sentiment/status','GET',undefined,key);if(r.executionAllowed!==false||typeof r.available!=='boolean'||typeof r.loaded!=='boolean')throw Error('Invalid sentiment status');return r;}
  async sentiment(key,rows){if(!Array.isArray(rows)||rows.length<1||rows.length>5||Buffer.byteLength(JSON.stringify(rows))>32768)throw Error('Invalid sentiment batch');return this.request('/v1/sentiment/classify','POST',rows,key);}
+ async nodeStatus(key){const r=await this.request('/v1/node-status','GET',undefined,key);if(!r||r.node!=='ai'||r.executionAllowed!==false||typeof r.version!=='object'||typeof r.cpu!=='object'||typeof r.memory!=='object'||typeof r.jobs!=='object')throw Error('Invalid node status');return r;}
  async mlExport(key){const r=await this.request('/v1/ml/export','GET',undefined,key);if(!r||r.executionAllowed!==false||r.eligibleForLive!==false||r.scope!=='APPROVED_RESEARCH_ONLY'||typeof r.modelText!=='string'||!/^[a-f0-9]{64}$/.test(r.modelSha256??''))throw Error('Invalid model export');return r;}
  async modelSettings(key,v){
   const ok=(x,min,max)=>x===null||Number.isInteger(x)&&x>=min&&x<=max;
@@ -155,6 +156,7 @@ export class AiConnection {
  async disconnect(){if(this.#busy)throw Error('Invalid operation: pairing busy');await this.pool.execute('DELETE FROM ai_connections WHERE id=1');return this.status();}
  async sentimentStatus(){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.sentimentStatus(key);}
  async sentiment(rows){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.sentiment(key,rows);}
+ async nodeStatus(){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.nodeStatus(key);}
  async mlExport(){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.mlExport(key);}
  async modelSettings(v){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.modelSettings(key,v);}
  async ml(action,body){const key=await this.key();if(!key)throw Error('Invalid operation: AI not paired');return this.remote.ml(key,action,body);}

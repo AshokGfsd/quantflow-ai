@@ -150,3 +150,46 @@ class JobQueue:
                 "refused": self.refused[lane],
             }
         return {"lanes": lanes, "memory": self.memory(), **load_snapshot(), "maxQueued": MAX_QUEUED}
+
+
+def _cpu_times(stat="/proc/stat"):
+    text = _read(stat)
+    if not text or not text.startswith("cpu "):
+        return None
+    values = [int(v) for v in text.split("\n", 1)[0].split()[1:] if v.isdigit()]
+    if len(values) < 4:
+        return None
+    idle = values[3] + (values[4] if len(values) > 4 else 0)
+    return sum(values), idle
+
+
+async def cpu_percent(stat="/proc/stat", interval=0.2):
+    """Host CPU use over a short sample, 0–100. None when /proc/stat is unavailable."""
+    import asyncio
+    first = _cpu_times(stat)
+    if first is None:
+        return None
+    await asyncio.sleep(interval)
+    second = _cpu_times(stat)
+    if second is None or second[0] <= first[0]:
+        return None
+    busy = (second[0] - first[0]) - (second[1] - first[1])
+    return round(100 * busy / (second[0] - first[0]), 1)
+
+
+def host_uptime(path="/proc/uptime"):
+    text = _read(path)
+    try:
+        return int(float(text.split()[0])) if text else None
+    except (ValueError, IndexError):
+        return None
+
+
+def disk_snapshot(path):
+    import shutil
+    try:
+        u = shutil.disk_usage(path)
+        return {"path": path, "totalBytes": u.total, "freeBytes": u.free}
+    except OSError:
+        return {"path": path, "totalBytes": None, "freeBytes": None}
+
