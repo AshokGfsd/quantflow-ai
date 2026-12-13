@@ -27,6 +27,7 @@ import {ClusterMonitor} from '../../packages/cluster/index.mjs';
 import {liveReadiness} from '../../packages/live/readiness.mjs';
 import {ComplianceStore} from '../../packages/compliance/index.mjs';
 import {taxReport,taxCsv,financialYear} from '../../packages/paper-store/tax-export.mjs';
+import {currentMode} from '../../packages/automation/modes.mjs';
 import {MemorySessions} from './sessions.mjs';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -175,6 +176,7 @@ export function createApp({store,strategyStore,researchStore,aiConnection,broker
  app.post('/api/compliance/review',async(req,res)=>{if(needCompliance(res))return;const {revision,confirmation,note}=fields(req.body,['revision','confirmation','note']);res.json(await compliance.review(revision,confirmation,note));});
  app.post('/api/compliance/static-ip-check',async(req,res)=>{if(needCompliance(res))return;fields(req.body,[]);res.json(await compliance.checkStaticIp());});
  app.get('/api/compliance/export',async(req,res)=>{if(needCompliance(res))return;res.json(await compliance.exportFile());});
+ app.get('/api/mode',async(req,res)=>res.json(await currentMode({store,runner,broker,market,backtesting:()=>backtestBusy,clock})));
  app.get('/api/cluster',async(req,res)=>res.json(await cluster.snapshot()));
  app.post('/api/cluster/control',async(req,res)=>{const {action,confirmation}=fields(req.body,['action','confirmation']);if(!aiConnection)return res.status(503).json({error:'AI origin not configured'});const result=await aiConnection.nodeControl(action,confirmation);await automation?.event('AI_SERVER_MAINTENANCE',action==='restart-gateway'?'AI gateway restart requested from the Cluster page.':'AI model memory freed from the Cluster page.','cluster:'+action+':'+clock()).catch(()=>{});setTimeout(()=>void cluster.beat(),action==='restart-gateway'?15000:0).unref?.();res.json(result);});
  app.post('/api/cluster/heartbeat',async(req,res)=>{fields(req.body,[]);await cluster.beat();res.json(await cluster.snapshot());});
